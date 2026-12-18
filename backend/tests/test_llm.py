@@ -529,7 +529,7 @@ def test_el_400_de_saldo_agotado_es_sin_costo_y_otro_400_cuenta():
 def test_errores_de_conexion_se_marcan_segun_si_hubo_envio(sdk):
     peticion = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
     for guion, sin_coste in (
-        (anthropic.APIConnectionError(request=peticion), True),
+        (anthropic.APIConnectionError(request=peticion), False),
         (anthropic.APITimeoutError(request=peticion), False),
         (httpx.ConnectError("sin red"), True),
         (httpx.RemoteProtocolError("cortado a mitad del flujo"), False),
@@ -538,6 +538,37 @@ def test_errores_de_conexion_se_marcan_segun_si_hubo_envio(sdk):
         with pytest.raises(ErrorLLM) as e:
             llamar()
         assert e.value.sin_coste is sin_coste, type(guion).__name__
+
+
+@pytest.mark.parametrize(
+    ("tipo", "sin_coste"),
+    [(httpx.ConnectError, True), (httpx.ReadError, False), (httpx.WriteError, False), (httpx.RemoteProtocolError, False)],
+)
+def test_sdk_real_distingue_las_causas_de_api_connection_error(tipo, sin_coste):
+    def manejador(peticion):
+        raise tipo("fallo simulado", request=peticion)
+
+    cfg = Config(llm=LLMConfig(fallbacks_default=False, max_retries=0))
+    with pytest.raises(ErrorLLM) as e:
+        AnthropicClient(sdk_real(manejador)).estructurado("apertura", "s", "u", CasoConcretoLLM, cfg)
+    assert isinstance(e.value.__cause__, anthropic.APIConnectionError)
+    assert e.value.sin_coste is sin_coste
+
+
+def test_un_error_sin_envio_del_modelo_de_respaldo_no_excluye_el_rechazo_anterior():
+    n = 0
+
+    def manejador(peticion):
+        nonlocal n
+        n += 1
+        if n == 1:
+            return sse("", stop="refusal")
+        raise httpx.ConnectError("sin red", request=peticion)
+
+    cfg = Config(llm=LLMConfig(modelo="claude-haiku-5-5", max_retries=0))
+    with pytest.raises(ErrorLLM) as e:
+        AnthropicClient(sdk_real(manejador)).estructurado("apertura", "s", "u", CasoConcretoLLM, cfg)
+    assert n == 2 and e.value.sin_coste is False
 
 
 def test_salidas_invalidas_y_cortes_cuentan_como_con_costo(sdk):

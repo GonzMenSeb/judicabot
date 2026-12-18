@@ -6,7 +6,7 @@ import sqlite3
 import pytest
 from test_graph import AUTO, DECISION, FALLO_DOCX, Verificador, ingesta_sintetica
 
-from tutela2 import api, descarte, fallos, graph, ingest, llm
+from tutela2 import api, cli, descarte, fallos, graph, ingest, llm
 from tutela2 import citas as citas_real
 from tutela2 import config as cfgmod
 from tutela2.config import Config, JevConfig, LLMConfig
@@ -449,6 +449,42 @@ def test_continuar_respeta_el_tope_y_forzar_reintenta(caso, monkeypatch):
     assert len(fallos.leer(caso)) == 4
 
 
+def test_cli_reanuda_una_correccion_atascada_sin_descartar_el_borrador(caso, monkeypatch, capsys):
+    assert api.nuevo(caso)["ok"]
+    inicial = api.iniciar(caso)
+    assert inicial["estado"] == "esperando_decision"
+    ingesta = (caso / "caso.json").read_bytes()
+    previo = caso / "salidas" / "trabajo" / "previo.docx"
+    borrador = previo.read_bytes()
+
+    cliente = _Contador()
+    monkeypatch.setattr(llm, "cliente_para", lambda cfg: cliente)
+    correccion = {"accion": "rehacer_consideraciones", "instruccion": "Aclare la procedibilidad."}
+    assert api.decidir(caso, correccion)["estado"] == "error"
+    args = ["continuar", "--caso", str(caso)]
+    for _ in range(2):
+        assert cli.main(args) == 1
+        capsys.readouterr()
+    guardada = (caso / "decision.json").read_bytes()
+    assert api.estado(caso)["tope_intentos"] is True
+    assert previo.read_bytes() == borrador
+    assert "desde Proceso" in api.decidir(caso, DECISION)["error"]
+    assert (caso / "decision.json").read_bytes() == guardada
+    assert cli.main(args) == 1
+    assert json.loads(capsys.readouterr().out)["tope_intentos"] is True
+    assert cliente.llamadas == 3
+
+    monkeypatch.setattr(llm, "cliente_para", lambda cfg: llm.FakeClient())
+    assert cli.main(args + ["--forzar"]) == 0
+    fin = json.loads(capsys.readouterr().out)
+    assert fin["estado"] == "esperando_decision" and fin["tope_intentos"] is False
+    assert fin["resumen"]["decision"]["instruccion"] == correccion["instruccion"]
+    assert fin["resumen"]["apertura"] == inicial["resumen"]["apertura"]
+    assert (caso / "decision.json").read_bytes() == guardada
+    assert (caso / "caso.json").read_bytes() == ingesta
+    assert api.decidir(caso, DECISION)["estado"] == "terminado"
+
+
 class _SinCoste:
     def __init__(self):
         self.llamadas = 0
@@ -480,7 +516,7 @@ def test_registros_viejos_sin_coste_se_reconocen_por_el_texto(tmp_path):
         "Error del proveedor (BadRequestError): Error code: 400 - Your credit balance is too low to access the Anthropic API.",
         "Error del proveedor (ClientError): 400 INVALID_ARGUMENT. API key not valid. Please pass a valid API key.",
         "Error del proveedor (ServerError): 503 UNAVAILABLE.",
-        "Error del proveedor (APIConnectionError): Connection error.",
+        "Error del proveedor (ConnectError): Connection error.",
         "Falta la clave de la API de Anthropic (ANTHROPIC_API_KEY): agréguela en Inteligencia artificial y vuelva a intentarlo.",
     ]
     for texto in textos:
@@ -501,6 +537,14 @@ def test_los_tiempos_agotados_y_los_cortes_cuentan_aunque_el_registro_sea_viejo(
     ):
         fallos.registrar(tmp_path, {"nodo": "apertura", "exitos": 0, "error": texto})
     assert len(api._fallos_consecutivos("apertura", [], tmp_path)) == 4
+
+
+@pytest.mark.parametrize("marca", [{}, {"sin_coste": True}])
+def test_los_envoltorios_de_conexion_viejos_no_prueban_que_no_hubo_envio(tmp_path, marca):
+    fallos.registrar(
+        tmp_path, {"nodo": "apertura", "exitos": 0, "error": "Error del proveedor (APIConnectionError): Connection error.", **marca}
+    )
+    assert len(api._fallos_consecutivos("apertura", [], tmp_path)) == 1
 
 
 def test_la_marca_sin_coste_del_registro_manda_sobre_el_texto(tmp_path):
