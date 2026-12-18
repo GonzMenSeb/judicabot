@@ -14,7 +14,9 @@ def test_la_red_externa_esta_bloqueada_aunque_el_codigo_trague_el_error(red_bloq
     with pytest.raises(OSError, match="sin red"):
         socket.getaddrinfo("datos.gov.co", 443)
     with pytest.raises(urllib.error.URLError, match="sin red"):
-        urllib.request.urlopen("https://www.corteconstitucional.gov.co/relatoria/2022/T-200-22.htm", timeout=1)
+        urllib.request.build_opener(urllib.request.ProxyHandler({})).open(
+            "https://www.corteconstitucional.gov.co/relatoria/2022/T-200-22.htm", timeout=1
+        )
     with socket.socket() as s, pytest.raises(OSError, match="sin red"):
         s.connect(("93.184.216.34", 80))
     assert red_bloqueada == ["datos.gov.co", "www.corteconstitucional.gov.co", "93.184.216.34:80"]
