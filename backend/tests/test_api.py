@@ -653,7 +653,7 @@ def test_no_descarta_si_cambiaron_archivos_que_la_restauracion_no_puede_reconcil
 
 
 @pytest.mark.parametrize("tenia_correccion", [False, True])
-def test_descartar_una_correccion_de_antes_de_guardar_el_archivo_anterior(caso, tenia_correccion):
+def test_no_descarta_una_correccion_pedida_antes_de_guardar_el_estado_anterior(caso, tenia_correccion):
     assert api.nuevo(caso)["ok"] and api.iniciar(caso)["ok"]
     correccion = {"accion": "rehacer_consideraciones", "instruccion": "Corrección antigua."}
     if tenia_correccion:
@@ -672,15 +672,10 @@ def test_descartar_una_correccion_de_antes_de_guardar_el_archivo_anterior(caso, 
                 hilo, durability="sync",
             )
         punto = correcciones.punto(g.get_state(hilo))
-    if tenia_correccion:
-        assert "correccion_descartable" not in api.estado(caso)
-        with pytest.raises(correcciones.NoDescartable, match="no guardó una copia"):
-            api.descartar_correccion(caso, punto)
-        assert ruta.read_bytes() == enviada
-    else:
-        assert api.estado(caso)["correccion_descartable"] == punto
-        assert api.descartar_correccion(caso, punto)["estado"] == "esperando_decision"
-        assert not ruta.exists()
+    assert "correccion_descartable" not in api.estado(caso)
+    with pytest.raises(correcciones.NoDescartable, match="antes de que se guardara"):
+        api.descartar_correccion(caso, punto)
+    assert ruta.read_bytes() == enviada and api.estado(caso)["estado"] == "error"
 
 
 @pytest.mark.parametrize("final", [False, True])

@@ -6,17 +6,16 @@ from tempfile import NamedTemporaryFile
 from typing import Any
 
 from langgraph.types import Overwrite
-from pydantic import ValidationError
 
 from tutela2 import ediciones, fallos, registro_apoderados, salidas
-from tutela2.models import Decision, Estado, Identificacion
+from tutela2.models import Estado, Identificacion
 
 ACCIONES = frozenset({"rehacer_apertura", "rehacer_consideraciones"})
 _PASOS = {
     "rehacer_apertura": {"apertura", "validar_apertura", "apoderados", "consideraciones", "verificar_consideraciones"},
     "rehacer_consideraciones": {"consideraciones", "verificar_consideraciones"},
 }
-_BORRADOR = (
+BORRADOR = (
     "apertura", "metadatos", "consideraciones", "citas", "alertas", "errores", "intentos",
     "jev_metadatos", "apoderados", "ediciones_humanas",
 )
@@ -50,23 +49,17 @@ def en_restauracion(snap: Any) -> bool:
     )
 
 
-def plan(grafo: Any, snap: Any, caso_dir: Path) -> dict:
+def plan(snap: Any, caso_dir: Path) -> dict:
     decisiones = snap.values.get("decisiones") or []
     fallida = decisiones[-1] if decisiones else {}
     pasos = _PASOS.get(fallida.get("accion"), set())
     if snap.interrupts or len(snap.next) != 1 or snap.next[0] not in pasos:
         raise NoDescartable("No hay una corrección fallida que se pueda descartar.")
 
-    anterior = snap
-    while anterior.parent_config:
-        anterior = grafo.get_state(anterior.parent_config)
-        if anterior.next == ("decision",) and anterior.interrupts:
-            break
-    else:
-        raise NoDescartable("No se encontró el punto de decisión anterior a la corrección.")
-
-    previo = grafo.checkpointer.get_tuple(anterior.config).checkpoint["channel_values"]
-    aceptadas = previo.get("decisiones") or []
+    guardado = snap.values.get("decision_previa_correccion")
+    if not guardado or "estado" not in guardado:
+        raise NoDescartable("Esta corrección se pidió antes de que se guardara el estado anterior; use el reintento.")
+    previo, aceptadas = guardado["estado"], guardado["decisiones"]
     if decisiones[:-1] != aceptadas or not previo.get("apertura") or not previo.get("consideraciones"):
         raise NoDescartable("El historial no permite verificar cuál era el borrador anterior.")
 
@@ -79,35 +72,19 @@ def plan(grafo: Any, snap: Any, caso_dir: Path) -> dict:
         if snap.values.get("apoderados") != ident or (espejo is not None and (not ident or espejo != Identificacion.model_validate(ident))):
             raise NoDescartable("La corrección cambió la identificación de apoderados. Reanude la corrección para conservar sus revisiones y ajustes.")
 
-    guardado = snap.values.get("decision_previa_correccion")
-    huella_previo = guardado["previo_sha256"] if guardado else fallida.get("previo_sha256")
-    if not huella_previo or huella(salidas.trabajo(caso_dir) / "previo.docx") != huella_previo:
+    if not guardado["previo_sha256"] or huella(salidas.trabajo(caso_dir) / "previo.docx") != guardado["previo_sha256"]:
         raise NoDescartable("El archivo del borrador anterior falta o cambió después de pedir la corrección.")
-    if guardado and guardado["ediciones_sha256"] != huella(caso_dir / ediciones.ARCHIVO):
+    if guardado["ediciones_sha256"] != huella(caso_dir / ediciones.ARCHIVO):
         raise NoDescartable("El archivo de ediciones cambió después de pedir la corrección.")
     capa = ediciones.leer(caso_dir)
     sincronizada, eventos = ediciones.sincronizar(previo, capa)
     if capa != sincronizada or eventos or capa["conflictos"]:
         raise NoDescartable("No se puede volver al borrador sin reconciliar las ediciones guardadas.")
-
-    espejo_actual = leer_archivo(caso_dir)
-    if guardado is None:
-        if aceptadas:
-            raise NoDescartable("Esta corrección no guardó una copia del archivo de la decisión anterior.")
-        try:
-            decision = Decision.model_validate_json(espejo_actual or b"")
-        except ValidationError as exc:
-            raise NoDescartable("El archivo de la corrección ya no coincide con el historial.") from exc
-        if decision.model_dump(mode="json", exclude={"previo_sha256"}) != {
-            k: v for k, v in fallida.items() if k not in {"previo_sha256", "fecha"}
-        }:
-            raise NoDescartable("El archivo de la corrección ya no coincide con el historial.")
-        guardado = {"anterior": None, "enviada": espejo_actual}
-    if guardado["enviada"] != espejo_actual:
+    if guardado["enviada"] != leer_archivo(caso_dir):
         raise NoDescartable("El archivo de la corrección cambió después de pedirla.")
 
     return {
-        **{campo: previo.get(campo, [] if campo == "ediciones_humanas" else None) for campo in _BORRADOR},
+        **{campo: previo.get(campo, [] if campo == "ediciones_humanas" else None) for campo in BORRADOR},
         "decisiones": Overwrite(aceptadas),
         "decision_previa_correccion": None,
         "restauracion_correccion": {

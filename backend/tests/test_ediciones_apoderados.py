@@ -142,6 +142,40 @@ def test_identificar_un_caso_editado_marca_el_texto_editado_y_la_decision_lo_con
     assert Identificacion.model_validate(valores["apoderados"]).apoderados == [ap]
 
 
+@pytest.mark.parametrize("accion", ["rehacer_consideraciones", "rehacer_apertura"])
+def test_descartar_una_correccion_conserva_la_identificacion_hecha_antes_de_pedirla(tmp_path, monkeypatch, accion):
+    caso = _montar(tmp_path, monkeypatch, activo=False)
+    [original] = api.ediciones(caso)["piezas"][CONTESTACION]["parrafos"]
+    _editar(caso, 0, original.replace("dio respuesta a la acción de tutela", "contestó la acción de tutela"))
+    monkeypatch.setattr(llm, "cliente_para", lambda cfg: llm.FakeClient())
+    assert rutas.identificar(caso)["ok"]
+    antes = _valores(caso)
+    identificada = Identificacion.model_validate(antes["apoderados"])
+    assert identificada.apoderados and antes["alertas"]["apoderados"] == identificada.alertas
+    marcas, vista_antes = _marcas(caso), _vista(caso)
+
+    class SinRespuesta:
+        def estructurado(self, *args, **kwargs):
+            raise llm.ErrorLLM("Sin respuesta sintética.")
+
+    monkeypatch.setattr(llm, "cliente_para", lambda cfg: SinRespuesta())
+    assert not api.decidir(caso, {"accion": accion, "instruccion": "Corrección que falla."})["ok"]
+    punto = api.estado(caso)["correccion_descartable"]
+
+    monkeypatch.setattr(llm, "cliente_para", lambda cfg: pytest.fail("Descartar no debe crear un cliente"))
+    r = api.descartar_correccion(caso, punto)
+    assert r["ok"] and r["estado"] == "esperando_decision"
+    despues = _valores(caso)
+    assert despues["apoderados"] == antes["apoderados"]
+    assert despues["alertas"] == antes["alertas"]
+    assert despues["bitacora"] == antes["bitacora"]
+    assert _marcas(caso) == marcas and _vista(caso) == vista_antes
+
+    monkeypatch.setattr(llm, "cliente_para", lambda cfg: llm.FakeClient())
+    r = api.decidir(caso, DECISION_EPS)
+    assert r["ok"] and r["estado"] == "terminado", r["error"]
+
+
 def test_run_rechaza_primero_los_conflictos_de_edicion_y_luego_los_apoderados(tmp_path, monkeypatch):
     caso, _, _ = provocar_conflicto(lambda cliente=None: montar_caso(tmp_path, monkeypatch, cliente))
     pendiente = estado_apoderados.Bloqueo("ap1", "María Pérez Gómez", "accionada", "Sin respuesta del registro.")

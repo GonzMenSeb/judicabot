@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import ast
-import hashlib
 import json
 import logging
 import shutil
@@ -217,7 +216,7 @@ def _leer_estado(g: Any, hilo: dict, cfg: Config, caso_dir: Path, regenerar_prev
             respuesta["correccion_descartable"] = correcciones.punto(snap)
         else:
             try:
-                correcciones.plan(g, snap, caso_dir)
+                correcciones.plan(snap, caso_dir)
             except correcciones.NoDescartable:
                 pass
             except Exception:
@@ -514,6 +513,8 @@ def decidir(caso_dir: str | Path, decision: dict) -> dict:
                     "enviada": enviada,
                     "previo_sha256": huella_previo,
                     "ediciones_sha256": correcciones.huella(caso_dir / ed.ARCHIVO),
+                    "decisiones": valores.get("decisiones") or [],
+                    "estado": {campo: valores.get(campo) for campo in correcciones.BORRADOR},
                 }
             (caso_dir / "decision.json").write_bytes(enviada)
             g.invoke(
@@ -610,7 +611,7 @@ def descartar_correccion(caso_dir: str | Path, punto: str) -> dict:
         if not punto or punto != correcciones.punto(snap):
             raise correcciones.NoDescartable("El estado del caso cambió. Recargue Proceso antes de descartar la corrección.")
         if not correcciones.en_restauracion(snap):
-            actualizacion = correcciones.plan(g, snap, caso_dir)
+            actualizacion = correcciones.plan(snap, caso_dir)
             g.update_state(hilo, {**actualizacion, "caso_dir": str(caso_dir)}, as_node="decision")
         return _completar_descarte(g, hilo, cfg, caso_dir)
 
