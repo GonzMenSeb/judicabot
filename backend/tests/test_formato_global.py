@@ -61,7 +61,7 @@ def cliente(tmp_path, monkeypatch) -> TestClient:
 
 
 @pytest.fixture(scope="module")
-def sintetico(tmp_path_factory):
+def sintetico(tmp_path_factory, dataset_sintetico):
     if not (shutil.which("soffice") and shutil.which("pdftotext")):
         pytest.skip("requiere soffice y pdftotext")
     ruta = Path(__file__).resolve().parents[1] / "scripts" / "caso_sintetico.py"
