@@ -37,7 +37,7 @@ def _modulo():
 
 
 @pytest.fixture(scope="module")
-def caso(tmp_path_factory) -> tuple[object, Path, dict]:
+def caso(tmp_path_factory, dataset_sintetico) -> tuple[object, Path, dict]:
     modulo = _modulo()
     carpeta = tmp_path_factory.mktemp("sintetico")
     modulo.generar(carpeta)
