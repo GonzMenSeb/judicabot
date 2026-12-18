@@ -11,6 +11,7 @@ from tutela2.clasificar import EVIDENCIA_SIN_ROL, EVIDENCIA_SIN_TEXTO
 from tutela2.config import Config, JevConfig, LLMConfig
 from tutela2.jev import ErrorJev, FakeJev
 from tutela2.jev_roles import EVIDENCIA_JEV, OpinionRol, aplicar, rellenable
+from tutela2.llm import FakeClient
 from tutela2.models import Doc, Ingesta, Pagina
 
 TEXTO_SIN_RASGOS = "Lorem ipsum dolor sit amet consectetur adipiscing elit."
@@ -387,6 +388,73 @@ def test_relleno_no_acepta_como_fallo_un_documento_de_otro_radicado(tmp_path):
     assert (ajeno.rol, ajeno.rol_origen) == ("otro", "contenido") and OTRO_CUI in ajeno.evidencia
     assert (ajeno.jev_rol, ajeno.jev_confianza) == ("fallo_a_quo", 0.97)
     assert "fallo_a_quo" in ing.faltantes
+
+
+@pytest.mark.parametrize(
+    ("rol", "archivo_propio"),
+    [("escrito_tutela", "002Escrito.txt"), ("impugnacion", "005Correo.txt")],
+)
+def test_relleno_no_rescata_un_ajeno_ni_entrega_su_texto_al_modelo(tmp_path, rol, archivo_propio):
+    caso_sintetico(tmp_path)
+    (tmp_path / "insumos" / P1 / archivo_propio).unlink()
+    marca = "CONSTANCIA SINTETICA SIN RELACION CON EL CASO"
+    extra(tmp_path, "030Ajeno.txt", f"Radicado: {OTRO_CUI}\n{marca}")
+    extra(tmp_path, "040Local.txt", f"Radicado: {CUI}\n{TEXTO_SIN_RASGOS}")
+    base = ingest.ingerir(tmp_path, APAGADO)
+    ajeno = por_nombre(base, "030Ajeno.txt")
+    assert ajeno.doc_id in base.docs_ajenos and rol in base.faltantes
+    assert (ajeno.rol, ajeno.evidencia) == ("otro", EVIDENCIA_SIN_ROL)
+
+    fake = FakeJev(por_nombre_jev({"030Ajeno.txt": rol, "040Local.txt": "contestacion"}))
+    ing = ingest.ingerir(tmp_path, RELLENO, jev=fake)
+    ajeno = por_nombre(ing, "030Ajeno.txt")
+    propio = por_nombre(ing, "040Local.txt")
+    assert (ajeno.rol, ajeno.rol_origen) == ("otro", "contenido")
+    assert (ajeno.jev_rol, ajeno.jev_confianza) == (rol, 0.97)
+    assert ing.docs_ajenos == base.docs_ajenos and ing.faltantes == base.faltantes
+    assert (propio.rol, propio.rol_origen) == ("contestacion", "jev")
+    assert any(marca in estado for estado, _ in fake.llamadas)
+
+    redactor = FakeClient()
+    graph.nodo_apertura(graph.estado_inicial(tmp_path, RELLENO, ing), RELLENO, redactor)
+    [(_, prompt)] = redactor.llamadas
+    assert marca not in prompt and "030Ajeno.txt" not in prompt
+    assert TEXTO_SIN_RASGOS in prompt and "040Local.txt" in prompt
+
+    confirmado = ingest.reaplicar(ing, {ajeno.doc_id: rol})
+    assert por_nombre(confirmado, "030Ajeno.txt").rol_origen == "usuario"
+    assert ajeno.doc_id not in confirmado.docs_ajenos and rol not in confirmado.faltantes
+
+
+def test_relleno_no_rescata_un_ajeno_al_cambiar_las_partes_del_acta(tmp_path):
+    caso_sintetico(tmp_path, con_acta_2a=False)
+    extra(tmp_path, "020Listado.txt", f"{TEXTO_SIN_RASGOS}\nPERSONA DE EJEMPLO DEMANDANTE/ACCIONANTE")
+    extra(tmp_path, "030Ajeno.txt", f"Radicado: {OTRO_CUI}\nConstancia de PERSONA DE EJEMPLO.")
+    base = ingest.ingerir(tmp_path, APAGADO)
+    ajeno = por_nombre(base, "030Ajeno.txt")
+    assert ajeno.doc_id in base.docs_ajenos
+    assert por_nombre(base, "020Listado.txt").rol == "otro"
+
+    fake = FakeJev(por_nombre_jev({"020Listado.txt": "acta_reparto_2a"}))
+    ing = ingest.ingerir(tmp_path, RELLENO, jev=fake)
+    listado = por_nombre(ing, "020Listado.txt")
+    assert (listado.rol, listado.rol_origen) == ("acta_reparto_2a", "jev")
+    assert ing.metadatos.accionante == "PERSONA DE EJEMPLO"
+    assert ajeno.doc_id in ing.docs_ajenos and ajeno.doc_id not in ing.docs_revisar
+    assert "Constancia de PERSONA DE EJEMPLO." not in ingest.texto_para_llm(ing)
+    assert ajeno.doc_id in ingest.reaplicar(ing, {}).docs_ajenos
+
+
+def test_relleno_no_trata_como_ajeno_un_documento_para_revisar(tmp_path):
+    caso_sintetico(tmp_path)
+    extra(tmp_path, "040Constancia.txt", f"Radicado: {OTRO_CUI}\nConstancia de MARIA PRUEBA UNO.")
+    fake = FakeJev(por_nombre_jev({"040Constancia.txt": "contestacion"}))
+
+    ing = ingest.ingerir(tmp_path, RELLENO, jev=fake)
+    constancia = por_nombre(ing, "040Constancia.txt")
+    assert (constancia.rol, constancia.rol_origen) == ("contestacion", "jev")
+    assert constancia.doc_id in ing.docs_revisar and constancia.doc_id not in ing.docs_ajenos
+    assert f"040Constancia.txt\n{ingest.AVISO_REVISAR}" in ingest.texto_para_llm(ing)
 
 
 def test_relleno_asigna_un_rol_unico_si_nadie_lo_tiene(tmp_path):

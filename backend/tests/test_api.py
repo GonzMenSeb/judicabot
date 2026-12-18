@@ -2,16 +2,31 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from datetime import datetime
 
 import pytest
 from langgraph.types import Command
 from test_graph import AUTO, DECISION, FALLO_DOCX, Verificador, ingesta_sintetica
 
-from tutela2 import api, cli, correcciones, descarte, ediciones, fallos, graph, ingest, llm, registro_apoderados
+from tutela2 import (
+    api,
+    cli,
+    correcciones,
+    decision_vista,
+    descarte,
+    ediciones,
+    fallos,
+    graph,
+    ingest,
+    llm,
+    registro_apoderados,
+    termino,
+)
 from tutela2 import citas as citas_real
 from tutela2 import config as cfgmod
 from tutela2.config import Config, JevConfig, LLMConfig
 from tutela2.jev import FakeJev
+from tutela2.letras import fecha_larga
 from tutela2.llm import ErrorLLM
 from tutela2.models import Identificacion, Ingesta
 
@@ -221,17 +236,54 @@ def test_improcedente_con_causal_y_advertir_sin_amparar_llega_al_fallo(caso):
     assert "REVOCA Y DECLARA IMPROCEDENTE POR COSA JUZGADA" in celdas
 
 
-def test_oficio_sin_fecha_fallo_usa_hoy(caso):
-    from datetime import date
+@pytest.fixture(
+    params=[
+        ("2026-12-31T23:59:59+00:00", "2026-12-31"),
+        ("2027-01-01T00:30:00+00:00", "2026-12-31"),
+        ("2027-01-01T04:59:59+00:00", "2026-12-31"),
+        ("2027-01-01T05:00:00+00:00", "2027-01-01"),
+    ],
+    ids=lambda par: par[0],
+)
+def reloj_colombia(request, monkeypatch):
+    instante, fecha = request.param
 
+    class Reloj(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.fromisoformat(instante).astimezone(tz)
+
+    monkeypatch.setattr(termino, "datetime", Reloj)
+    monkeypatch.setattr(graph, "datetime", Reloj)
+    return instante, fecha
+
+
+def test_fecha_del_requerimiento_en_colombia(caso, monkeypatch, reloj_colombia):
     from docx import Document
 
+    _, fecha = reloj_colombia
+    monkeypatch.setattr(ingest, "ingerir", lambda d, c: ingesta_sintetica(["impugnacion"]))
+    assert api.nuevo(caso)["estado"] == "incompleto"
+    doc = Document(caso / "salidas/trabajo/requerimiento.docx")
+    assert doc.paragraphs[0].text == f"Medellín, {fecha_larga(fecha)}"
+
+
+def test_oficio_sin_fecha_fallo_usa_hoy(caso, reloj_colombia):
+    from docx import Document
+
+    instante, fecha = reloj_colombia
     api.nuevo(caso)
-    api.iniciar(caso)
+    assert api.iniciar(caso)["payload"]["fecha_hoy"] == fecha
+    vista = decision_vista.decision_vista(DECISION, ingesta_sintetica().metadatos)
+    assert vista["fecha_por_defecto"] is True and vista["fecha_fallo"] == fecha
     r = api.decidir(caso, {**DECISION, "fecha_fallo": None, "fecha_oficio": None})
     assert r["ok"], r["error"]
-    texto = "\n".join(p.text for p in Document(str(caso / "salidas/por_radicar/OficioRemiteCorteConstitucional.docx")).paragraphs)
-    assert "FALTA" not in texto and str(date.today().year) in texto
+    assert r["resumen"]["decision"]["fecha"] == instante
+    assert r["resumen"]["decision"]["fecha_fallo"] is None
+    assert f"Medellín, {fecha_larga(fecha)}" in _parrafos_fallo(caso)
+    oficio = Document(caso / "salidas/por_radicar/OficioRemiteCorteConstitucional.docx")
+    texto = "\n".join(p.text for p in oficio.paragraphs)
+    assert "FALTA" not in texto and f"Medellín, {fecha_larga(fecha)}" in texto
 
 
 def test_nuevo_conserva_roles_y_auto(caso):

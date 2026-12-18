@@ -5,7 +5,7 @@ import json
 import logging
 import traceback
 import unicodedata
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
 
@@ -13,7 +13,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 from pydantic import BaseModel, ValidationError
 
-from tutela2 import apoderados, citas, correcciones, eventos, expediente, fallos, formulas, ingest, lint, prompts
+from tutela2 import apoderados, citas, correcciones, eventos, expediente, fallos, formulas, ingest, lint, prompts, termino
 from tutela2.config import Config
 from tutela2.jev import JevClient, cliente_jev
 from tutela2.jev_metadatos import verificar_apertura
@@ -553,7 +553,7 @@ def _payload_decision(state: Estado) -> dict:
         "alertas": state.get("alertas") or {},
         "accionadas": md.get("accionadas", []),
         "vinculadas": md.get("vinculadas", []),
-        "fecha_hoy": date.today().isoformat(),
+        "fecha_hoy": termino.hoy().isoformat(),
     }
 
 

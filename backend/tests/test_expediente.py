@@ -7,9 +7,11 @@ from io import BytesIO
 
 import pytest
 from docx import Document
+from test_doc_formato import celda
 from test_graph import DECISION, Verificador, ingesta_sintetica
+from test_render import construir_estado
 
-from tutela2 import api, expediente, ingest, render, salidas
+from tutela2 import api, expediente, ingest, render, salidas, termino
 from tutela2 import citas as citas_real
 from tutela2.config import Config, LLMConfig
 from tutela2.models import (
@@ -133,6 +135,30 @@ def test_arbol_completo_con_formato_y_compulsa(tmp_path, monkeypatch):
     assert hashes
     for rel, sha in hashes.items():
         assert hashlib.sha256((carpeta / "salidas" / rel).read_bytes()).hexdigest() == sha
+    fallo = carpeta / "salidas" / PRINCIPAL / "003FalloSegunda202600001.docx"
+    oficio = carpeta / "salidas/por_radicar/OficioRemiteCorteConstitucional.docx"
+    assert f"Medellín, {render.fecha_larga('2026-10-20')}" in _parrafos(fallo)
+    assert f"Medellín, {render.fecha_larga('2026-10-21')}" in _parrafos(oficio)
+    formato = Document(carpeta / "salidas" / PRINCIPAL / "004FormatoCalificacion202600001.docx")
+    assert [celda(formato, 0, c).text for c in (2, 4, 6)] == ["20", "10", "2026"]
+
+
+def test_el_expediente_conserva_una_sola_fecha_si_pasa_la_medianoche(tmp_path, monkeypatch):
+    dias = iter([date(2026, 12, 31)])
+    monkeypatch.setattr(termino, "hoy", lambda: next(dias, date(2027, 1, 1)))
+    estado = construir_estado()
+    estado["decisiones"][1]["generar_formato"] = True
+    expediente.generar_final(tmp_path, estado, Config())
+
+    raiz = tmp_path / "salidas"
+    principal = raiz / PRINCIPAL
+    encabezado = "Medellín, treinta y uno (31) de diciembre de dos mil veintiséis (2026)"
+    assert encabezado in _parrafos(next(principal.glob("003Fallo*.docx")))
+    assert encabezado in _parrafos(raiz / "por_radicar/OficioRemiteCorteConstitucional.docx")
+    assert encabezado in _parrafos(raiz / "trabajo/declaracion_ia.docx")
+    formato = Document(next(principal.glob("004Formato*.docx")))
+    assert [celda(formato, 0, c).text for c in (2, 4, 6)] == ["31", "12", "2026"]
+    assert "31 de diciembre de 2026" in _seccion_pendientes_del_informe(tmp_path)[0]
 
 
 def test_sin_formato_no_hay_004_ni_envio(tmp_path, monkeypatch):
@@ -214,15 +240,6 @@ def _doc_extra(doc_id: str, nombre: str, **cambios) -> Doc:
         doc_id=doc_id, ruta=f"1a/{nombre}", nombre=nombre, instancia="1a", rol="memorial", sha256=doc_id,
         paginas=[Pagina(n=1, texto="Texto de un documento adicional del expediente.")], **cambios,
     )
-
-
-def _congelar_hoy(monkeypatch):
-    class _Hoy(date):
-        @classmethod
-        def today(cls):
-            return date(2026, 11, 4)
-
-    monkeypatch.setattr(expediente, "date", _Hoy)
 
 
 def _capturar_pendientes(monkeypatch) -> list[list[str] | None]:
@@ -374,7 +391,7 @@ def test_informe_lista_pendientes_y_valores_por_defecto(tmp_path, monkeypatch):
         ing.docs_revisar = ["1a-050"]
         ing.docs_ajenos = ["1a-052"]
 
-    _congelar_hoy(monkeypatch)
+    monkeypatch.setattr(termino, "hoy", lambda: date(2026, 11, 4))
     vistos = _capturar_pendientes(monkeypatch)
     carpeta = _caso(tmp_path, monkeypatch, con_acta=False, ajustar=ajustar)
     api.nuevo(carpeta)

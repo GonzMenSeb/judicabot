@@ -1213,55 +1213,78 @@ def _alertas_fechas(legibles: list[Doc], fechas: Fechas) -> list[str]:
     return alertas
 
 
-def _derivar(
+def _pertenencia(
     docs: list[Doc],
-    ignorados: list[str],
-    alertas_lectura: list[str],
-    llamadas_jev: list[dict] | None = None,
-) -> Ingesta:
-    derivadas: list[str] = []
-    for carpeta in ignorados:
-        derivadas.append(
-            f"Se ignoró la carpeta {carpeta}: corresponde a segunda instancia y no se lee."
-        )
-
-    for d in docs:
-        d.cuis = list(Counter(extraer_cuis(d.texto())))
-    prefijo = _prefijo_caso(docs)
-    ajenos: list[str] = []
-    revisar: list[str] = []
+    prefijo: str | None,
+    ajenos_previos: dict[str, str] | None = None,
+) -> tuple[dict[str, str], list[str], list[str]]:
     if prefijo is None:
-        derivadas.append(
+        return {}, [], [
             "No se encontró ningún CUI de 23 dígitos; no se pudo verificar la pertenencia de los documentos al caso."
-        )
-    else:
-        fuera = {d.doc_id: c for d in docs if (c := _cuis_ajenos(d, prefijo))}
-        acta = _partes_acta(
-            [d for d in docs if d.doc_id not in fuera or d.rol in ROLES_OBLIGATORIOS]
-        )
-        accionantes = _unicos(acta[1]) if acta else []
-        accionadas = _unicos(acta[2]) if acta else []
-        juzgado = juzgado_de_radicado(prefijo + "00")
-        for d in docs:
+        ]
+    ajenos_previos = ajenos_previos or {}
+    ajenos: dict[str, str] = {}
+    revisar: list[str] = []
+    alertas: list[str] = []
+    fuera = {d.doc_id: c for d in docs if (c := _cuis_ajenos(d, prefijo))}
+    acta = _partes_acta(
+        [
+            d
+            for d in docs
+            if d.doc_id not in ajenos_previos
+            and (d.doc_id not in fuera or d.rol in ROLES_OBLIGATORIOS)
+        ]
+    )
+    accionantes = _unicos(acta[1]) if acta else []
+    accionadas = _unicos(acta[2]) if acta else []
+    juzgado = juzgado_de_radicado(prefijo + "00")
+    for d in docs:
+        motivo = ajenos_previos.get(d.doc_id)
+        if motivo is None:
             cabecera = fuera.get(d.doc_id)
             if not cabecera:
                 continue
             if d.rol in ROLES_OBLIGATORIOS:
-                derivadas.append(
+                alertas.append(
                     f"{d.doc_id} {d.nombre}: es {d.rol} pero sus CUIs ({', '.join(cabecera)}) no corresponden al caso {prefijo}; revisar."
                 )
                 continue
             nombra = _nombra_al_caso(d, accionantes, accionadas, juzgado)
             if nombra:
                 revisar.append(d.doc_id)
-                derivadas.append(
+                alertas.append(
                     f"{d.doc_id} {d.nombre}: sus CUIs ({', '.join(cabecera)}) no corresponden al caso {prefijo}, pero el texto nombra {nombra}; queda para revisar y se entrega al modelo con una marca."
                 )
                 continue
-            ajenos.append(d.doc_id)
-            derivadas.append(
-                f"{d.doc_id} {d.nombre}: sus CUIs ({', '.join(cabecera)}) no corresponden al caso {prefijo}; se trata como ajeno."
-            )
+            motivo = f"sus CUIs ({', '.join(cabecera)}) no corresponden al caso {prefijo}; se trata como ajeno."
+        ajenos[d.doc_id] = motivo
+        alertas.append(f"{d.doc_id} {d.nombre}: {motivo}")
+    return ajenos, revisar, alertas
+
+
+def _derivar(
+    docs: list[Doc],
+    ignorados: list[str],
+    alertas_lectura: list[str],
+    llamadas_jev: list[dict] | None = None,
+) -> Ingesta:
+    derivadas = [
+        f"Se ignoró la carpeta {carpeta}: corresponde a segunda instancia y no se lee."
+        for carpeta in ignorados
+    ]
+
+    for d in docs:
+        d.cuis = list(Counter(extraer_cuis(d.texto())))
+    prefijo = _prefijo_caso(docs)
+    ajenos_sin_jev = None
+    if any(d.rol_origen == "jev" for d in docs):
+        sin_jev = [
+            d.model_copy(update={"rol": "otro"}) if d.rol_origen == "jev" else d
+            for d in docs
+        ]
+        ajenos_sin_jev, _, _ = _pertenencia(sin_jev, _prefijo_caso(sin_jev))
+    ajenos, revisar, alertas_pertenencia = _pertenencia(docs, prefijo, ajenos_sin_jev)
+    derivadas += alertas_pertenencia
 
     vistos: dict[str, str] = {}
     for d in docs:
@@ -1324,7 +1347,7 @@ def _derivar(
     derivadas += _alertas_fechas(legibles, metadatos.fechas)
     return Ingesta(
         documentos=docs,
-        docs_ajenos=ajenos,
+        docs_ajenos=list(ajenos),
         docs_revisar=revisar,
         faltantes=faltantes,
         esperados_faltantes=esperados,
@@ -1366,7 +1389,10 @@ def _segunda_opinion_jev(
         return [], []
     llamadas: list[dict] = []
     opiniones, alertas = segunda_opinion(docs, cliente, cfg, llamadas=llamadas)
-    return alertas + aplicar(docs, opiniones, cfg), llamadas
+    ajenos = None
+    if opiniones and cfg.jev.modo == "relleno":
+        ajenos, _, _ = _pertenencia(docs, _prefijo_caso(docs))
+    return alertas + aplicar(docs, opiniones, cfg, ajenos=ajenos), llamadas
 
 
 def ingerir(caso_dir: Path, cfg: Config, jev: JevClient | None = None) -> Ingesta:

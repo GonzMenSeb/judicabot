@@ -9,7 +9,7 @@ from docx.oxml.ns import qn
 from docx.shared import Pt, RGBColor
 from docx.table import _Cell
 
-from tutela2 import radicado
+from tutela2 import radicado, termino
 from tutela2.config import Config
 from tutela2.models import Decision, Metadatos
 
@@ -103,13 +103,13 @@ def _limpiar_cola(doc) -> None:
         cuerpo.remove(h)
 
 
-def render_formato(md: Metadatos, decision: Decision, cfg: Config, ruta: Path) -> Path:
+def render_formato(md: Metadatos, decision: Decision, cfg: Config, ruta: Path, hoy: date | None = None) -> Path:
     doc = Document(str(PLANTILLA))
     t = doc.tables[0]
     despacho = cfg.despacho
 
-    hoy = _fecha(decision.fecha_fallo) or date.today()
-    _poner_fecha(t, list(t._tbl.tr_lst[0].tc_lst), (2, 4, 6), hoy.isoformat(), "fecha de la evaluación")
+    fecha = _fecha(decision.fecha_fallo) or hoy or termino.hoy()
+    _poner_fecha(t, list(t._tbl.tr_lst[0].tc_lst), (2, 4, 6), fecha.isoformat(), "fecha de la evaluación")
 
     def texto(valor: str | None, nombre: str) -> tuple[str, bool]:
         v = (valor or "").strip()
