@@ -1336,11 +1336,16 @@ def test_un_flujo_cortado_sin_stop_reason_es_una_conexion_interrumpida_y_no_un_f
     assert "sin stop_reason" in e.detalle
 
 
-def test_un_error_enviado_a_mitad_del_flujo_se_clasifica_por_su_tipo():
-    evento = {"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}}
+@pytest.mark.parametrize(
+    ("tipo_api", "familia"),
+    [("overloaded_error", "servicio"), ("rate_limit_error", "limite"), ("api_error", "servicio")],
+)
+def test_un_error_enviado_a_mitad_del_flujo_se_clasifica_por_su_tipo_y_se_cuenta_como_posible_cobro(tipo_api, familia):
+    evento = {"type": "error", "error": {"type": tipo_api, "message": "Overloaded"}}
     cuerpo = f"event: error\ndata: {json.dumps(evento)}\n\n".encode()
     e = _error_sdk(lambda p: httpx.Response(200, headers={"content-type": "text/event-stream"}, content=cuerpo))
-    assert e.familia == "servicio" and "APIStatusError" in e.detalle and "APIStatusError" not in str(e)
+    assert e.familia == familia and "APIStatusError" in e.detalle and "APIStatusError" not in str(e)
+    assert e.sin_coste is False
 
 
 def test_un_texto_que_no_es_json_se_toma_por_respuesta_alterada_y_uno_con_otra_forma_por_esquema(sdk):

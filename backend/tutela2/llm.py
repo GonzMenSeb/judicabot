@@ -191,6 +191,12 @@ def _error_clave_invalida(proveedor: str) -> ErrorLLM:
     )
 
 
+def _llego_dentro_del_flujo(e: BaseException) -> bool:
+    """Un error con estado 2xx es un evento ``error`` enviado una vez aceptada la petición: el proveedor pudo haber generado y cobrado."""
+    estado = getattr(e, "status_code", None)
+    return isinstance(estado, int) and 200 <= estado < 300
+
+
 def _error_proveedor(e: BaseException, cfg: Config, nodo: str | None = None, *, hubo_respuesta: bool = False) -> ErrorLLM:
     familia = _familia_del_error(e) or "desconocido"
     tipo = "ConnectError" if familia == "conexion" else type(e).__name__
@@ -199,7 +205,7 @@ def _error_proveedor(e: BaseException, cfg: Config, nodo: str | None = None, *, 
         cfg,
         nodo,
         detalle=f"{tipo}: {e}",
-        sin_coste=not hubo_respuesta and fallos.familia(familia).sin_coste,
+        sin_coste=not (hubo_respuesta or _llego_dentro_del_flujo(e)) and fallos.familia(familia).sin_coste,
     )
 
 
