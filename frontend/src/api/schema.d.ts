@@ -632,6 +632,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/jobs/{job_id}/omitir-jev": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Omitir Jev */
+        post: operations["omitir_jev_api_jobs__job_id__omitir_jev_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/modelo": {
         parameters: {
             query?: never;
@@ -1255,6 +1272,8 @@ export interface components {
             gemini_key: boolean;
             /** Jev Key */
             jev_key: boolean;
+            /** Jev Key Invalida */
+            jev_key_invalida: boolean;
             /** Modelo */
             modelo: string;
             /** Modelos */
@@ -1418,6 +1437,8 @@ export interface components {
             jev: components["schemas"]["IAJev"];
             /** Jev Key */
             jev_key: boolean;
+            /** Jev Key Invalida */
+            jev_key_invalida: boolean;
             /** Max Retries */
             max_retries: number;
             /** Max Tokens */
@@ -3424,6 +3445,53 @@ export interface operations {
                     "application/json": components["schemas"]["EventosJob"];
                     "text/event-stream": string;
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    omitir_jev_api_jobs__job_id__omitir_jev_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: boolean;
+                    };
+                };
+            };
+            /** @description Job no encontrado. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description La ejecución ya terminó. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

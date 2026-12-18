@@ -1406,11 +1406,43 @@ def test_declaracion_marca_la_llamada_fallida_de_jev(tmp_path):
     assert "Empresa proveedora | Anthropic PBC; TypeSafe AI" in plano
 
 
-def test_declaracion_lista_el_alias_de_jev_solo_si_no_hay_modelo_efectivo(tmp_path):
+def test_declaracion_con_consultas_a_jev_sin_respuesta_utilizable_nombra_a_typesafe_sin_texto_tecnico(tmp_path):
+    estado = construir_estado()
+    error = ErrorJev("La respuesta de Jev no se pudo leer.", enviada=True, causa="ilegible")
+    estado["bitacora"] = [llamada_fallida("roles", "texto del expediente", {"p": {}}, "jev-latest", error) for _ in range(2)]
+    estado["bitacora"].append(llamada_fallida("metadatos", "e", {"p": {}}, "jev-latest", error))
+    plano = "\n".join(lineas(render.render_declaracion_ia(estado, Config(), tmp_path / "d.docx", hoy=HOY)))
+    assert "TypeSafe AI (Jev), un modelo de decisión que no genera texto" in plano
+    assert "como segunda opinión sobre el rol de cada documento del expediente" in plano
+    assert "para verificar el sentido de la decisión de primera instancia y el rol del impugnante" in plano
+    assert "fragmentos acotados de los documentos del expediente (consultas sin respuesta utilizable: 3 de 3)" in plano
+    assert "Empresa proveedora | TypeSafe AI" in plano and "Modelos usados | sin respuesta utilizable" in plano
+    assert "Falló: La respuesta de Jev no se pudo leer." in plano
+    assert "<html" not in plano and "IncompleteRead" not in plano and "texto del expediente" not in plano
+
+
+def test_declaracion_con_jev_parcial_cuenta_solo_las_consultas_fallidas(tmp_path):
+    estado = construir_estado()
+    error = ErrorJev("Jev no está disponible ahora (error 502).", enviada=True, causa="no_disponible")
+    estado["bitacora"].append(_llamada_jev("roles"))
+    estado["bitacora"].append(llamada_fallida("roles", "e", {"p": {}}, "jev-latest", error))
+    plano = "\n".join(lineas(render.render_declaracion_ia(estado, Config(), tmp_path / "d.docx", hoy=HOY)))
+    assert "(consultas sin respuesta utilizable: 1 de 2)" in plano
+    assert "TypeSafe AI: jev-1.14.0" in plano and "jev-latest" not in plano.split("Modelos usados")[1].splitlines()[0]
+
+
+def test_declaracion_sin_consultas_fallidas_no_menciona_consultas_sin_respuesta(tmp_path):
+    estado = construir_estado()
+    estado["bitacora"].append(_llamada_jev("roles"))
+    plano = "\n".join(lineas(render.render_declaracion_ia(estado, Config(), tmp_path / "d.docx", hoy=HOY)))
+    assert "sin respuesta utilizable" not in plano
+
+
+def test_declaracion_lista_el_alias_de_jev_solo_si_hay_una_respuesta_con_modelo(tmp_path):
     estado = construir_estado()
     estado["bitacora"] = [llamada_fallida("roles", "e", {"p": {}}, "jev-latest", ErrorJev("boom", enviada=True))]
     plano = "\n".join(lineas(render.render_declaracion_ia(estado, Config(), tmp_path / "d.docx", hoy=HOY)))
-    assert "Modelos usados | jev-latest" in plano
+    assert "Modelos usados | sin respuesta utilizable" in plano and "Modelos usados | jev-latest" not in plano
     estado["bitacora"].append(_llamada_jev("roles"))
     plano = "\n".join(lineas(render.render_declaracion_ia(estado, Config(), tmp_path / "d2.docx", hoy=HOY)))
     assert "Modelos usados | jev-1.14.0" in plano and "Modelos usados | jev-latest" not in plano

@@ -16,7 +16,7 @@ from pydantic import BaseModel, ValidationError
 from tutela2 import apoderados, citas, correcciones, eventos, expediente, fallos, formulas, ingest, lint, prompts, termino
 from tutela2.config import Config
 from tutela2.jev import JevClient, cliente_jev
-from tutela2.jev_metadatos import verificar_apertura
+from tutela2.jev_metadatos import FALLO_APERTURA, verificar_apertura
 from tutela2.llm import LLMClient, leer_secciones, seccion
 from tutela2.models import (
     AperturaLLM,
@@ -57,6 +57,7 @@ def estado_inicial(caso_dir: Path, cfg: Config, ing: Ingesta) -> Estado:
         "bitacora": list(ing.llamadas_jev),
         "salidas": {},
         "jev_metadatos": None,
+        "jev_fallo_apertura": None,
         "apoderados": None,
     }
 
@@ -318,7 +319,12 @@ def nodo_validar_apertura(state: Estado, cfg: Config, jev: JevClient | None = No
     for campo, texto in medidas.items():
         mensajes += lint.extension(texto, cfg.rango_palabras[campo], campo)
     mensajes += _verificar_metadatos(ap, ing)
-    alertas_jev, llamadas_jev, metadatos_jev = verificar_apertura(ing, ap, jev, cfg)
+    previo_fallo = state.get("jev_fallo_apertura")
+    if previo_fallo and state.get("intentos", {}).get("apertura", 0) > 1:
+        alertas_jev, llamadas_jev, metadatos_jev = [previo_fallo], [], None
+    else:
+        alertas_jev, llamadas_jev, metadatos_jev = verificar_apertura(ing, ap, jev, cfg)
+    fallo_jev = next((a for a in alertas_jev if a.startswith(FALLO_APERTURA)), None)
     mensajes += alertas_jev
     mensajes += lint.duplicados(
         [p for texto in prosa.values() for p in texto.split("\n\n") if p.strip()], cfg.jaccard_duplicados
@@ -336,6 +342,7 @@ def nodo_validar_apertura(state: Estado, cfg: Config, jev: JevClient | None = No
         **_cierre_validacion(state, cfg, "apertura", mensajes),
         "bitacora": llamadas_jev,
         "jev_metadatos": metadatos_jev,
+        "jev_fallo_apertura": fallo_jev,
     }
 
 

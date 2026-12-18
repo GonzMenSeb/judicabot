@@ -123,6 +123,7 @@ def test_get_sin_preferencias_devuelve_los_valores_por_defecto(cliente, archivo)
         "api_key": False,
         "gemini_key": False,
         "jev_key": False,
+        "jev_key_invalida": False,
         "jev": {"modo": "apagado", "umbral": 0.9},
         "effort": "high",
         "max_tokens": 64000,

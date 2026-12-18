@@ -31,6 +31,7 @@ from tutela2 import config as cfgmod
 from tutela2 import festivos, termino
 from tutela2.config import Config
 from tutela2.estaticos import SIN_GZIP, CabecerasEstaticas
+from tutela2 import jev
 from tutela2.jev import clave_valida
 from tutela2.preferencias import Preferencias
 
@@ -117,6 +118,7 @@ class EstadoServidor(BaseModel):
     api_key: bool
     gemini_key: bool
     jev_key: bool
+    jev_key_invalida: bool
     modelo: str
     modelos: list[str]
     modelos_gemini: list[str]
@@ -249,6 +251,7 @@ def _ejecutar(job: dict[str, Any], fn: Callable[[], dict[str, Any]]) -> None:
     logger.addHandler(handler)
     token = _JOB_ACTUAL.set(job["id"])
     token_eventos = eventos.activar(buffer)
+    _, token_omision = jev.abrir_omision(job["id"])
     estado, error, resultado = "terminado", None, None
     try:
         eventos.emitir("sistema", "sistema", f"Inicio de «{job['cmd']}» en el caso {job['caso']}.", {"cmd": job["cmd"], "caso": job["caso"]})
@@ -261,6 +264,7 @@ def _ejecutar(job: dict[str, Any], fn: Callable[[], dict[str, Any]]) -> None:
         log.exception("Falló %s: %s", job["cmd"], exc)
         estado, error = "error", str(exc) or type(exc).__name__
     finally:
+        jev.cerrar_omision(job["id"], token_omision)
         eventos.desactivar(token_eventos)
         _JOB_ACTUAL.reset(token)
         logger.removeHandler(handler)
@@ -397,11 +401,13 @@ def estado_servidor() -> dict[str, Any]:
     from tutela2 import preferencias
 
     efectivas = preferencias_efectivas()
+    jev_key, jev_key_invalida = jev.estado_clave()
     return {
         "proveedor": preferencias.proveedor_activo(efectivas),
         "api_key": bool(os.environ.get("ANTHROPIC_API_KEY")),
         "gemini_key": bool(os.environ.get("GEMINI_API_KEY", "").strip()),
-        "jev_key": bool(os.environ.get("JEV_API_KEY", "").strip()),
+        "jev_key": jev_key,
+        "jev_key_invalida": jev_key_invalida,
         "modelo": preferencias.modelo_activo(efectivas),
         "modelos": list(cfgmod.modelos_permitidos()),
         "modelos_gemini": list(cfgmod.modelos_permitidos("gemini")),
@@ -612,6 +618,25 @@ def leer_job(job_id: str) -> dict[str, Any]:
     if job is None:
         raise HTTPException(404, "Job no encontrado.")
     return {**job, "log": list(job["log"])[-200:]}
+
+
+@app.post(
+    "/api/jobs/{job_id}/omitir-jev",
+    responses={404: {"description": "Job no encontrado."}, 409: {"description": "La ejecución ya terminó."}},
+)
+def omitir_jev(job_id: str) -> dict[str, bool]:
+    from tutela2 import eventos
+
+    if job_id not in JOBS:
+        raise HTTPException(404, "Job no encontrado.")
+    if not jev.omitir_jev(job_id):
+        raise HTTPException(409, "La ejecución ya terminó.")
+    buffer = eventos.buffer(job_id)
+    if buffer is not None:
+        buffer.agregar(
+            "sistema", "sistema", "Se sigue sin la segunda opinión de Jev por decisión del usuario.", {"jev": "omitido"}
+        )
+    return {"omitida": True}
 
 
 @app.put("/api/casos/{caso_id}/revision")

@@ -1426,8 +1426,14 @@ def render_informe(estado: dict, cfg: Config | dict, ruta: Path, pendientes: lis
     return d.guardar(ruta)
 
 
+SIN_RESPUESTA = "sin respuesta utilizable"
+
+
 def _modelos_usados(c: Any, cfg: Config, proveedor: str | None = None) -> list[str]:
-    llamadas = [b for b in c.bitacora if proveedor in (None, b.proveedor)]
+    todas = [b for b in c.bitacora if proveedor in (None, b.proveedor)]
+    llamadas = [b for b in todas if not b.error]
+    if todas and not llamadas:
+        return [SIN_RESPUESTA]
     resueltos = {
         b.modelo_pedido
         for b in llamadas
@@ -1517,7 +1523,9 @@ def _proveedores_usados(c: Any, cfg: Config) -> list[str]:
 
 
 def _uso_ia(c: Any) -> str:
-    nodos = {b.nodo for b in c.bitacora if b.proveedor == "jev"}
+    consultas = [b for b in c.bitacora if b.proveedor == "jev"]
+    nodos = {b.nodo for b in consultas}
+    fallidas = sum(1 for b in consultas if b.error)
     fines = []
     if "roles" in nodos:
         fines.append("como segunda opinión sobre el rol de cada documento del expediente")
@@ -1525,9 +1533,11 @@ def _uso_ia(c: Any) -> str:
         fines.append("para verificar el sentido de la decisión de primera instancia y el rol del impugnante")
     if not fines:
         return USO_IA
+    sin_respuesta = f" (consultas sin respuesta utilizable: {fallidas} de {len(consultas)})" if fallidas else ""
     return (
         f"{USO_IA}. Además se consultó a {PROVEEDORES['jev']} (Jev), un modelo de decisión que no genera texto, "
         f"{' y '.join(fines)}; para ello se le enviaron fragmentos acotados de los documentos del expediente"
+        f"{sin_respuesta}"
     )
 
 

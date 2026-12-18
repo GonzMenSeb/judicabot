@@ -50,6 +50,7 @@ agregarMocks([
       api_key: true,
       gemini_key: false,
       jev_key: false,
+      jev_key_invalida: false,
       modelo: "claude-sonnet-5-5",
       modelos: ["claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-5-5"],
       modelos_gemini: ["gemini-4-argon", "gemini-4-carbon", "gemini-4-hydrogen"],

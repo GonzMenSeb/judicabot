@@ -245,6 +245,21 @@ def test_error_de_jev_produce_una_sola_alerta_y_ningun_dato():
     assert bitacora == [] and jev_md is None
 
 
+def test_la_alerta_de_un_fallo_dice_la_causa_y_que_la_verificacion_es_opcional():
+    error = ErrorJev("Jev no está disponible ahora (error 502).", enviada=True, causa="no_disponible")
+    alertas, _, _ = verificar_apertura(ingesta(), apertura(), FakeJev(lanza(error)), CFG_SOMBRA)
+    assert alertas == [
+        f"{lint.ALERTA}Jev no pudo verificar los metadatos de la apertura. Jev no está disponible ahora (error 502). "
+        "Puede continuar sin esa opinión o intentarlo de nuevo más tarde."
+    ]
+
+
+def test_una_clave_invalida_dice_donde_corregirla_tambien_en_la_apertura():
+    error = ErrorJev("La clave de Jev tiene caracteres no válidos.", reintentable=False, causa="clave_invalida")
+    alertas, _, _ = verificar_apertura(ingesta(), apertura(), FakeJev(lanza(error)), CFG_SOMBRA)
+    assert "JEV_API_KEY" in alertas[0] and "Configuración > Inteligencia artificial" in alertas[0]
+
+
 def test_jev_metadatos_incluye_confianzas_y_coincidencias():
     fake = FakeJev(respuestas(sentido_fallo=("ampara", 0.97), sentido_clausula=("niega", 0.96), rol_impugnante=("accionada", 0.95)))
     _, _, jev_md = verificar_apertura(ingesta(), apertura("accionada"), fake, CFG_SOMBRA)
@@ -283,7 +298,9 @@ def test_etiqueta_fuera_del_catalogo_se_ignora_con_alerta():
     resp = respuestas(sentido_clausula=("ampara", 0.96), rol_impugnante=("accionada", 0.95))
     resp["sentido_fallo"] = {"type": "choice", "choice": "inventado", "confidence": 0.99, "probabilities": {}}
     alertas, _, jev_md = verificar_apertura(ingesta(), apertura(), FakeJev(resp), CFG_SOMBRA)
-    assert len(alertas) == 1 and "sentido_fallo" in alertas[0] and "inventado" in alertas[0]
+    assert alertas == [
+        f"{lint.ALERTA}Jev propuso una opción que no existe para el sentido del fallo de primera instancia; se ignora."
+    ]
     assert "sentido_fallo" not in jev_md["preguntas"] and jev_md["coincide"]["sentido"] is None
 
 
@@ -292,20 +309,43 @@ def test_confianza_invalida_se_ignora_con_alerta(confianza):
     resp = respuestas(sentido_clausula=("ampara", 0.96), rol_impugnante=("accionada", 0.95))
     resp["sentido_fallo"] = {"type": "choice", "choice": "niega", "confidence": confianza}
     alertas, _, jev_md = verificar_apertura(ingesta(), apertura(), FakeJev(resp), CFG_SOMBRA)
-    assert len(alertas) == 1 and "sentido_fallo" in alertas[0]
+    assert alertas == [
+        f"{lint.ALERTA}Jev no dio una confianza válida para el sentido del fallo de primera instancia; se ignora."
+    ]
     assert "sentido_fallo" not in jev_md["preguntas"]
+    assert "None" not in alertas[0] and "'niega'" not in alertas[0] and "nan" not in alertas[0]
 
 
 def test_pregunta_sin_respuesta_se_ignora_con_alerta():
     resp = respuestas(sentido_fallo=("ampara", 0.97), sentido_clausula=("ampara", 0.96))
     alertas, _, jev_md = verificar_apertura(ingesta(), apertura(), FakeJev(resp), CFG_SOMBRA)
-    assert len(alertas) == 1 and "rol_impugnante" in alertas[0]
+    assert alertas == [f"{lint.ALERTA}Jev no respondió quién impugna; se ignora."]
     assert set(jev_md["preguntas"]) == {"sentido_fallo", "sentido_clausula"}
 
 
 def test_todas_las_respuestas_invalidas_dejan_alertas_y_bitacora_pero_ningun_dato():
     alertas, bitacora, jev_md = verificar_apertura(ingesta(), apertura(), FakeJev({}), CFG_SOMBRA)
-    assert len(alertas) == 3 and len(bitacora) == 1 and jev_md is None
+    assert alertas == [
+        f"{lint.ALERTA}Jev no respondió el sentido del fallo de primera instancia, la frase del borrador sobre la "
+        "decisión de primera instancia y quién impugna; se ignora."
+    ]
+    assert len(bitacora) == 1 and jev_md is None
+
+
+def test_las_respuestas_inutilizables_se_agrupan_por_causa_sin_nombres_internos():
+    resp = {
+        "sentido_fallo": {"choice": "inventado", "confidence": 0.9},
+        "sentido_clausula": {"choice": "ampara", "confidence": "0.99"},
+        "rol_impugnante": {"choice": ["accionada"], "confidence": 0.9},
+    }
+    alertas, _, jev_md = verificar_apertura(ingesta(), apertura(), FakeJev(resp), CFG_SOMBRA)
+    assert alertas == [
+        f"{lint.ALERTA}Jev propuso una opción que no existe para el sentido del fallo de primera instancia y quién impugna; se ignora.",
+        f"{lint.ALERTA}Jev no dio una confianza válida para la frase del borrador sobre la decisión de primera instancia; se ignora.",
+    ]
+    assert jev_md is None
+    for interno in ("sentido_fallo", "sentido_clausula", "rol_impugnante", "None", "['"):
+        assert not any(interno in a for a in alertas)
 
 
 def test_la_bitacora_registra_la_llamada_sin_el_texto_ni_la_clave():
@@ -395,6 +435,7 @@ def test_construir_con_jev_caido_no_cambia_el_flujo(tmp_path, citas_falsas):
     assert caido["intentos"] == base["intentos"] and caido["errores"] == base["errores"]
     assert caido["jev_metadatos"] is None
     assert len([a for a in caido["alertas"]["apertura"] if "Jev" in a]) == 1
+    assert caido["jev_fallo_apertura"] in caido["alertas"]["apertura"] and base["jev_fallo_apertura"] is None
 
 
 def test_declaracion_ia_con_llamadas_de_jev_no_busca_un_prompt(tmp_path):
@@ -417,7 +458,8 @@ def test_la_confianza_igual_al_umbral_se_compara():
 def test_excepcion_inesperada_de_jev_deja_una_alerta_sin_su_mensaje_y_no_rompe(error):
     alertas, bitacora, jev_md = verificar_apertura(ingesta(), apertura(), FakeJev(lanza(error)), CFG_SOMBRA)
     assert len(alertas) == 1 and alertas[0].startswith(lint.ALERTA)
-    assert type(error).__name__ in alertas[0] and "SECRETO" not in alertas[0]
+    assert "Ocurrió un error inesperado" in alertas[0]
+    assert type(error).__name__ not in alertas[0] and "SECRETO" not in alertas[0]
     assert bitacora == [] and jev_md is None
 
 
@@ -447,3 +489,98 @@ def test_nodo_con_clave_no_valida_deja_una_alerta_y_termina_sin_filtrar_la_clave
     nuevas = [a for a in r["alertas"]["apertura"] if a not in base["alertas"]["apertura"]]
     assert len(nuevas) == 1 and "Jev" in nuevas[0]
     assert "SECRETO" not in json.dumps(r, default=str) and "raya" not in json.dumps(r, default=str)
+
+
+def _estado_con_intentos(cfg: Config, intentos: int, fallo: str | None) -> dict:
+    estado = estado_con_apertura(cfg)
+    return {**estado, "intentos": {**estado.get("intentos", {}), "apertura": intentos}, "jev_fallo_apertura": fallo}
+
+
+def test_un_fallo_de_jev_queda_anotado_en_el_estado_para_no_repetirlo():
+    caido = FakeJev(lanza(ErrorJev("Jev no está disponible ahora (error 502).", enviada=True, causa="no_disponible")))
+    r = graph.nodo_validar_apertura(_estado_con_intentos(CFG_SOMBRA, 1, None), CFG_SOMBRA, jev=caido)
+    assert r["jev_fallo_apertura"] is not None and r["jev_fallo_apertura"].startswith(lint.ALERTA)
+    assert r["jev_fallo_apertura"] in r["alertas"]["apertura"]
+
+
+def test_sin_fallo_el_estado_no_anota_nada():
+    r = graph.nodo_validar_apertura(_estado_con_intentos(CFG_SOMBRA, 1, None), CFG_SOMBRA, jev=FakeJev(RESP_OK))
+    assert r["jev_fallo_apertura"] is None
+
+
+def test_si_jev_ya_fallo_no_se_le_vuelve_a_consultar_en_el_reintento_automatico_de_la_apertura():
+    alerta = f"{lint.ALERTA}Jev no pudo verificar los metadatos de la apertura. Jev no está disponible ahora (error 502)."
+    fake = FakeJev(RESP_OK)
+    r = graph.nodo_validar_apertura(_estado_con_intentos(CFG_SOMBRA, 2, alerta), CFG_SOMBRA, jev=fake)
+    assert fake.llamadas == [] and r["bitacora"] == [] and r["jev_metadatos"] is None
+    assert alerta in r["alertas"]["apertura"] and r["jev_fallo_apertura"] == alerta
+
+
+def test_si_la_apertura_se_rehace_por_decision_del_juez_se_vuelve_a_consultar_a_jev():
+    alerta = f"{lint.ALERTA}Jev no pudo verificar los metadatos de la apertura. Jev no está disponible ahora (error 502)."
+    fake = FakeJev(RESP_OK)
+    r = graph.nodo_validar_apertura(_estado_con_intentos(CFG_SOMBRA, 1, alerta), CFG_SOMBRA, jev=fake)
+    assert len(fake.llamadas) == 1 and r["jev_metadatos"] is not None and r["jev_fallo_apertura"] is None
+
+
+def test_la_apertura_emite_el_evento_de_espera_y_el_de_fin():
+    from tutela2 import eventos
+
+    buffer = eventos.Buffer()
+    token = eventos.activar(buffer)
+    try:
+        verificar_apertura(ingesta(), apertura(), FakeJev(RESP_OK), CFG_SOMBRA)
+    finally:
+        eventos.desactivar(token)
+    lista, _ = buffer.leer(0)
+    assert [e["datos"]["jev"] for e in lista] == ["consultando", "listo"]
+    assert "puede seguir sin Jev" in lista[0]["texto"] and lista[0]["datos"]["timeout_s"] == 60.0
+
+
+def test_la_apertura_emite_el_evento_de_fallo_sin_el_detalle_tecnico():
+    from tutela2 import eventos
+
+    buffer = eventos.Buffer()
+    token = eventos.activar(buffer)
+    try:
+        verificar_apertura(
+            ingesta(), apertura(), FakeJev(lanza(ErrorJev("Jev rechazó la clave (error 401).", enviada=True, causa="clave_rechazada"))), CFG_SOMBRA
+        )
+    finally:
+        eventos.desactivar(token)
+    lista, _ = buffer.leer(0)
+    assert [e["datos"]["jev"] for e in lista] == ["consultando", "fallo"] and "401" in lista[1]["texto"]
+
+
+def test_los_reintentos_de_la_apertura_quedan_en_la_bitacora():
+    class Reintenta:
+        def preguntar(self, estado, preguntas, modelo):
+            previo = ErrorJev("Jev no está disponible ahora (error 500).", enviada=True, causa="no_disponible")
+            return RespuestaJev("jev-fake", RESP_OK, 1, 1, fallos_previos=[previo])
+
+    _, bitacora, jev_md = verificar_apertura(ingesta(), apertura(), Reintenta(), CFG_SOMBRA)
+    assert [(b["intento"], b["error"]) for b in bitacora] == [(1, "Jev no está disponible ahora (error 500)."), (2, None)]
+    assert jev_md is not None
+
+
+def test_con_jev_caido_la_apertura_que_se_reintenta_consulta_a_jev_una_sola_vez(tmp_path, citas_falsas):
+    from test_graph import ClienteCorrupto
+
+    cfg = Config(llm=LLMConfig(proveedor="fake"), verificar_relatoria=False, jev=JevConfig(modo="sombra"))
+    caido = FakeJev(lanza(ErrorJev("Jev no está disponible ahora (error 502).", enviada=True, causa="no_disponible")))
+    g = graph.construir(cfg, ClienteCorrupto(FakeClient(), veces=99), InMemorySaver(), jev=caido)
+    g.invoke(graph.estado_inicial(tmp_path / "caso-1", cfg, ingesta_sintetica()), hilo(), durability="sync")
+    valores = g.get_state(hilo()).values
+    assert valores["intentos"]["apertura"] == cfg.max_intentos > 1
+    assert len(caido.llamadas) == 1
+    assert len([a for a in valores["alertas"]["apertura"] if a.startswith(graph.FALLO_APERTURA)]) == 1
+
+
+def test_con_jev_sano_cada_reintento_de_la_apertura_se_vuelve_a_verificar(tmp_path, citas_falsas):
+    from test_graph import ClienteCorrupto
+
+    cfg = Config(llm=LLMConfig(proveedor="fake"), verificar_relatoria=False, jev=JevConfig(modo="sombra"))
+    sano = FakeJev(RESP_OK)
+    g = graph.construir(cfg, ClienteCorrupto(FakeClient(), veces=1), InMemorySaver(), jev=sano)
+    g.invoke(graph.estado_inicial(tmp_path / "caso-1", cfg, ingesta_sintetica()), hilo(), durability="sync")
+    assert g.get_state(hilo()).values["intentos"]["apertura"] == 2 and len(sano.llamadas) == 2

@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import errno
 import hashlib
+import http.client
 import json
 import socket
 import threading
 import time
 import traceback
+import urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -24,6 +27,7 @@ from tutela2.jev import (
     descripcion_error,
     llamada_fallida,
     llamada_ia,
+    llamadas_de_consulta,
     transcribir_preguntas,
 )
 from tutela2.models import LlamadaIA
@@ -188,13 +192,22 @@ def test_http_jev_acepta_una_respuesta_sin_uso(servidor_local):
     assert (r.tokens_entrada, r.tokens_salida) == (0, 0)
 
 
-@pytest.mark.parametrize("estado", [400, 401, 422, 429, 500, 529])
-def test_http_jev_reintenta_una_sola_vez_cualquier_error_http(servidor_local, sin_esperas, estado):
+@pytest.mark.parametrize("estado", [408, 429, 500, 502, 529])
+def test_http_jev_reintenta_una_sola_vez_un_error_transitorio(servidor_local, sin_esperas, estado):
     servidor_local.responder((estado, {"error": "motivo"}))
     with pytest.raises(ErrorJev) as e:
         _http(servidor_local).preguntar("hola", PREGUNTA_EJEMPLO, "jev-latest")
     assert len(servidor_local.peticiones) == 2 and len(sin_esperas) == 1
     assert str(estado) in str(e.value) and "k-secreta-xyz" not in str(e.value)
+
+
+@pytest.mark.parametrize("estado", [400, 401, 403, 404, 422])
+def test_http_jev_no_reintenta_un_rechazo_que_no_cambia(servidor_local, sin_esperas, estado):
+    servidor_local.responder((estado, {"error": "motivo"}))
+    with pytest.raises(ErrorJev) as e:
+        _http(servidor_local).preguntar("hola", PREGUNTA_EJEMPLO, "jev-latest")
+    assert len(servidor_local.peticiones) == 1 and sin_esperas == []
+    assert e.value.reintentable is False and e.value.enviada is True and str(estado) in str(e.value)
 
 
 def test_http_jev_por_defecto_hace_un_solo_reintento(monkeypatch):
@@ -262,27 +275,29 @@ def test_http_jev_reintenta_errores_de_conexion_y_luego_falla(sin_esperas, monke
     assert len(sin_esperas) == 2 and "conexi" in str(e.value).lower()
 
 
-def test_http_jev_reintenta_una_vez_si_se_agota_el_tiempo_de_espera(sin_esperas, monkeypatch):
+def test_http_jev_no_reintenta_si_se_agota_el_tiempo_de_espera(sin_esperas, monkeypatch):
     monkeypatch.setenv("no_proxy", "127.0.0.1")
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         s.listen(8)
-        cliente = HttpJev("k", 0.1, pausa_s=1.0, base_url=f"http://127.0.0.1:{s.getsockname()[1]}")
+        cliente = HttpJev("k", 0.2, pausa_s=1.0, base_url=f"http://127.0.0.1:{s.getsockname()[1]}")
         inicio = time.monotonic()
         with pytest.raises(ErrorJev) as e:
             cliente.preguntar("hola", PREGUNTA_EJEMPLO, "jev-latest")
         assert time.monotonic() - inicio < 1.0
-    assert sin_esperas == [1.0] and e.value.enviada is True
+    assert sin_esperas == [] and e.value.enviada is True and e.value.causa == "tiempo_agotado"
+    assert str(e.value) == "Jev no respondió en 0.2 s."
 
 
-def test_http_jev_el_tiempo_agotado_durante_la_lectura_se_reintenta_una_vez(servidor_local, sin_esperas, monkeypatch):
+def test_http_jev_el_tiempo_agotado_durante_la_lectura_no_se_reintenta(servidor_local, sin_esperas, monkeypatch):
     def lee_con_demora(self, *args, **kwargs):
         raise TimeoutError("timed out")
 
-    monkeypatch.setattr(jev_mod.http.client.HTTPResponse, "read", lee_con_demora)
+    monkeypatch.setattr(jev_mod.http.client.HTTPResponse, "read1", lee_con_demora)
     with pytest.raises(ErrorJev) as e:
         _http(servidor_local).preguntar("hola", PREGUNTA_EJEMPLO, "jev-latest")
-    assert len(servidor_local.peticiones) == 2 and len(sin_esperas) == 1 and e.value.enviada is True
+    assert len(servidor_local.peticiones) == 1 and sin_esperas == []
+    assert e.value.enviada is True and e.value.causa == "tiempo_agotado"
 
 
 @pytest.mark.parametrize("clave", ["SECRETO-JEV\nx", "clave\u2013con-raya", "clave\u200bcon-cero", "con espacio"])
@@ -345,10 +360,10 @@ def test_llamada_fallida_registra_el_error_sin_texto_ni_clave():
     assert "¿Qué rol cumple el documento?" in d["instrucciones"] and "- otro: Ninguno de los anteriores." in d["instrucciones"]
 
 
-def test_error_inesperado_se_describe_sin_el_mensaje_original():
+def test_error_inesperado_se_describe_sin_el_mensaje_original_ni_el_nombre_de_la_excepcion():
     assert descripcion_error(ErrorJev("Jev respondió 500")) == "Jev respondió 500"
     d = descripcion_error(ValueError("Invalid header value b'Bearer SECRETO'"))
-    assert "ValueError" in d and "SECRETO" not in d
+    assert d == "Ocurrió un error inesperado al consultar a Jev." and "SECRETO" not in d and "ValueError" not in d
 
 
 @pytest.mark.parametrize(
@@ -371,7 +386,7 @@ def test_http_jev_no_sigue_redirecciones_con_la_clave(servidor_local):
     servidor_local.responder((302, {}, {"Location": "/otra"}))
     with pytest.raises(ErrorJev) as e:
         _http(servidor_local).preguntar("hola", PREGUNTA_EJEMPLO, "jev-latest")
-    assert len(servidor_local.peticiones) == 2 and "302" in str(e.value)
+    assert len(servidor_local.peticiones) == 1 and "302" in str(e.value)
     assert {p["ruta"] for p in servidor_local.peticiones} == {"/v1/systemone"}
 
 
@@ -521,3 +536,304 @@ def test_jev_config_acepta_los_extremos_del_umbral(umbral):
 def test_jev_config_rechaza_un_tiempo_maximo_no_positivo_o_infinito(timeout):
     with pytest.raises(ValidationError):
         JevConfig(timeout_s=timeout)
+
+
+class ServidorCrudo:
+    def __init__(self, manejar) -> None:
+        self.peticiones = 0
+        self._manejar = manejar
+        self._sock = socket.socket()
+        self._sock.bind(("127.0.0.1", 0))
+        self._sock.listen(16)
+        self.url = f"http://127.0.0.1:{self._sock.getsockname()[1]}"
+        self._abierto = True
+        threading.Thread(target=self._aceptar, daemon=True).start()
+
+    def _aceptar(self) -> None:
+        while self._abierto:
+            try:
+                conexion, _ = self._sock.accept()
+            except OSError:
+                return
+            self.peticiones += 1
+            threading.Thread(target=self._atender, args=(conexion,), daemon=True).start()
+
+    def _atender(self, conexion: socket.socket) -> None:
+        try:
+            _leer_peticion(conexion)
+            self._manejar(conexion)
+        except OSError:
+            pass
+        finally:
+            conexion.close()
+
+    def cerrar(self) -> None:
+        self._abierto = False
+        self._sock.close()
+
+
+def _leer_peticion(conexion: socket.socket) -> None:
+    datos = b""
+    while b"\r\n\r\n" not in datos:
+        trozo = conexion.recv(4096)
+        if not trozo:
+            return
+        datos += trozo
+    cabecera, _, resto = datos.partition(b"\r\n\r\n")
+    largo = next((int(l.split(b":")[1]) for l in cabecera.split(b"\r\n") if l.lower().startswith(b"content-length")), 0)
+    while len(resto) < largo:
+        resto += conexion.recv(4096)
+
+
+@pytest.fixture
+def servidor_crudo(monkeypatch):
+    monkeypatch.setenv("no_proxy", "127.0.0.1,localhost")
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
+    creados: list[ServidorCrudo] = []
+
+    def crear(manejar) -> ServidorCrudo:
+        servidor = ServidorCrudo(manejar)
+        creados.append(servidor)
+        return servidor
+
+    yield crear
+    for servidor in creados:
+        servidor.cerrar()
+
+
+def _crudo(cliente_url: str, **kw) -> HttpJev:
+    return HttpJev("k-secreta-xyz", kw.pop("timeout_s", 5), pausa_s=kw.pop("pausa_s", 0), base_url=cliente_url, **kw)
+
+
+@pytest.mark.parametrize("cuerpo", ["<html>Service Unavailable - maintenance</html>", "", "[1, 2, 3]", '{"model": "x"}'])
+def test_una_respuesta_ilegible_queda_como_enviada_y_se_reintenta_una_vez(servidor_local, sin_esperas, cuerpo):
+    servidor_local.responder((200, cuerpo))
+    with pytest.raises(ErrorJev) as e:
+        _http(servidor_local).preguntar("hola", PREGUNTA_EJEMPLO, "jev-latest")
+    assert len(servidor_local.peticiones) == 2 and len(e.value.fallos_previos) == 1
+    assert e.value.enviada is True and e.value.causa == "ilegible"
+    assert str(e.value) == "La respuesta de Jev no se pudo leer."
+
+
+def test_una_respuesta_que_no_es_utf8_queda_como_enviada(servidor_crudo, sin_esperas):
+    def manejar(conexion):
+        conexion.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\n\xff\xfe\xfd")
+
+    servidor = servidor_crudo(manejar)
+    with pytest.raises(ErrorJev) as e:
+        _crudo(servidor.url).preguntar("hola", PREGUNTA_EJEMPLO, "jev-latest")
+    assert e.value.enviada is True and e.value.causa == "ilegible" and servidor.peticiones == 2
+
+
+def test_una_respuesta_truncada_queda_como_enviada(servidor_crudo, sin_esperas):
+    def manejar(conexion):
+        conexion.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 500\r\nConnection: close\r\n\r\n{"model": "x", "answers": ')
+
+    servidor = servidor_crudo(manejar)
+    with pytest.raises(ErrorJev) as e:
+        _crudo(servidor.url).preguntar("hola", PREGUNTA_EJEMPLO, "jev-latest")
+    assert e.value.enviada is True and "IncompleteRead" not in str(e.value) and servidor.peticiones == 2
+
+
+def test_una_conexion_cortada_despues_de_recibir_la_peticion_queda_como_enviada(servidor_crudo, sin_esperas):
+    servidor = servidor_crudo(lambda conexion: None)
+    with pytest.raises(ErrorJev) as e:
+        _crudo(servidor.url).preguntar("hola", PREGUNTA_EJEMPLO, "jev-latest")
+    assert e.value.enviada is True and e.value.causa == "conexion_cortada"
+    assert servidor.peticiones == 2 and "RemoteDisconnected" not in str(e.value) and "Remote" not in str(e.value)
+
+
+def test_una_conexion_reiniciada_queda_como_enviada(servidor_crudo, sin_esperas):
+    def manejar(conexion):
+        conexion.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, b"\x01\x00\x00\x00\x00\x00\x00\x00")
+
+    servidor = servidor_crudo(manejar)
+    with pytest.raises(ErrorJev) as e:
+        _crudo(servidor.url).preguntar("hola", PREGUNTA_EJEMPLO, "jev-latest")
+    assert e.value.enviada is True and "Errno" not in str(e.value)
+
+
+def test_una_conexion_rechazada_no_se_marca_como_enviada_ni_muestra_el_repr_de_python(sin_esperas, monkeypatch):
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        puerto = s.getsockname()[1]
+    with pytest.raises(ErrorJev) as e:
+        _crudo(f"http://127.0.0.1:{puerto}", timeout_s=1).preguntar("hola", PREGUNTA_EJEMPLO, "jev-latest")
+    assert e.value.enviada is False and e.value.causa == "red"
+    assert str(e.value) == "No se pudo establecer la conexión con Jev."
+    assert "Errno" not in str(e.value) and "urlopen" not in str(e.value)
+
+
+@pytest.mark.parametrize(
+    "razon, enviada",
+    [
+        (ConnectionRefusedError(111, "Connection refused"), False),
+        (socket.gaierror(-2, "Name or service not known"), False),
+        (OSError(errno.ENETUNREACH, "Network is unreachable"), False),
+        (OSError(errno.EHOSTUNREACH, "No route to host"), False),
+        (ConnectionResetError(104, "Connection reset by peer"), True),
+        (BrokenPipeError(32, "Broken pipe"), True),
+        (OSError("otro"), True),
+    ],
+)
+def test_solo_una_falla_antes_de_transmitir_deja_sin_enviar(razon, enviada):
+    assert jev_mod._error_conexion(urllib.error.URLError(razon), 5).enviada is enviada
+
+
+def test_una_falla_de_conexion_fuera_de_urllib_se_considera_enviada():
+    assert jev_mod._error_conexion(ConnectionResetError(104, "reset"), 5).enviada is True
+    assert jev_mod._error_conexion(http.client.IncompleteRead(b"x", 10), 5).enviada is True
+
+
+def test_el_error_http_no_muestra_el_cuerpo_pero_lo_deja_en_el_log(servidor_local, sin_esperas, caplog):
+    cuerpo = "<html><head><title>502 Error</title></head><body><center>nginx/1.18.0</center></body></html>"
+    servidor_local.responder((502, cuerpo))
+    with caplog.at_level("WARNING", logger="tutela2.jev"):
+        with pytest.raises(ErrorJev) as e:
+            _http(servidor_local).preguntar("hola", PREGUNTA_EJEMPLO, "jev-latest")
+    assert str(e.value) == "Jev no está disponible ahora (error 502)." and e.value.causa == "no_disponible"
+    assert "nginx" not in str(e.value) and "<html" not in str(e.value)
+    assert "nginx" in caplog.text and "k-secreta-xyz" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "estado, causa, texto",
+    [
+        (401, "clave_rechazada", "Jev rechazó la clave (error 401)."),
+        (403, "clave_rechazada", "Jev rechazó la clave (error 403)."),
+        (429, "saturado", "Jev está saturado en este momento (error 429)."),
+        (422, "rechazada", "Jev no aceptó la consulta (error 422)."),
+        (302, "redireccion", "Jev respondió con una redirección inesperada (error 302)."),
+    ],
+)
+def test_cada_estado_http_tiene_un_texto_propio(servidor_local, sin_esperas, estado, causa, texto):
+    servidor_local.responder((estado, {"error": {"type": "api_error", "message": "upstream connect error"}}))
+    with pytest.raises(ErrorJev) as e:
+        _http(servidor_local).preguntar("hola", PREGUNTA_EJEMPLO, "jev-latest")
+    assert (e.value.causa, str(e.value)) == (causa, texto)
+    assert "upstream" not in e.value.explicacion and "api_error" not in e.value.explicacion
+
+
+def test_las_acciones_dicen_donde_corregir_la_clave():
+    assert "JEV_API_KEY" in ErrorJev("x", causa="clave_invalida").accion
+    assert "Configuración > Inteligencia artificial" in ErrorJev("x", causa="clave_invalida").accion
+    assert "Configuración > Inteligencia artificial" in ErrorJev("x", causa="clave_rechazada").accion
+    assert "conexión" in ErrorJev("x", causa="red").accion
+    assert ErrorJev("Hola.", causa="omitida").explicacion == "Hola."
+    assert ErrorJev("x").accion
+
+
+def test_la_clave_no_valida_dice_donde_corregirla(servidor_local):
+    with pytest.raises(ErrorJev) as e:
+        HttpJev("clavé con espacio", 5, pausa_s=0, base_url=servidor_local.url).preguntar("hola", PREGUNTA_EJEMPLO, "jev-latest")
+    assert e.value.causa == "clave_invalida" and "JEV_API_KEY" in e.value.explicacion
+    assert "clavé" not in e.value.explicacion and servidor_local.peticiones == []
+
+
+def test_el_tiempo_maximo_acota_toda_la_consulta_aunque_la_respuesta_llegue_a_goteo(servidor_crudo, sin_esperas):
+    def manejar(conexion):
+        conexion.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\n")
+        for _ in range(400):
+            conexion.sendall(b" ")
+            threading.Event().wait(0.05)
+
+    servidor = servidor_crudo(manejar)
+    inicio = time.monotonic()
+    with pytest.raises(ErrorJev) as e:
+        _crudo(servidor.url, timeout_s=0.6).preguntar("hola", PREGUNTA_EJEMPLO, "jev-latest")
+    assert time.monotonic() - inicio < 2.0
+    assert e.value.causa == "tiempo_agotado" and e.value.enviada is True and servidor.peticiones == 1 and sin_esperas == []
+
+
+def test_el_tiempo_maximo_incluye_los_reintentos(servidor_local, sin_esperas):
+    servidor_local.responder((500, {}))
+    with pytest.raises(ErrorJev):
+        _http(servidor_local, timeout_s=1.0, reintentos=3, pausa_s=0.6).preguntar("hola", PREGUNTA_EJEMPLO, "jev-latest")
+    assert len(servidor_local.peticiones) == 2 and sin_esperas == [0.6]
+
+
+def test_seguir_sin_jev_abandona_la_consulta_en_curso(servidor_crudo, sin_esperas):
+    servidor = servidor_crudo(lambda conexion: threading.Event().wait(5))
+    omitir = threading.Event()
+    cliente = _crudo(servidor.url, timeout_s=30, omitir=omitir)
+    resultado: dict = {}
+
+    def consulta():
+        try:
+            cliente.preguntar("hola", PREGUNTA_EJEMPLO, "jev-latest")
+        except ErrorJev as e:
+            resultado["error"] = e
+
+    hilo = threading.Thread(target=consulta)
+    hilo.start()
+    threading.Event().wait(0.3)
+    inicio = time.monotonic()
+    omitir.set()
+    hilo.join(timeout=3)
+    assert not hilo.is_alive() and time.monotonic() - inicio < 1.5
+    e = resultado["error"]
+    assert e.causa == "omitida" and e.enviada is True and e.reintentable is False and sin_esperas == []
+    assert str(e) == "Se siguió sin Jev por decisión del usuario." and e.accion == ""
+
+
+def test_con_la_senal_activa_no_sale_ninguna_peticion(servidor_local):
+    omitir = threading.Event()
+    omitir.set()
+    with pytest.raises(ErrorJev) as e:
+        _http(servidor_local, omitir=omitir).preguntar("hola", PREGUNTA_EJEMPLO, "jev-latest")
+    assert servidor_local.peticiones == [] and e.value.enviada is False and e.value.causa == "omitida"
+
+
+def test_la_senal_de_omision_del_trabajo_llega_al_cliente_que_se_crea_en_su_contexto(monkeypatch):
+    monkeypatch.setenv("JEV_API_KEY", "x")
+    cfg = Config(jev=JevConfig(modo="sombra"))
+    assert cliente_jev(cfg).omitir is None
+    senal, token = jev_mod.abrir_omision("job-1")
+    try:
+        assert cliente_jev(cfg).omitir is senal and not senal.is_set()
+        assert jev_mod.omitir_jev("job-1") is True and senal.is_set()
+        assert jev_mod.omitir_jev("otro") is False
+    finally:
+        jev_mod.cerrar_omision("job-1", token)
+    assert jev_mod.omitir_jev("job-1") is False and cliente_jev(cfg).omitir is None
+
+
+def test_estado_clave_distingue_ausente_valida_e_invalida(monkeypatch):
+    monkeypatch.delenv("JEV_API_KEY", raising=False)
+    assert jev_mod.estado_clave() == (False, False)
+    monkeypatch.setenv("JEV_API_KEY", "  \n")
+    assert jev_mod.estado_clave() == (False, False)
+    monkeypatch.setenv("JEV_API_KEY", " sk-valida_123 \n")
+    assert jev_mod.estado_clave() == (True, False)
+    for mala in ("clavé con espacio", "con espacio", "raya\u2013tipografica"):
+        monkeypatch.setenv("JEV_API_KEY", mala)
+        assert jev_mod.estado_clave() == (False, True)
+
+
+def test_cada_envio_que_pudo_llegar_queda_en_la_bitacora_con_su_intento(servidor_local, sin_esperas):
+    servidor_local.responder((500, {}), (200, RESPUESTA_DOCUMENTADA))
+    resp = _http(servidor_local).preguntar("texto secreto", PREGUNTA_EJEMPLO, "jev-latest")
+    assert len(resp.fallos_previos) == 1
+    llamadas = llamadas_de_consulta("roles", "texto secreto", PREGUNTA_EJEMPLO, "jev-latest", resp)
+    assert [(l["intento"], l["error"]) for l in llamadas] == [(1, "Jev no está disponible ahora (error 500)."), (2, None)]
+    assert all(LlamadaIA.model_validate(l) for l in llamadas) and "texto secreto" not in json.dumps(llamadas)
+
+
+def test_una_consulta_que_falla_dos_veces_deja_dos_llamadas_fallidas(servidor_local, sin_esperas):
+    servidor_local.responder((200, "<html>mantenimiento</html>"))
+    with pytest.raises(ErrorJev) as e:
+        _http(servidor_local).preguntar("hola", PREGUNTA_EJEMPLO, "jev-latest")
+    llamadas = llamadas_de_consulta("roles", "hola", PREGUNTA_EJEMPLO, "jev-latest", e.value)
+    assert [l["intento"] for l in llamadas] == [1, 2]
+    assert {l["error"] for l in llamadas} == {"La respuesta de Jev no se pudo leer."}
+    assert "mantenimiento" not in json.dumps(llamadas)
+
+
+def test_lo_que_no_llego_a_transmitirse_no_queda_en_la_bitacora():
+    assert llamadas_de_consulta("roles", "hola", PREGUNTA_EJEMPLO, "jev-latest", ErrorJev("sin red")) == []
+    previo = ErrorJev("sin red")
+    final = ErrorJev("falló", enviada=True)
+    final.fallos_previos = [previo]
+    llamadas = llamadas_de_consulta("roles", "hola", PREGUNTA_EJEMPLO, "jev-latest", final)
+    assert [(l["intento"], l["error"]) for l in llamadas] == [(2, "falló")]

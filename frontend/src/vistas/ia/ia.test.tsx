@@ -18,6 +18,7 @@ const base = (): PreferenciasIa => ({
   api_key: true,
   gemini_key: false,
   jev_key: false,
+  jev_key_invalida: false,
   jev: { modo: "apagado", umbral: 0.9 },
   effort: "high",
   max_tokens: 64000,
@@ -48,7 +49,7 @@ function simular(rutas: Record<string, Manejador>) {
 }
 
 const estadoServidor: Manejador = () => ({
-  cuerpo: { proveedor: "anthropic", api_key: true, gemini_key: false, jev_key: false, modelo: "claude-sonnet-5-5", modelos: [], modelos_gemini: [] },
+  cuerpo: { proveedor: "anthropic", api_key: true, gemini_key: false, jev_key: false, jev_key_invalida: false, modelo: "claude-sonnet-5-5", modelos: [], modelos_gemini: [] },
 });
 
 async function montar(extra: Record<string, Manejador> = {}, inicial: PreferenciasIa = base()) {
@@ -102,9 +103,39 @@ describe("Inteligencia artificial", () => {
     expect(umbral.getAttribute("aria-valuetext")).toMatch(/75/);
   });
 
+  it("explica que el modo de Jev rige cuando se lee el expediente y cómo repetir la lectura", async () => {
+    await montar();
+    const descripcion = within(seccion("Jev, segunda opinión")).getByText(/El modo rige cuando se lee el expediente/);
+    expect(descripcion.textContent).toContain("«Volver a leer el expediente», en Documentos");
+    expect(descripcion.textContent).toContain("los casos ya leídos no cambian hasta entonces");
+  });
+
+  it("si la clave de la variable JEV_API_KEY no es válida no la da por lista y dice cómo corregirla", async () => {
+    await montar({}, { ...base(), jev_key: false, jev_key_invalida: true, jev: { modo: "sombra", umbral: 0.9 } });
+    const estado = within(seccion("Jev, segunda opinión"));
+    expect(estado.queryByText("Hay una clave de Jev lista.")).toBeNull();
+    expect(estado.getByText(/La clave de Jev de la variable JEV_API_KEY no es válida/)).toBeTruthy();
+    expect(estado.getByText(/Corríjala o ingrese una nueva con el botón/)).toBeTruthy();
+    expect(estado.getByRole("button", { name: "Reemplazar clave" })).toBeTruthy();
+    expect(estado.queryByRole("button", { name: "Agregar clave" })).toBeNull();
+  });
+
+  it("al guardar una clave de Jev válida deja de avisar que la de la variable no lo era", async () => {
+    await montar(
+      { "POST /api/jev-key": () => ({ cuerpo: { jev_key: true } }) },
+      { ...base(), jev_key: false, jev_key_invalida: true, jev: { modo: "sombra", umbral: 0.9 } },
+    );
+    fireEvent.click(within(seccion("Jev, segunda opinión")).getByRole("button", { name: "Reemplazar clave" }));
+    const dialogo = screen.getByRole("dialog", { hidden: true });
+    fireEvent.input(within(dialogo).getByLabelText("Clave de Jev"), { target: { value: "sk-valida-123" } });
+    fireEvent.click(within(dialogo).getByRole("button", { name: "Guardar clave" }));
+    expect(await within(seccion("Jev, segunda opinión")).findByText("Hay una clave de Jev lista.")).toBeTruthy();
+    expect(screen.queryByText(/no es válida/)).toBeNull();
+  });
+
   it("guarda los cambios, confirma y refresca el estado del servidor", async () => {
     const llamadas = await montar({
-      "PUT /api/ia": (cuerpo) => ({ cuerpo: { ...base(), ...(cuerpo as object), api_key: true, jev_key: false, modelos: base().modelos } }),
+      "PUT /api/ia": (cuerpo) => ({ cuerpo: { ...base(), ...(cuerpo as object), api_key: true, jev_key: false, jev_key_invalida: false, modelos: base().modelos } }),
     });
     fireEvent.click(screen.getByRole("radio", { name: /Opus 5\.5/ }));
     fireEvent.click(screen.getByRole("radio", { name: /Relleno/ }));
@@ -214,7 +245,7 @@ describe("Modelos permitidos por el servidor", () => {
 
   it("no guarda mientras no se elija uno permitido y retira el aviso al guardarlo", async () => {
     const llamadas = await montar(
-      { "PUT /api/ia": (cuerpo) => ({ cuerpo: { ...restringido(), ...(cuerpo as object), api_key: true, jev_key: false, modelos: ["claude-sonnet-5-5"] } }) },
+      { "PUT /api/ia": (cuerpo) => ({ cuerpo: { ...restringido(), ...(cuerpo as object), api_key: true, jev_key: false, jev_key_invalida: false, modelos: ["claude-sonnet-5-5"] } }) },
       restringido(),
     );
     fireEvent.click(screen.getByRole("radio", { name: /Sombra/ }));
