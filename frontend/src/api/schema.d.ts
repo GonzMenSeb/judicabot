@@ -3131,6 +3131,13 @@ export interface operations {
                     "application/json": components["schemas"]["EstadoDataset"];
                 };
             };
+            /** @description La carpeta de caché no se puede escribir y no hay una copia vigente del dataset. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     subir_dataset_api_dataset_put: {
@@ -3161,6 +3168,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description La carpeta de caché no se puede escribir o no hay espacio para guardar el dataset. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -3623,6 +3637,13 @@ export interface operations {
                         [key: string]: string;
                     };
                 };
+            };
+            /** @description La carpeta de casos (CASOS_DIR) no se puede escribir; el detalle va en `almacenamiento`. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

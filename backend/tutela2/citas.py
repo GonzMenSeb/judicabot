@@ -19,8 +19,8 @@ from pathlib import Path
 from typing import Literal, NamedTuple
 from urllib.parse import urlparse
 
-from tutela2 import eventos
-from tutela2.config import Config
+from tutela2 import almacenamiento, eventos
+from tutela2.config import VARIABLE_CACHE, Config
 from tutela2.models import CitaPropuesta, CitaVerificada
 
 log = logging.getLogger("tutela2")
@@ -141,8 +141,15 @@ def _indexar(texto: str) -> dict[str, dict]:
 def guardar_dataset(datos: bytes, destino: Path) -> None:
     _indexar(datos.decode("utf-8-sig"))
     tmp = destino.with_name(destino.name + ".tmp")
-    tmp.write_bytes(datos)
-    tmp.replace(destino)
+    try:
+        destino.parent.mkdir(parents=True, exist_ok=True)
+        tmp.write_bytes(datos)
+        tmp.replace(destino)
+    except OSError as e:
+        motivo = almacenamiento.describir(e, destino.parent) or f"No se pudo guardar {destino} ({e.strerror or e})."
+        raise almacenamiento.ErrorAlmacenamiento(
+            f"{motivo} Revise la carpeta de caché ({VARIABLE_CACHE} o cache_dir)."
+        ) from e
 
 
 def _descargar_dataset(url: str, destino: Path) -> None:
@@ -153,12 +160,27 @@ def _descargar_dataset(url: str, destino: Path) -> None:
 
 
 def ruta_dataset(cfg: Config) -> Path:
-    return cfg.cache_path() / "cc_sentencias.csv"
+    return cfg.cache_dir_path() / "cc_sentencias.csv"
 
 
 def dataset_vigente(cfg: Config) -> bool:
     ruta = ruta_dataset(cfg)
-    return ruta.is_file() and time.time() - ruta.stat().st_mtime < EDAD_MAX_DATASET_S
+    try:
+        return ruta.is_file() and time.time() - ruta.stat().st_mtime < EDAD_MAX_DATASET_S
+    except OSError:
+        return False
+
+
+def motivo_sin_dataset(cfg: Config) -> str | None:
+    """Por qué ``cargar_dataset`` fallaría sin remedio (ninguna copia local y la caché no se puede escribir); ``None`` si puede seguir."""
+    ruta = ruta_dataset(cfg)
+    try:
+        if ruta.is_file():
+            return None
+    except OSError:
+        pass
+    problema = almacenamiento.problema_carpeta(ruta.parent)
+    return f"No se puede guardar el dataset de sentencias: la carpeta de caché {problema}" if problema else None
 
 
 def cargar_dataset(cfg: Config) -> dict[str, dict]:
@@ -166,6 +188,10 @@ def cargar_dataset(cfg: Config) -> dict[str, dict]:
     if not dataset_vigente(cfg):
         try:
             _descargar_dataset(cfg.dataset_csv_url, ruta)
+        except almacenamiento.ErrorAlmacenamiento as e:
+            if not ruta.is_file():
+                raise ErrorDataset(f"No se pudo guardar el dataset de sentencias: {e}") from e
+            log.warning("No se pudo actualizar el dataset (%s); se usa la copia local %s", e, ruta)
         except (OSError, ValueError, csv.Error) as e:
             if not ruta.is_file():
                 log.error("No se pudo descargar el dataset de sentencias (%s) y no hay copia local en %s.", e, ruta)
@@ -266,7 +292,7 @@ def _es_pagina_de(url: str, texto: str) -> bool:
 
 
 def consultar_relatoria(url: str, cfg: Config) -> Relatoria:
-    destino = cfg.cache_path() / "relatoria" / Path(urlparse(url).path).name
+    destino = cfg.cache_dir_path() / "relatoria" / Path(urlparse(url).path).name
     en_cache = destino.is_file()
     crudo, error = (destino.read_bytes(), "") if en_cache else _bajar_pagina(url)
     por_extension = crudo is None
@@ -285,10 +311,13 @@ def consultar_relatoria(url: str, cfg: Config) -> Relatoria:
         return Relatoria(None, estado, detalle)
     texto = _html_a_texto(_decodificar(crudo))
     if not en_cache and _es_pagina_de(url, texto):
-        destino.parent.mkdir(parents=True, exist_ok=True)
-        tmp = destino.with_name(destino.name + ".tmp")
-        tmp.write_bytes(crudo)
-        tmp.replace(destino)
+        try:
+            destino.parent.mkdir(parents=True, exist_ok=True)
+            tmp = destino.with_name(destino.name + ".tmp")
+            tmp.write_bytes(crudo)
+            tmp.replace(destino)
+        except OSError as e:
+            log.warning("No se pudo guardar la relatoría en la caché %s: %s", destino.parent, e)
     return Relatoria(texto, "ok")
 
 
