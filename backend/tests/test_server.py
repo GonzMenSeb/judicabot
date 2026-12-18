@@ -972,6 +972,81 @@ def test_estado_servidor_informa_si_hay_clave_de_jev(cliente, monkeypatch):
     assert cliente.get("/api/estado-servidor").json()["jev_key"] is False
 
 
+def test_una_clave_de_jev_del_entorno_con_caracteres_no_validos_no_se_informa_como_lista(cliente, monkeypatch):
+    monkeypatch.setenv("JEV_API_KEY", "clavé con espacio")
+    estado = cliente.get("/api/estado-servidor").json()
+    assert estado["jev_key"] is False and estado["jev_key_invalida"] is True
+    assert "clavé" not in str(estado)
+    ia = cliente.get("/api/ia").json()
+    assert ia["jev_key"] is False and ia["jev_key_invalida"] is True
+    monkeypatch.setenv("JEV_API_KEY", "sk-valida-123")
+    estado = cliente.get("/api/estado-servidor").json()
+    assert estado["jev_key"] is True and estado["jev_key_invalida"] is False
+    monkeypatch.delenv("JEV_API_KEY")
+    estado = cliente.get("/api/estado-servidor").json()
+    assert estado["jev_key"] is False and estado["jev_key_invalida"] is False
+
+
+def test_guardar_una_clave_valida_corrige_la_del_entorno_invalida(cliente, monkeypatch):
+    monkeypatch.setenv("JEV_API_KEY", "con espacio")
+    assert cliente.post("/api/jev-key", json={"key": "sk-nueva-123"}).status_code == 200
+    estado = cliente.get("/api/estado-servidor").json()
+    assert estado["jev_key"] is True and estado["jev_key_invalida"] is False
+
+
+def test_omitir_jev_activa_la_senal_del_job_en_curso_y_deja_un_evento(cliente, caso, api):
+    from tutela2 import eventos, jev
+
+    vistas: list = []
+
+    def nuevo(caso_dir):
+        vistas.append(jev.cliente_jev(Config(jev={"modo": "sombra"})))
+        api.soltar.wait(5)
+        return _envelope("esperando_decision")
+
+    os.environ["JEV_API_KEY"] = "sk-valida-123"
+    try:
+        api.modulo.nuevo = nuevo
+        api.soltar.clear()
+        job_id = cliente.post(f"/api/casos/{caso}/run", json={"cmd": "nuevo"}).json()["job_id"]
+        limite = time.time() + 5
+        while not vistas and time.time() < limite:
+            time.sleep(0.02)
+        assert vistas and not vistas[0].omitir.is_set()
+        r = cliente.post(f"/api/jobs/{job_id}/omitir-jev")
+        assert r.status_code == 200 and r.json() == {"omitida": True}
+        assert vistas[0].omitir.is_set()
+        lista, _ = eventos.buffer(job_id).leer(0)
+        assert [e["datos"] for e in lista if (e["datos"] or {}).get("jev")] == [{"jev": "omitido"}]
+        api.soltar.set()
+        assert _esperar(cliente, job_id)["estado"] == "terminado"
+    finally:
+        os.environ.pop("JEV_API_KEY", None)
+        api.soltar.set()
+
+
+def test_omitir_jev_de_un_job_que_ya_termino_o_no_existe(cliente, caso, api):
+    job_id = cliente.post(f"/api/casos/{caso}/run", json={"cmd": "nuevo"}).json()["job_id"]
+    _esperar(cliente, job_id)
+    r = cliente.post(f"/api/jobs/{job_id}/omitir-jev")
+    assert r.status_code == 409 and r.json()["detail"] == "La ejecución ya terminó."
+    assert cliente.post("/api/jobs/no-existe/omitir-jev").status_code == 404
+
+
+def test_cada_job_tiene_su_propia_senal_de_omision(cliente, caso, api):
+    from tutela2 import jev
+
+    api.soltar.clear()
+    job_id = cliente.post(f"/api/casos/{caso}/run", json={"cmd": "nuevo"}).json()["job_id"]
+    try:
+        assert jev.omitir_jev("otro-job") is False
+        assert cliente.post(f"/api/jobs/{job_id}/omitir-jev").status_code == 200
+    finally:
+        api.soltar.set()
+    _esperar(cliente, job_id)
+    assert jev.omitir_jev(job_id) is False
+
+
 def test_config_de_un_caso_acepta_y_devuelve_los_ajustes_de_jev(cliente, caso):
     cfg = cliente.get(f"/api/casos/{caso}/config").json()
     assert cfg["jev"]["modo"] == "apagado" and cfg["jev"]["umbral_confianza"] == 0.9

@@ -322,6 +322,8 @@ def nuevo(caso_dir: str | Path, descartar: bool = False) -> dict:
         if previa is not None:
             roles_usuario = {d.sha256: d.rol for d in previa.documentos if d.rol_origen == "usuario"}
         ing = ingest.ingerir(caso_dir, cfg)
+        if previa is not None and previa.llamadas_jev:
+            ing = ing.model_copy(update={"llamadas_jev": [*previa.llamadas_jev, *ing.llamadas_jev]})
         if roles_usuario:
             roles = {d.doc_id: roles_usuario[d.sha256] for d in ing.documentos if d.sha256 in roles_usuario}
             if roles:

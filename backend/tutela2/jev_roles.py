@@ -5,9 +5,10 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import get_args
 
+from . import eventos
 from .clasificar import EVIDENCIA_SIN_ROL, EVIDENCIA_SIN_TEXTO, MAX_EVIDENCIA, texto_cabecera
 from .config import Config
-from .jev import ErrorJev, JevClient, RespuestaJev, descripcion_error, llamada_fallida, llamada_ia
+from .jev import ErrorJev, JevClient, RespuestaJev, como_error_jev, llamadas_de_consulta
 from .models import Doc, Rol
 
 ROLES_JEV: tuple[Rol, ...] = tuple(r for r in get_args(Rol) if r not in ("producto_despacho", "otro")) + ("otro",)
@@ -42,6 +43,15 @@ DESCRIPCIONES_ROL: dict[str, str] = {
 }
 
 
+MAX_NOMBRES_ALERTA = 3
+REPETIR_LECTURA = "Para repetir la consulta, use «Volver a leer el expediente»."
+DESCARTES = {
+    "sin_respuesta": "no respondió la pregunta sobre el rol",
+    "fuera_de_catalogo": "propuso un rol que no existe en el catálogo",
+    "sin_confianza": "no dio una confianza válida para el rol propuesto",
+}
+
+
 @dataclass
 class OpinionRol:
     doc_id: str
@@ -49,6 +59,12 @@ class OpinionRol:
     confianza: float
     probabilidades: dict[str, float]
     llamada: dict
+
+
+@dataclass
+class OpinionDescartada:
+    doc: Doc
+    causa: str
 
 
 def pregunta_rol(invertir: bool = False) -> dict[str, dict]:
@@ -77,17 +93,16 @@ def _probabilidad(valor: object) -> bool:
     return _numero(valor) and 0 <= valor <= 1
 
 
-def _leer(doc: Doc, llamada: dict, resp: RespuestaJev) -> OpinionRol | str:
-    prefijo = f"{doc.doc_id} {doc.nombre}"
+def _leer(doc: Doc, llamada: dict, resp: RespuestaJev) -> OpinionRol | OpinionDescartada:
     r = resp.respuestas.get("rol")
     if not isinstance(r, dict):
-        return f"{prefijo}: Jev no respondió la pregunta de rol; se ignora."
+        return OpinionDescartada(doc, "sin_respuesta")
     etiqueta = r.get("choice")
-    if etiqueta not in ROLES_JEV:
-        return f"{prefijo}: Jev propuso el rol {etiqueta!r}, que no está en el catálogo; se ignora."
+    if not isinstance(etiqueta, str) or etiqueta not in ROLES_JEV:
+        return OpinionDescartada(doc, "fuera_de_catalogo")
     confianza = r.get("confidence")
     if not _numero(confianza) or not 0 <= confianza <= 1:
-        return f"{prefijo}: Jev no dio una confianza válida para el rol {etiqueta!r}; se ignora."
+        return OpinionDescartada(doc, "sin_confianza")
     crudas = r.get("probabilities")
     probabilidades = {str(k): float(v) for k, v in crudas.items() if _probabilidad(v)} if isinstance(crudas, dict) else {}
     return OpinionRol(
@@ -97,6 +112,29 @@ def _leer(doc: Doc, llamada: dict, resp: RespuestaJev) -> OpinionRol | str:
         probabilidades=probabilidades,
         llamada=llamada,
     )
+
+
+def _documentos(n: int, total: int, nombres: list[str]) -> str:
+    cuantos = f"{n} de {total} {'documento' if total == 1 else 'documentos'}"
+    if n > MAX_NOMBRES_ALERTA:
+        return cuantos
+    return f"{cuantos} ({', '.join(nombres)})"
+
+
+def _alertas_descartes(descartadas: list[OpinionDescartada], total: int) -> list[str]:
+    alertas = []
+    for causa, texto in DESCARTES.items():
+        nombres = [d.doc.nombre for d in descartadas if d.causa == causa]
+        if nombres:
+            alertas.append(f"Jev {texto} en {_documentos(len(nombres), total, nombres)}; se ignora su opinión.")
+    return alertas
+
+
+def _alerta_fallo(errores: list[ErrorJev], sin_opinion: int, total: int) -> str:
+    error = next((e for e in errores if e.causa == "omitida"), errores[0] if errores else None)
+    cuantos = f"{sin_opinion} de {total} {'documento' if total == 1 else 'documentos'}"
+    causa = f" {error.explicacion}" if error else ""
+    return f"Jev no pudo dar su segunda opinión sobre {cuantos}.{causa} {REPETIR_LECTURA}"
 
 
 def segunda_opinion(
@@ -110,45 +148,52 @@ def segunda_opinion(
     pendientes = [(d, e) for d in docs if (e := estado_rol(d, cfg.jev.max_chars_cabecera)) is not None]
     if not pendientes:
         return [], []
+    eventos.emitir(
+        "ingesta",
+        "verifica",
+        f"Consultando la segunda opinión de Jev sobre {len(pendientes)} documentos "
+        f"(espera máxima de {cfg.jev.timeout_s:g} s por consulta; puede seguir sin Jev).",
+        {"jev": "consultando", "documentos": len(pendientes), "timeout_s": cfg.jev.timeout_s},
+    )
     detenido = threading.Event()
 
-    def consultar(par: tuple[Doc, str]) -> tuple[OpinionRol | str | ErrorJev | None, dict | None]:
+    def consultar(par: tuple[Doc, str]) -> tuple[OpinionRol | OpinionDescartada | ErrorJev | None, list[dict]]:
         doc, estado = par
         if detenido.is_set():
-            return None, None
+            return None, []
         try:
             resp = cliente.preguntar(estado, preguntas, cfg.jev.modelo)
         except Exception as e:
             detenido.set()
-            error = e if isinstance(e, ErrorJev) else ErrorJev(descripcion_error(e))
-            enviada = isinstance(e, ErrorJev) and e.enviada
-            return error, llamada_fallida("roles", estado, preguntas, cfg.jev.modelo, e) if enviada else None
-        llamada = llamada_ia("roles", estado, preguntas, resp, modelo_pedido=cfg.jev.modelo)
-        return _leer(doc, llamada, resp), llamada
+            error = como_error_jev(e)
+            return error, llamadas_de_consulta("roles", estado, preguntas, cfg.jev.modelo, error)
+        registradas = llamadas_de_consulta("roles", estado, preguntas, cfg.jev.modelo, resp)
+        opinion = _leer(doc, registradas[-1], resp)
+        if isinstance(opinion, OpinionDescartada):
+            registradas[-1]["error"] = f"Jev {DESCARTES[opinion.causa]}; se ignoró su opinión."
+        return opinion, registradas
 
     with ThreadPoolExecutor(max_workers=max(1, cfg.jev.concurrencia)) as pool:
         resultados = list(pool.map(consultar, pendientes))
 
     opiniones: list[OpinionRol] = []
-    alertas: list[str] = []
+    descartadas: list[OpinionDescartada] = []
     errores: list[ErrorJev] = []
     sin_opinion = 0
-    for r, llamada in resultados:
-        if llamadas is not None and llamada is not None:
-            llamadas.append(llamada)
+    for r, registradas in resultados:
+        if llamadas is not None:
+            llamadas.extend(registradas)
         if isinstance(r, OpinionRol):
             opiniones.append(r)
-        elif isinstance(r, str):
-            alertas.append(r)
+        elif isinstance(r, OpinionDescartada):
+            descartadas.append(r)
         else:
             sin_opinion += 1
             if r is not None:
                 errores.append(r)
+    alertas = _alertas_descartes(descartadas, len(pendientes))
     if sin_opinion:
-        detalle = f" ({errores[0]})" if errores else ""
-        alertas.append(
-            f"Jev no respondió{detalle}; {sin_opinion} de {len(pendientes)} documentos quedaron sin segunda opinión."
-        )
+        alertas.append(_alerta_fallo(errores, sin_opinion, len(pendientes)))
     return opiniones, alertas
 
 

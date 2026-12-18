@@ -13,6 +13,7 @@ const prefs: PreferenciasIa = {
   api_key: true,
   gemini_key: true,
   jev_key: false,
+  jev_key_invalida: false,
   jev: { modo: "sombra", umbral: 0.87 },
   effort: "high",
   max_tokens: 64000,

@@ -48,6 +48,7 @@
 .docs-alerta { margin-top: 0.5rem; color: var(--alerta); }
 
 .docs-ayuda { margin-top: 0.6rem; color: var(--suave); font-size: 0.88rem; }
+.docs-releer .btn { padding: 0.1rem 0.5rem; font-size: 0.88rem; }
 .docs-bloque { margin-top: 2rem; }
 .docs-bloque > h2 { margin-bottom: 0.2rem; font-size: 1.1rem; font-weight: 600; }
 .docs-bloque > .sub { margin-bottom: 0.9rem; font-size: 0.92rem; }
