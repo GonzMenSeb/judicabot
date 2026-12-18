@@ -1,6 +1,7 @@
 import { Boton, Chip } from "../../ui";
 import type { TerminoRespuesta, UnidadTermino } from "../../api/contrato";
-import { DIAS_MAXIMO, errorTermino, fechaLarga, terminoEditado, textoRestantes, valoresTermino } from "./termino";
+import { FECHA_MAX, FECHA_MIN } from "../../estado/fechas";
+import { DIAS_MAXIMO, erroresDeTermino, fechaLarga, terminoEditado, textoRestantes, valoresTermino } from "./termino";
 import type { EdicionTermino } from "./termino";
 
 export type CampoTermino = keyof EdicionTermino;
@@ -13,15 +14,34 @@ export interface PropsFormTermino {
   /** Guarda solo el término; se pasa cuando la barra de abajo no ofrece guardar (el caso ya no está en revisión). */
   onGuardar?: () => void;
   guardando?: boolean;
+  /** «Recibido el» es posterior a hoy: se avisa, pero no es un error. */
+  aviso?: string | null;
+  /** Con esa fecha, guardar el término exige marcar que es correcta. */
+  pideConfirmar?: boolean;
+  confirmado?: boolean;
+  onConfirmar?: (confirmado: boolean) => void;
 }
 
-export function FormTermino({ respuesta, edicion, editable, onCambio, onGuardar, guardando = false }: PropsFormTermino) {
+export function FormTermino({
+  respuesta,
+  edicion,
+  editable,
+  onCambio,
+  onGuardar,
+  guardando = false,
+  aviso = null,
+  pideConfirmar = false,
+  confirmado = false,
+  onConfirmar = () => {},
+}: PropsFormTermino) {
   const base = respuesta.termino;
   const valores = valoresTermino(base, edicion);
   const editado = terminoEditado(base, edicion);
-  const error = editado ? errorTermino(valores) : null;
-  const faltaInicio = error !== null && !valores.inicio;
-  const faltaDias = error !== null && !faltaInicio;
+  const errores = editado ? erroresDeTermino(valores) : {};
+  const error = errores.inicio ?? errores.dias ?? null;
+  const faltaInicio = errores.inicio !== undefined;
+  const faltaDias = !faltaInicio && errores.dias !== undefined;
+  const sinConfirmar = pideConfirmar && !confirmado;
   const vence = !editado && respuesta.vence ? fechaLarga(respuesta.vence) : null;
   const restantes = vence ? textoRestantes(respuesta) : null;
   return (
@@ -35,10 +55,12 @@ export function FormTermino({ respuesta, edicion, editable, onCambio, onGuardar,
           <input
             id="termino-inicio"
             type="date"
+            min={FECHA_MIN}
+            max={FECHA_MAX}
             value={valores.inicio}
             disabled={!editable}
             aria-invalid={faltaInicio || undefined}
-            aria-describedby={faltaInicio ? "termino-error" : undefined}
+            aria-describedby={faltaInicio ? "termino-error" : aviso ? "termino-aviso" : undefined}
             onInput={(e) => onCambio("inicio", e.currentTarget.value)}
           />
         </div>
@@ -76,6 +98,17 @@ export function FormTermino({ respuesta, edicion, editable, onCambio, onGuardar,
           {error}
         </p>
       )}
+      {aviso && !error && (
+        <p id="termino-aviso" class="docs-ayuda docs-alerta">
+          {aviso}
+        </p>
+      )}
+      {aviso && !error && pideConfirmar && editable && (
+        <label class="docs-confirma">
+          <input type="checkbox" checked={confirmado} onChange={(e) => onConfirmar(e.currentTarget.checked)} />
+          <span>La fecha «Recibido el» es correcta: el expediente se recibió ese día.</span>
+        </label>
+      )}
       {vence && (
         <p class="docs-vence">
           <b>Vence el {vence}</b>
@@ -85,7 +118,7 @@ export function FormTermino({ respuesta, edicion, editable, onCambio, onGuardar,
       {!base && !editado && <p class="docs-ayuda">Sin fecha de reparto no se puede calcular el plazo.</p>}
       {editado && !error && editable && <p class="docs-ayuda">El vencimiento se calcula al guardar.</p>}
       {onGuardar && editable && editado && (
-        <Boton onClick={onGuardar} cargando={guardando} disabled={error !== null}>
+        <Boton onClick={onGuardar} cargando={guardando} disabled={error !== null || sinConfirmar}>
           Guardar término
         </Boton>
       )}

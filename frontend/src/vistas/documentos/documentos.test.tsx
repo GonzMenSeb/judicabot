@@ -129,15 +129,20 @@ function base(estado: EstadoCaso, extra: Record<string, Manejador> = {}) {
   });
 }
 
+const HOY_PRUEBA = "2026-12-18T12:00:00-05:00";
+
 beforeEach(() => {
   location.hash = "#/segunda/c1/documentos";
   estadoServidor.value = servidor;
   toasts.value = [];
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(HOY_PRUEBA));
 });
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 describe("Documentos", () => {
@@ -1513,6 +1518,266 @@ describe("Documentos: término para fallar", () => {
     await waitFor(() => expect(campo("Recibido el").value).toBe("2026-11-02"));
     expect(campo("Plazo (días)").value).toBe("12");
     expect(screen.queryByRole("button", { name: "Guardar cambios" })).toBeNull();
+  });
+});
+
+const PUTS = (llamadas: Llamada[]) => llamadas.filter((l) => l.metodo === "PUT").map((l) => l.ruta.replace("/api/casos/c1/", ""));
+const HOY_TEXTO = "18 de diciembre de 2026";
+
+describe("Documentos: política de fechas", () => {
+  const motivoReparto = "El año de la fecha de reparto debe estar entre 2000 y 2100 (indicó 0026).";
+
+  it("marca al instante un año de dos cifras (0026) en la fecha de reparto, no guarda nada y se corrige al editar", async () => {
+    const llamadas = conTermino(TERMINO_PROPUESTO, { "PUT /api/casos/c1/revision": () => ok(estadoRevision()) });
+    render(<Documentos caso="c1" />);
+    await grupoTermino();
+
+    expect(campo("Fecha de reparto").min).toBe("2000-01-01");
+    expect(campo("Fecha de reparto").max).toBe("2100-12-31");
+    expect(campo("Fecha del auto").min).toBe("2000-01-01");
+    fireEvent.input(campo("Fecha de reparto"), { target: { value: "0026-10-07" } });
+    const mensaje = screen.getByText(motivoReparto);
+    expect(mensaje.id).toBe("auto-fecha_reparto-mensaje");
+    expect(campo("Fecha de reparto").getAttribute("aria-invalid")).toBe("true");
+    expect(campo("Fecha de reparto").getAttribute("aria-describedby")).toBe(mensaje.id);
+    expect(campo("Recibido el").value).toBe("2026-10-21");
+
+    fireEvent.click(screen.getByRole("button", { name: "Guardar cambios" }));
+    expect(screen.getAllByText(motivoReparto)).toHaveLength(2);
+    expect(PUTS(llamadas)).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Iniciar redacción" }));
+    await waitFor(() => expect(screen.getAllByText(motivoReparto).length).toBeGreaterThan(0));
+    expect(llamadas.filter((l) => l.metodo !== "GET")).toEqual([]);
+
+    fireEvent.input(campo("Fecha de reparto"), { target: { value: "2026-10-28" } });
+    expect(screen.queryByText(motivoReparto)).toBeNull();
+    expect(campo("Fecha de reparto").getAttribute("aria-invalid")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Guardar cambios" }));
+    await waitFor(() => expect(PUTS(llamadas)).toEqual(["revision"]));
+    expect(llamadas.find((l) => l.ruta.endsWith("/revision"))?.cuerpo).toEqual({ auto: { fecha_reparto: "2026-10-28" } });
+  });
+
+  it.each([
+    ["0001-01-01", "0001"],
+    ["20266-10-07", "20266"],
+    ["9999-12-31", "9999"],
+  ])("rechaza el año %s de la fecha del auto con el motivo del campo", async (valor, anio) => {
+    const llamadas = conTermino(TERMINO_PROPUESTO);
+    render(<Documentos caso="c1" />);
+    await grupoTermino();
+    fireEvent.input(campo("Fecha del auto"), { target: { value: valor } });
+    expect(screen.getByText(`El año de la fecha del auto debe estar entre 2000 y 2100 (indicó ${anio}).`).id).toBe("auto-fecha-mensaje");
+    fireEvent.click(screen.getByRole("button", { name: "Guardar cambios" }));
+    expect(PUTS(llamadas)).toEqual([]);
+  });
+
+  it("no deja una fecha del auto anterior a la de reparto (la editada o la leída) y acepta el mismo día", async () => {
+    const llamadas = conTermino(TERMINO_PROPUESTO, { "PUT /api/casos/c1/revision": () => ok(estadoRevision()) });
+    render(<Documentos caso="c1" />);
+    await grupoTermino();
+    fireEvent.input(campo("Fecha del auto"), { target: { value: "2026-10-20" } });
+    const anterior = "La fecha del auto (20 de octubre de 2026) no puede ser anterior a la fecha de reparto (21 de octubre de 2026).";
+    expect(screen.getByText(anterior).id).toBe("auto-fecha-mensaje");
+    fireEvent.click(screen.getByRole("button", { name: "Guardar cambios" }));
+    expect(PUTS(llamadas)).toEqual([]);
+    fireEvent.input(campo("Fecha de reparto"), { target: { value: "2026-10-19" } });
+    expect(screen.queryByText(anterior)).toBeNull();
+    fireEvent.input(campo("Fecha del auto"), { target: { value: "2026-10-19" } });
+    fireEvent.click(screen.getByRole("button", { name: "Guardar cambios" }));
+    await waitFor(() => expect(PUTS(llamadas)).toEqual(["revision"]));
+    expect(llamadas.find((l) => l.ruta.endsWith("/revision"))?.cuerpo).toEqual({ auto: { fecha: "2026-10-19", fecha_reparto: "2026-10-19" } });
+  });
+
+  it("conserva las fechas explícitas válidas tal como se escribieron", async () => {
+    const llamadas = conTermino(TERMINO_PROPUESTO, { "PUT /api/casos/c1/revision": () => ok(estadoRevision()) });
+    render(<Documentos caso="c1" />);
+    await grupoTermino();
+    fireEvent.input(campo("Fecha de reparto"), { target: { value: "2026-10-09" } });
+    fireEvent.input(campo("Fecha del auto"), { target: { value: "2026-10-14" } });
+    expect(document.querySelectorAll(".docs-mensaje")).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Guardar cambios" }));
+    await waitFor(() => expect(PUTS(llamadas)).toEqual(["revision"]));
+    expect(llamadas.find((l) => l.ruta.endsWith("/revision"))?.cuerpo).toEqual({ auto: { fecha_reparto: "2026-10-09", fecha: "2026-10-14" } });
+  });
+
+  it("avisa sin bloquear de un auto a más de 30 días del reparto y de un reparto posterior a hoy", async () => {
+    const llamadas = conTermino(TERMINO_PROPUESTO, { "PUT /api/casos/c1/revision": () => ok(estadoRevision()) });
+    render(<Documentos caso="c1" />);
+    await grupoTermino();
+    fireEvent.input(campo("Fecha del auto"), { target: { value: "2062-10-08" } });
+    const aviso = screen.getByText(/La fecha del auto \(8 de octubre de 2062\) es más de 30 días posterior a la fecha de reparto \(21 de octubre de 2026\): revise que sea correcta\./);
+    expect(aviso.className).toContain("docs-alerta");
+    expect(campo("Fecha del auto").getAttribute("aria-invalid")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Guardar cambios" }));
+    await waitFor(() => expect(PUTS(llamadas)).toEqual(["revision"]));
+    expect(llamadas.find((l) => l.ruta.endsWith("/revision"))?.cuerpo).toEqual({ auto: { fecha: "2062-10-08" } });
+
+    fireEvent.input(campo("Fecha de reparto"), { target: { value: "2027-01-05" } });
+    expect(screen.getByText(`La fecha de reparto (5 de enero de 2027) es posterior a hoy (${HOY_TEXTO}): revise que sea correcta.`)).toBeTruthy();
+  });
+
+  it("marca «Recibido el» fuera de 2000–2100 con el motivo del servidor, ligado al campo, y no guarda", async () => {
+    const llamadas = conTermino(TERMINO_PROPUESTO, { "PUT /api/casos/c1/revision": () => ok(estadoRevision()) });
+    render(<Documentos caso="c1" />);
+    await grupoTermino();
+    expect(campo("Recibido el").min).toBe("2000-01-01");
+    expect(campo("Recibido el").max).toBe("2100-12-31");
+    fireEvent.input(campo("Firmante"), { target: { value: "Firmante Prueba" } });
+    fireEvent.input(campo("Recibido el"), { target: { value: "0202-11-17" } });
+    const mensaje = screen.getByText("El año de la fecha «Recibido el» debe estar entre 2000 y 2100 (indicó 0202).");
+    expect(campo("Recibido el").getAttribute("aria-invalid")).toBe("true");
+    expect(campo("Recibido el").getAttribute("aria-describedby")).toBe(mensaje.id);
+    expect(screen.queryByText("El vencimiento se calcula al guardar.")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Iniciar redacción" }));
+    await waitFor(() => expect(screen.getAllByText(mensaje.textContent ?? "")).toHaveLength(2));
+    fireEvent.input(campo("Recibido el"), { target: { value: "20266-10-07" } });
+    expect(screen.getByText(/\(indicó 20266\)/)).toBeTruthy();
+    expect(llamadas.filter((l) => l.metodo !== "GET")).toEqual([]);
+    expect(screen.queryByText(/Los datos del auto sí se guardaron/)).toBeNull();
+  });
+
+  it("si el servidor rechaza las fechas del auto no guarda nada, marca el campo y se limpia al corregir", async () => {
+    const motivo = "La fecha del auto (20 de octubre de 2026) no puede ser anterior a la fecha de reparto (28 de octubre de 2026).";
+    const llamadas = conTermino(TERMINO_PROPUESTO, {
+      "PUT /api/casos/c1/revision": () => ({ estado: 422, cuerpo: { detail: { mensaje: motivo, errores: [{ campo: "auto.fecha", mensaje: motivo }] } } }),
+    });
+    render(<Documentos caso="c1" />);
+    await grupoTermino();
+    fireEvent.input(campo("Fecha de reparto"), { target: { value: "2026-10-28" } });
+    fireEvent.input(campo("Plazo (días)"), { target: { value: "25" } });
+    fireEvent.click(screen.getByRole("button", { name: "Guardar cambios" }));
+
+    expect(await screen.findByText("No se guardó ningún cambio: corrija las fechas marcadas del auto.")).toBeTruthy();
+    expect(screen.getByText(motivo).id).toBe("auto-fecha-mensaje");
+    expect(campo("Fecha del auto").getAttribute("aria-invalid")).toBe("true");
+    expect(PUTS(llamadas)).toEqual(["revision"]);
+    expect(campo("Plazo (días)").value).toBe("25");
+    expect(campo("Fecha de reparto").value).toBe("2026-10-28");
+
+    fireEvent.input(campo("Fecha del auto"), { target: { value: "2026-10-29" } });
+    expect(screen.queryByText(motivo)).toBeNull();
+    expect(screen.queryByText("No se guardó ningún cambio: corrija las fechas marcadas del auto.")).toBeNull();
+  });
+
+  it("si el auto se guarda y el término es rechazado lo dice, con el motivo, y conserva lo editado del término", async () => {
+    const motivo = "El año de la fecha «Recibido el» debe estar entre 2000 y 2100 (indicó 2101).";
+    const llamadas = conTermino(TERMINO_PROPUESTO, {
+      "PUT /api/casos/c1/revision": () => ok(estadoRevision()),
+      "PUT /api/casos/c1/termino": () => ({ estado: 422, cuerpo: { detail: [{ type: "fecha_invalida", loc: ["body", "inicio"], msg: motivo }] } }),
+    });
+    render(<Documentos caso="c1" />);
+    await grupoTermino();
+    fireEvent.input(campo("Firmante"), { target: { value: "Firmante Prueba" } });
+    fireEvent.input(campo("Plazo (días)"), { target: { value: "25" } });
+    fireEvent.click(screen.getByRole("button", { name: "Guardar cambios" }));
+
+    const aviso = await screen.findByText(/Los datos del auto sí se guardaron, pero el término no\./);
+    expect(aviso.textContent).toBe(`Los datos del auto sí se guardaron, pero el término no. ${motivo}`);
+    expect(PUTS(llamadas)).toEqual(["revision", "termino"]);
+    expect(campo("Plazo (días)").value).toBe("25");
+    expect(screen.getByText("término editado.")).toBeTruthy();
+  });
+
+  describe("«Recibido el» posterior a hoy", () => {
+    const FUTURA = "2062-11-17";
+    const avisoFuturo = `La fecha «Recibido el» (17 de noviembre de 2062) es posterior a hoy (${HOY_TEXTO}): revise que sea correcta.`;
+    const casilla = () => screen.getByRole("checkbox", { name: /La fecha «Recibido el» es correcta/ }) as HTMLInputElement;
+
+    it("avisa junto al campo y exige marcar que es correcta antes de guardar", async () => {
+      const llamadas = conTermino(TERMINO_PROPUESTO, { "PUT /api/casos/c1/termino": () => ok({ ...TERMINO_PROPUESTO, termino: { inicio: FUTURA, dias: 20, unidad: "habiles" }, por_defecto: false }) });
+      render(<Documentos caso="c1" />);
+      await grupoTermino();
+      expect(screen.queryByRole("checkbox", { name: /es correcta/ })).toBeNull();
+      fireEvent.input(campo("Recibido el"), { target: { value: FUTURA } });
+      expect(screen.getByText(avisoFuturo).className).toContain("docs-alerta");
+      expect(campo("Recibido el").getAttribute("aria-invalid")).toBeNull();
+      expect(casilla().checked).toBe(false);
+
+      fireEvent.click(screen.getByRole("button", { name: "Guardar cambios" }));
+      expect(await screen.findByText(/La fecha «Recibido el» es posterior a hoy: corríjala o marque que es correcta antes de guardar\./)).toBeTruthy();
+      expect(PUTS(llamadas)).toEqual([]);
+
+      fireEvent.click(casilla());
+      fireEvent.click(screen.getByRole("button", { name: "Guardar cambios" }));
+      await waitFor(() => expect(PUTS(llamadas)).toEqual(["termino"]));
+      expect(llamadas.find((l) => l.metodo === "PUT")?.cuerpo).toEqual({ inicio: FUTURA, dias: 20, unidad: "habiles" });
+    });
+
+    it("la confirmación vale solo para esa fecha: otra fecha futura vuelve a pedirla", async () => {
+      conTermino(TERMINO_PROPUESTO);
+      render(<Documentos caso="c1" />);
+      await grupoTermino();
+      fireEvent.input(campo("Recibido el"), { target: { value: FUTURA } });
+      fireEvent.click(casilla());
+      expect(casilla().checked).toBe(true);
+      fireEvent.input(campo("Recibido el"), { target: { value: "2062-11-18" } });
+      expect(casilla().checked).toBe(false);
+      fireEvent.input(campo("Recibido el"), { target: { value: "2026-12-18" } });
+      expect(screen.queryByRole("checkbox", { name: /es correcta/ })).toBeNull();
+      expect(screen.queryByText(/es posterior a hoy/)).toBeNull();
+    });
+
+    it("con la redacción ya hecha «Guardar término» espera la confirmación", async () => {
+      const llamadas = conTermino({ ...TERMINO_PROPUESTO, por_defecto: false }, { "PUT /api/casos/c1/termino": () => ok({ ...TERMINO_PROPUESTO, por_defecto: false }) }, {
+        ...estadoRevision(),
+        estado: "esperando_decision",
+        ingesta: ingesta(DOCS),
+        resumen: { alertas: [] } as EstadoCaso["resumen"],
+      });
+      render(<Documentos caso="c1" />);
+      const grupo = await grupoTermino();
+      fireEvent.input(campo("Recibido el"), { target: { value: FUTURA } });
+      const guardar = within(grupo).getByRole("button", { name: "Guardar término" }) as HTMLButtonElement;
+      expect(guardar.disabled).toBe(true);
+      fireEvent.click(casilla());
+      expect(guardar.disabled).toBe(false);
+      fireEvent.click(guardar);
+      await waitFor(() => expect(PUTS(llamadas)).toEqual(["termino"]));
+    });
+
+    it("un reparto futuro arrastra «Recibido el»: iniciar la redacción no guarda el propuesto sin confirmarlo", async () => {
+      let pedidos = 0;
+      const futuro: TerminoRespuesta = { ...TERMINO_PROPUESTO, termino: { inicio: "2062-10-07", dias: 20, unidad: "habiles" }, fecha_reparto: "2062-10-07" };
+      const llamadas = conTermino(TERMINO_PROPUESTO, {
+        "GET /api/casos/c1/termino": () => ok(++pedidos === 1 ? TERMINO_PROPUESTO : futuro),
+        "PUT /api/casos/c1/revision": () => ok(estadoRevision()),
+        "PUT /api/casos/c1/termino": () => ok({ ...futuro, por_defecto: false }),
+        "POST /api/casos/c1/run": () => ok({ job_id: "j1" }),
+      });
+      render(<Documentos caso="c1" />);
+      await grupoTermino();
+      fireEvent.input(campo("Fecha de reparto"), { target: { value: "2062-10-07" } });
+      expect(campo("Recibido el").value).toBe("2062-10-07");
+      expect(screen.getByText(/La fecha «Recibido el» \(7 de octubre de 2062\) es posterior a hoy/)).toBeTruthy();
+
+      fireEvent.click(screen.getByRole("button", { name: "Iniciar redacción" }));
+      expect(await screen.findByText(/marque que es correcta antes de guardar/)).toBeTruthy();
+      expect(llamadas.filter((l) => l.metodo !== "GET")).toEqual([]);
+
+      fireEvent.click(casilla());
+      fireEvent.click(screen.getByRole("button", { name: "Iniciar redacción" }));
+      await waitFor(() => expect(location.hash).toBe("#/segunda/c1/proceso"));
+      expect(llamadas.filter((l) => l.metodo !== "GET").map((l) => `${l.metodo} ${l.ruta}`)).toEqual([
+        "PUT /api/casos/c1/revision",
+        "PUT /api/casos/c1/termino",
+        "POST /api/casos/c1/run",
+      ]);
+      expect(llamadas.find((l) => l.metodo === "PUT" && l.ruta.endsWith("/termino"))?.cuerpo).toEqual({ inicio: "2062-10-07", dias: 20, unidad: "habiles" });
+    });
+
+    it("un término ya guardado con fecha futura se avisa pero no pide confirmar mientras no se toque", async () => {
+      const llamadas = conTermino(
+        { ...TERMINO_PROPUESTO, termino: { inicio: FUTURA, dias: 20, unidad: "habiles" }, por_defecto: false },
+        { "POST /api/casos/c1/run": () => ok({ job_id: "j1" }) },
+      );
+      render(<Documentos caso="c1" />);
+      await grupoTermino();
+      expect(screen.getByText(avisoFuturo)).toBeTruthy();
+      expect(screen.queryByRole("checkbox", { name: /es correcta/ })).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Iniciar redacción" }));
+      await waitFor(() => expect(location.hash).toBe("#/segunda/c1/proceso"));
+      expect(llamadas.some((l) => l.metodo === "PUT")).toBe(false);
+    });
   });
 });
 

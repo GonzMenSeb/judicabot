@@ -45,6 +45,33 @@ function completo(): Formulario {
   return { ...f, ordenes: [{ ...o, destinatario: " la EPS X ", conducta: " entregue el medicamento " }] };
 }
 
+describe("fechas del fallo y del oficio", () => {
+  const con = (fechaFallo: string, fechaOficio = "") => ({ ...completo(), fechaFallo, fechaOficio });
+
+  it("el año fuera de 2000–2100 o una fecha que no existe es un hallazgo del campo, con el texto del servidor", () => {
+    expect(hallazgosLocales(con("0026-11-17"))).toEqual([
+      { campo: "fecha_fallo", mensaje: "El año de la fecha del fallo debe estar entre 2000 y 2100 (indicó 0026)." },
+    ]);
+    expect(hallazgosLocales(con("", "20266-01-01"))).toEqual([
+      { campo: "fecha_oficio", mensaje: "El año de la fecha del oficio debe estar entre 2000 y 2100 (indicó 20266)." },
+    ]);
+    expect(hallazgosLocales(con("2026-02-30")).map((h) => h.mensaje)).toEqual(["La fecha del fallo no es válida."]);
+    expect(hallazgosLocales(con("1999-12-31", "2101-01-01")).map((h) => h.campo)).toEqual(["fecha_fallo", "fecha_oficio"]);
+  });
+
+  it("las fechas explícitas válidas (también en los límites) y las vacías no dan hallazgos", () => {
+    expect(hallazgosLocales(con("2026-11-17", "2026-11-18"))).toEqual([]);
+    expect(hallazgosLocales(con("2000-01-01", "2100-12-31"))).toEqual([]);
+    expect(hallazgosLocales(con("", ""))).toEqual([]);
+    expect(aDecision(con("2026-11-17", "2026-11-18"))).toMatchObject({ fecha_fallo: "2026-11-17", fecha_oficio: "2026-11-18" });
+  });
+
+  it("el resumen de la barra pide una fecha válida en vez de repetir el mensaje", () => {
+    expect(resumenCorto({ campo: "fecha_fallo", mensaje: "x" })).toBe("una fecha del fallo válida");
+    expect(resumenCorto({ campo: "fecha_oficio", mensaje: "x" })).toBe("una fecha del oficio válida");
+  });
+});
+
 describe("formularioInicial", () => {
   it("precarga reparos, derechos y quien decide, pero no la fecha", () => {
     const f = inicial();
@@ -99,6 +126,8 @@ describe("fecha del fallo", () => {
   it("fechaLarga escribe la fecha en español y deja pasar lo que no es ISO", () => {
     expect(fechaLarga("2026-11-04")).toMatch(/^4 de noviembre de 2026$/);
     expect(fechaLarga("mañana")).toBe("mañana");
+    expect(fechaLarga("2026-02-30")).toBe("2026-02-30");
+    expect(fechaLarga("0026-11-17")).toBe("17 de noviembre de 26");
   });
 });
 

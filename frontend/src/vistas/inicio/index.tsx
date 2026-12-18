@@ -21,7 +21,8 @@ const PROXIMOS_DESPUES: ProcesoProximo[] = [
   { tipo: "penal", titulo: "Penal" },
 ];
 
-const fechaHoy = () => new Intl.DateTimeFormat("es-CO", { weekday: "long", day: "numeric", month: "long" }).format(new Date());
+/** «viernes, 18 de diciembre»: el día de Colombia, no el de la zona horaria del navegador. */
+const fechaHoy = () => new Intl.DateTimeFormat("es-CO", { weekday: "long", day: "numeric", month: "long", timeZone: "America/Bogota" }).format(new Date());
 
 function Proximo({ tipo, titulo }: ProcesoProximo) {
   const id = `proceso-${tipo}`;

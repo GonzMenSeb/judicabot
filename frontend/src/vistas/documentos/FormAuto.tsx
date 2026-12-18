@@ -1,9 +1,10 @@
 import { CLAVES_AUTO } from "./tipos";
 import type { ClaveAuto, DatosAuto } from "./tipos";
 import type { TerminoRespuesta } from "../../api/contrato";
+import { FECHA_MAX, FECHA_MIN } from "../../estado/fechas";
 import { FormTermino } from "./FormTermino";
 import type { CampoTermino } from "./FormTermino";
-import type { EdicionAuto } from "./revision";
+import type { EdicionAuto, TextosAuto } from "./revision";
 import type { EdicionTermino } from "./termino";
 
 const CAMPOS: Record<ClaveAuto, { etiqueta: string; tipo: "date" | "text" }> = {
@@ -22,6 +23,10 @@ export interface PropsFormAuto {
   edicion: EdicionAuto;
   editable: boolean;
   onCambio: (clave: ClaveAuto, valor: string) => void;
+  /** Lo que impide guardar cada campo (el texto del servidor para las fechas). */
+  errores?: TextosAuto;
+  /** Lo que conviene revisar de un campo sin impedir guardar. */
+  avisos?: TextosAuto;
   /** El término para fallar; null si no se pudo leer (entonces no se muestra el grupo). */
   termino?: TerminoRespuesta | null;
   edicionTermino?: EdicionTermino;
@@ -30,9 +35,31 @@ export interface PropsFormAuto {
   terminoEditable?: boolean;
   onGuardarTermino?: () => void;
   guardandoTermino?: boolean;
+  /** Aviso de que «Recibido el» es posterior a hoy; con confirmación, ver FormTermino. */
+  avisoTermino?: string | null;
+  pideConfirmarTermino?: boolean;
+  terminoConfirmado?: boolean;
+  onConfirmarTermino?: (confirmado: boolean) => void;
 }
 
-export function FormAuto({ base, edicion, editable, onCambio, termino = null, edicionTermino = {}, onCambioTermino = () => {}, terminoEditable = editable, onGuardarTermino, guardandoTermino }: PropsFormAuto) {
+export function FormAuto({
+  base,
+  edicion,
+  editable,
+  onCambio,
+  errores = {},
+  avisos = {},
+  termino = null,
+  edicionTermino = {},
+  onCambioTermino = () => {},
+  terminoEditable = editable,
+  onGuardarTermino,
+  guardandoTermino,
+  avisoTermino = null,
+  pideConfirmarTermino = false,
+  terminoConfirmado = false,
+  onConfirmarTermino = () => {},
+}: PropsFormAuto) {
   return (
     <section class="docs-bloque" aria-labelledby="docs-auto-t">
       <h2 id="docs-auto-t">Datos del auto que asume el conocimiento</h2>
@@ -40,16 +67,28 @@ export function FormAuto({ base, edicion, editable, onCambio, termino = null, ed
       <div class="docs-rejilla">
         {ORDEN.map((clave) => {
           const { etiqueta, tipo } = CAMPOS[clave];
+          const error = errores[clave];
+          const aviso = error ? undefined : avisos[clave];
+          const mensaje = error ?? aviso;
+          const fecha = tipo === "date" ? { min: FECHA_MIN, max: FECHA_MAX } : {};
           return (
             <div class="campo" key={clave}>
               <label for={`auto-${clave}`}>{etiqueta}</label>
               <input
                 id={`auto-${clave}`}
                 type={tipo}
+                {...fecha}
                 value={edicion[clave] ?? base[clave] ?? ""}
                 disabled={!editable}
+                aria-invalid={error ? "true" : undefined}
+                aria-describedby={mensaje ? `auto-${clave}-mensaje` : undefined}
                 onInput={(e) => onCambio(clave, e.currentTarget.value)}
               />
+              {mensaje && (
+                <p id={`auto-${clave}-mensaje`} class={`docs-mensaje ${error ? "docs-error" : "docs-alerta"}`}>
+                  {mensaje}
+                </p>
+              )}
             </div>
           );
         })}
@@ -62,6 +101,10 @@ export function FormAuto({ base, edicion, editable, onCambio, termino = null, ed
           onCambio={onCambioTermino}
           onGuardar={editable ? undefined : onGuardarTermino}
           guardando={guardandoTermino}
+          aviso={avisoTermino}
+          pideConfirmar={pideConfirmarTermino}
+          confirmado={terminoConfirmado}
+          onConfirmar={onConfirmarTermino}
         />
       )}
       {editable && (

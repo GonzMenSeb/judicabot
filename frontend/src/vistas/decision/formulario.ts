@@ -14,6 +14,7 @@ import type {
   Unidad,
   Verbo,
 } from "./tipos";
+import { diaLocal, errorDeFecha, ETIQUETA } from "../../estado/fechas";
 
 export const RESULTADOS: readonly (readonly [Resultado, string])[] = [
   ["CONFIRMAR", "Confirmar"],
@@ -115,10 +116,8 @@ export const lineas = (texto: string): string[] =>
     .filter(Boolean);
 
 export function fechaLarga(iso: string): string {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
-  if (!m) return iso;
-  const fecha = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
-  return fecha.toLocaleDateString("es-CO", { day: "numeric", month: "long", year: "numeric" });
+  const fecha = diaLocal(iso);
+  return fecha ? fecha.toLocaleDateString("es-CO", { day: "numeric", month: "long", year: "numeric" }) : iso;
 }
 
 export function ordenNueva(id: number): OrdenForm {
@@ -337,6 +336,13 @@ export function validar(d: DecisionCuerpo): Hallazgo[] {
     if (!t) e.push({ campo: `numerales_libres.${i}`, mensaje: MSG.libreVacio });
   });
   if (d.compulsa && !d.compulsa.respecto_de) e.push({ campo: "compulsa.respecto_de", mensaje: MSG.compulsa });
+  for (const [campo, valor, etiqueta] of [
+    ["fecha_fallo", d.fecha_fallo, ETIQUETA.fallo],
+    ["fecha_oficio", d.fecha_oficio, ETIQUETA.oficio],
+  ] as const) {
+    const motivo = valor ? errorDeFecha(valor, etiqueta) : null;
+    if (motivo) e.push({ campo, mensaje: motivo });
+  }
   return e;
 }
 
@@ -388,6 +394,8 @@ export function resumenCorto(h: Hallazgo): string {
   if (/^ordenes\.\d+\.(destinatario|conducta)$/.test(campo)) return "destinatario y conducta en cada orden";
   if (/^ordenes\.\d+\.plazo/.test(campo)) return "el plazo de cada orden";
   if (campo === "compulsa.respecto_de") return "respecto de quién se compulsa";
+  if (campo === "fecha_fallo") return "una fecha del fallo válida";
+  if (campo === "fecha_oficio") return "una fecha del oficio válida";
   if (campo.startsWith("numerales_libres.")) return "el texto de un numeral libre";
   return mensaje.replace(/\.$/, "");
 }
