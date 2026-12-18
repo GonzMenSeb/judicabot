@@ -1507,15 +1507,47 @@ def ingerir(caso_dir: Path, cfg: Config, jev: JevClient | None = None) -> Ingest
     return ing
 
 
+ETIQUETAS_OBLIGATORIOS = {
+    "escrito_tutela": "Escrito de tutela",
+    "fallo_a_quo": "Fallo de primera instancia",
+    "impugnacion": "Impugnación",
+}
+
+
+def obligatorios_sin_texto(ing: Ingesta) -> list[Doc]:
+    """Documentos de una pieza obligatoria de la que el modelo no podrá leer ni una palabra.
+
+    Una pieza cuenta como ilegible cuando ninguno de los documentos que la cubren (sin contar los ajenos ni los
+    «para revisar») tiene una sola página con texto; con otro documento legible del mismo rol la pieza se lee.
+    """
+    fuera = set(ing.docs_ajenos) | set(ing.docs_revisar)
+    cubiertos = [d for d in ing.documentos if d.rol in ROLES_OBLIGATORIOS and d.doc_id not in fuera]
+    legibles = {d.rol for d in cubiertos if any(not p.sin_texto and p.texto.strip() for p in d.paginas)}
+    return [d for d in cubiertos if d.rol not in legibles]
+
+
+def aviso_sin_texto(ing: Ingesta, confirmados: list[str] | None) -> str | None:
+    pendientes = [d for d in obligatorios_sin_texto(ing) if d.doc_id not in (confirmados or [])]
+    if not pendientes:
+        return None
+    piezas = ", ".join(f"{ETIQUETAS_OBLIGATORIOS[d.rol]} ({d.nombre})" for d in pendientes)
+    return (
+        f"Piezas obligatorias sin texto legible: {piezas}. El modelo no podrá leerlas y redactará sin ellas; "
+        "confirme que desea continuar de todos modos."
+    )
+
+
 def _emitir_faltantes(ing: Ingesta) -> None:
+    sin_texto = obligatorios_sin_texto(ing)
+    avisos = []
+    if ing.faltantes:
+        avisos.append(f"Faltan documentos obligatorios: {', '.join(ing.faltantes)}.")
+    if sin_texto:
+        avisos.append(f"Documentos obligatorios sin texto legible: {', '.join(d.nombre for d in sin_texto)}.")
     eventos.emitir(
         "ingesta",
         "verifica",
-        (
-            f"Faltan documentos obligatorios: {', '.join(ing.faltantes)}."
-            if ing.faltantes
-            else f"Están los documentos obligatorios: {', '.join(ROLES_OBLIGATORIOS)}."
-        )
+        (" ".join(avisos) or f"Están los documentos obligatorios: {', '.join(ROLES_OBLIGATORIOS)}.")
         + (f" No se encontraron: {', '.join(ing.esperados_faltantes)}." if ing.esperados_faltantes else "")
         + (f" {len(ing.alertas)} alertas de ingesta." if ing.alertas else ""),
         {"faltantes": ing.faltantes, "esperados_faltantes": ing.esperados_faltantes, "alertas": len(ing.alertas)},

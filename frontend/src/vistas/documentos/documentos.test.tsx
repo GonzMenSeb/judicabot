@@ -829,6 +829,248 @@ describe("Documentos para revisar", () => {
   });
 });
 
+describe("Piezas obligatorias sin texto legible", () => {
+  const cuerpoDe = (llamadas: Llamada[]) => llamadas.filter((l) => l.metodo === "POST" && l.ruta === "/api/casos/c1/run").map((l) => l.cuerpo);
+  const ciega = (d: DocResumen): DocResumen => ({ ...d, paginas_sin_texto: d.paginas });
+  const conCiegas = (ids: number[], extra: Partial<ResumenIngesta> = {}) =>
+    ingesta(
+      DOCS.map((d) => (ids.includes(Number(d.doc_id.slice(1))) ? ciega(d) : d)),
+      { obligatorios_sin_texto: ids.map((n) => `d${n}`), ...extra },
+    );
+  const dialogoSinTexto = async () =>
+    (await screen.findByRole("heading", { name: "Piezas obligatorias sin texto legible" })).closest("dialog") as HTMLElement;
+  const iniciar = () => fireEvent.click(screen.getByRole("button", { name: "Iniciar redacción" }));
+
+  it("no marca en verde la pieza que no se puede leer: la señala y avisa que se pedirá confirmar", async () => {
+    base(estadoRevision(conCiegas([2])));
+    render(<Documentos caso="c1" />);
+
+    expect(await screen.findByText("Hay piezas obligatorias sin texto legible")).toBeTruthy();
+    expect(screen.queryByText("Están las piezas obligatorias")).toBeNull();
+    expect(screen.queryByText("Faltan piezas obligatorias")).toBeNull();
+    expect(screen.getByText(/002\.pdf sin texto legible/)).toBeTruthy();
+    expect(screen.getByText(/Al iniciar la redacción se le pedirá confirmar que continúa de todos modos/)).toBeTruthy();
+    const piezas = document.querySelectorAll(".docs-piezas > span");
+    expect(piezas).toHaveLength(3);
+    expect(piezas[0]?.textContent).toContain("Escrito de tutela");
+    expect(piezas[0]?.textContent).not.toContain("sin texto");
+    expect(piezas[1]?.textContent).toContain("002.pdf sin texto legible");
+    expect((screen.getByRole("button", { name: "Iniciar redacción" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("al iniciar pide confirmar, explica el efecto en español, lista la pieza y no inicia", async () => {
+    const llamadas = base(estadoRevision(conCiegas([2])));
+    render(<Documentos caso="c1" />);
+
+    await screen.findByLabelText("Rol de 002.pdf");
+    iniciar();
+    const dialogo = within(await dialogoSinTexto());
+    expect(dialogo.getByText(/el modelo redactará sin verlas/)).toBeTruthy();
+    expect(dialogo.getByText(/contrástelo con los originales/)).toBeTruthy();
+    expect(dialogo.getByText("002.pdf")).toBeTruthy();
+    expect(dialogo.getByText("Fallo de primera instancia")).toBeTruthy();
+    expect(dialogo.queryByText("003.pdf")).toBeNull();
+    expect(dialogo.queryByRole("heading", { name: "Hay documentos para revisar" })).toBeNull();
+    expect(llamadas.some((l) => l.ruta.endsWith("/run"))).toBe(false);
+
+    fireEvent.click(dialogo.getByRole("button", { name: "Volver a revisar" }));
+    await waitFor(() => expect(screen.queryByRole("heading", { name: "Piezas obligatorias sin texto legible" })).toBeNull());
+    expect(llamadas.some((l) => l.ruta.endsWith("/run"))).toBe(false);
+    expect(location.hash).toBe("#/segunda/c1/documentos");
+  });
+
+  it("«Redactar de todos modos» envía la confirmación de esa pieza y navega al proceso", async () => {
+    const llamadas = base(estadoRevision(conCiegas([2])), { "POST /api/casos/c1/run": () => ok({ job_id: "j1" }) });
+    render(<Documentos caso="c1" />);
+
+    await screen.findByLabelText("Rol de 002.pdf");
+    iniciar();
+    fireEvent.click(within(await dialogoSinTexto()).getByRole("button", { name: "Redactar de todos modos" }));
+
+    await waitFor(() => expect(location.hash).toBe("#/segunda/c1/proceso"));
+    expect(cuerpoDe(llamadas)).toEqual([{ cmd: "iniciar", confirmar_sin_texto: ["d2"] }]);
+    expect(llamadas.some((l) => l.metodo === "PUT")).toBe(false);
+  });
+
+  it("con las tres piezas sin texto las lista y confirma las tres", async () => {
+    const llamadas = base(estadoRevision(conCiegas([1, 2, 3])), { "POST /api/casos/c1/run": () => ok({ job_id: "j1" }) });
+    render(<Documentos caso="c1" />);
+
+    await screen.findByLabelText("Rol de 001.pdf");
+    iniciar();
+    const dialogo = within(await dialogoSinTexto());
+    for (const nombre of ["001.pdf", "002.pdf", "003.pdf"]) expect(dialogo.getByText(nombre)).toBeTruthy();
+    fireEvent.click(dialogo.getByRole("button", { name: "Redactar de todos modos" }));
+
+    await waitFor(() => expect(location.hash).toBe("#/segunda/c1/proceso"));
+    expect(cuerpoDe(llamadas)).toEqual([{ cmd: "iniciar", confirmar_sin_texto: ["d1", "d2", "d3"] }]);
+  });
+
+  it("un fallo con alguna página legible, o un documento sin texto de otro rol, inicia directamente", async () => {
+    const parcial = ingesta(DOCS.map((d) => (d.doc_id === "d2" ? { ...d, paginas: 3, paginas_sin_texto: 2 } : d)), { obligatorios_sin_texto: [] });
+    const llamadas = base(estadoRevision(parcial), { "POST /api/casos/c1/run": () => ok({ job_id: "j1" }) });
+    render(<Documentos caso="c1" />);
+
+    expect(await screen.findByText("Están las piezas obligatorias")).toBeTruthy();
+    expect(screen.queryByText("Hay piezas obligatorias sin texto legible")).toBeNull();
+    iniciar();
+
+    await waitFor(() => expect(location.hash).toBe("#/segunda/c1/proceso"));
+    expect(screen.queryByRole("heading", { name: "Piezas obligatorias sin texto legible" })).toBeNull();
+    expect(cuerpoDe(llamadas)).toEqual([{ cmd: "iniciar" }]);
+  });
+
+  it("sin el dato del servidor lo calcula con las páginas y los roles del resumen", async () => {
+    base(estadoRevision(ingesta(DOCS.map((d) => (d.doc_id === "d3" ? ciega(d) : d)))));
+    render(<Documentos caso="c1" />);
+
+    expect(await screen.findByText("Hay piezas obligatorias sin texto legible")).toBeTruthy();
+    expect(screen.getByText(/003\.pdf sin texto legible/)).toBeTruthy();
+  });
+
+  it("documentos forzados a mano: tras guardar los roles la pieza sigue pendiente de confirmar y no dice que está", async () => {
+    const d5 = doc(5, "otro", { paginas: 5, paginas_sin_texto: 5, ...SIN_JEV });
+    const d6 = doc(6, "otro", { paginas: 2, paginas_sin_texto: 2, ...SIN_JEV });
+    const inicial = ingesta([DOCS[0]!, d5, d6], { faltantes: ["fallo_a_quo", "impugnacion"] });
+    const forzados = [
+      { ...d5, rol: "fallo_a_quo" as const, rol_origen: "usuario" as const },
+      { ...d6, rol: "impugnacion" as const, rol_origen: "usuario" as const },
+    ];
+    const guardado = ingesta([DOCS[0]!, ...forzados], { obligatorios_sin_texto: ["d5", "d6"] });
+    const llamadas = base(estadoRevision(inicial), {
+      "PUT /api/casos/c1/revision": () => ok(estadoRevision(guardado)),
+      "POST /api/casos/c1/run": () => ok({ job_id: "j1" }),
+    });
+    render(<Documentos caso="c1" />);
+
+    await screen.findByText("Faltan piezas obligatorias");
+    fireEvent.change(screen.getByLabelText("Rol de 005.pdf"), { target: { value: "fallo_a_quo" } });
+    fireEvent.change(screen.getByLabelText("Rol de 006.pdf"), { target: { value: "impugnacion" } });
+    fireEvent.click(screen.getByRole("button", { name: "Guardar cambios" }));
+
+    expect(await screen.findByText("Hay piezas obligatorias sin texto legible")).toBeTruthy();
+    expect(screen.queryByText("Están las piezas obligatorias")).toBeNull();
+    expect(screen.getByText(/005\.pdf sin texto legible/)).toBeTruthy();
+    expect(screen.getByText(/006\.pdf sin texto legible/)).toBeTruthy();
+    await waitFor(() => expect((screen.getByRole("button", { name: "Iniciar redacción" }) as HTMLButtonElement).disabled).toBe(false));
+    iniciar();
+    fireEvent.click(within(await dialogoSinTexto()).getByRole("button", { name: "Redactar de todos modos" }));
+
+    await waitFor(() => expect(location.hash).toBe("#/segunda/c1/proceso"));
+    expect(llamadas.filter((l) => l.metodo === "PUT")).toHaveLength(1);
+    expect(cuerpoDe(llamadas)).toEqual([{ cmd: "iniciar", confirmar_sin_texto: ["d5", "d6"] }]);
+  });
+
+  it("con un cambio de rol sin guardar pregunta por la pieza que quedaría sin texto, y la guarda al confirmar", async () => {
+    const blanco = doc(4, "otro", { paginas: 2, paginas_sin_texto: 2, ...SIN_JEV });
+    const inicial = ingesta([...DOCS.slice(0, 3), blanco]);
+    const guardado = ingesta(
+      [DOCS[0]!, DOCS[1]!, { ...DOCS[2]!, rol: "anexo", rol_origen: "usuario" }, { ...blanco, rol: "impugnacion", rol_origen: "usuario" }],
+      { obligatorios_sin_texto: ["d4"] },
+    );
+    const llamadas = base(estadoRevision(inicial), {
+      "PUT /api/casos/c1/revision": () => ok(estadoRevision(guardado)),
+      "POST /api/casos/c1/run": () => ok({ job_id: "j1" }),
+    });
+    render(<Documentos caso="c1" />);
+
+    await screen.findByLabelText("Rol de 004.pdf");
+    fireEvent.change(screen.getByLabelText("Rol de 003.pdf"), { target: { value: "anexo" } });
+    fireEvent.change(screen.getByLabelText("Rol de 004.pdf"), { target: { value: "impugnacion" } });
+    iniciar();
+    const dialogo = within(await dialogoSinTexto());
+    expect(dialogo.getByText("004.pdf")).toBeTruthy();
+    expect(dialogo.getByText("Impugnación")).toBeTruthy();
+    expect(llamadas.some((l) => l.metodo === "PUT" || l.ruta.endsWith("/run"))).toBe(false);
+    fireEvent.click(dialogo.getByRole("button", { name: "Redactar de todos modos" }));
+
+    await waitFor(() => expect(location.hash).toBe("#/segunda/c1/proceso"));
+    expect(llamadas.find((l) => l.metodo === "PUT")?.cuerpo).toEqual({ roles: { d3: "anexo", d4: "impugnacion" } });
+    expect(cuerpoDe(llamadas)).toEqual([{ cmd: "iniciar", confirmar_sin_texto: ["d4"] }]);
+  });
+
+  it("si otro documento legible cubre el rol elegido no pregunta: guarda y redacta", async () => {
+    const blanco = doc(4, "otro", { paginas: 2, paginas_sin_texto: 2, ...SIN_JEV });
+    const inicial = ingesta([...DOCS.slice(0, 3), blanco]);
+    const guardado = ingesta([...DOCS.slice(0, 3), { ...blanco, rol: "fallo_a_quo", rol_origen: "usuario" }], { obligatorios_sin_texto: [] });
+    const llamadas = base(estadoRevision(inicial), {
+      "PUT /api/casos/c1/revision": () => ok(estadoRevision(guardado)),
+      "POST /api/casos/c1/run": () => ok({ job_id: "j1" }),
+    });
+    render(<Documentos caso="c1" />);
+
+    await screen.findByLabelText("Rol de 004.pdf");
+    fireEvent.change(screen.getByLabelText("Rol de 004.pdf"), { target: { value: "fallo_a_quo" } });
+    iniciar();
+
+    await waitFor(() => expect(location.hash).toBe("#/segunda/c1/proceso"));
+    expect(screen.queryByRole("heading", { name: "Piezas obligatorias sin texto legible" })).toBeNull();
+    expect(cuerpoDe(llamadas)).toEqual([{ cmd: "iniciar" }]);
+  });
+
+  it("junto a documentos para revisar muestra ambos avisos en un solo diálogo y confirma solo la pieza sin texto", async () => {
+    const res = ingesta([...DOCS.map((d) => (d.doc_id === "d2" ? ciega(d) : d)), paraRevisar(5)], {
+      docs_revisar: ["d5"],
+      obligatorios_sin_texto: ["d2"],
+    });
+    const llamadas = base(estadoRevision(res), { "POST /api/casos/c1/run": () => ok({ job_id: "j1" }) });
+    render(<Documentos caso="c1" />);
+
+    await screen.findByLabelText("Rol de 005.pdf");
+    iniciar();
+    const dialogo = within(await dialogoSinTexto());
+    expect(dialogo.getByRole("heading", { name: "Hay documentos para revisar" })).toBeTruthy();
+    expect(dialogo.getByText("002.pdf")).toBeTruthy();
+    expect(dialogo.getByText("005.pdf")).toBeTruthy();
+    fireEvent.click(dialogo.getByRole("button", { name: "Redactar de todos modos" }));
+
+    await waitFor(() => expect(location.hash).toBe("#/segunda/c1/proceso"));
+    expect(cuerpoDe(llamadas)).toEqual([{ cmd: "iniciar", confirmar_sin_texto: ["d2"] }]);
+  });
+
+  it("tras confirmar, la clave faltante se pide una sola vez y no se vuelve a preguntar por la pieza", async () => {
+    let clave = false;
+    const llamadas = base(estadoRevision(conCiegas([2])), {
+      "GET /api/estado-servidor": () => ok({ ...servidor, api_key: clave }),
+      "POST /api/api-key": () => {
+        clave = true;
+        return ok({ api_key: true });
+      },
+      "POST /api/casos/c1/run": () => ok({ job_id: "j2" }),
+    });
+    estadoServidor.value = { ...servidor, api_key: false };
+    render(<Documentos caso="c1" />);
+
+    await screen.findByLabelText("Rol de 002.pdf");
+    iniciar();
+    fireEvent.click(within(await dialogoSinTexto()).getByRole("button", { name: "Redactar de todos modos" }));
+    const campo = await screen.findByLabelText("Clave de la API");
+    fireEvent.input(campo, { target: { value: "sk-ant-prueba" } });
+    fireEvent.click(within(campo.closest("dialog") as HTMLElement).getByRole("button", { name: "Guardar y continuar" }));
+
+    await waitFor(() => expect(location.hash).toBe("#/segunda/c1/proceso"));
+    expect(cuerpoDe(llamadas)).toEqual([{ cmd: "iniciar", confirmar_sin_texto: ["d2"] }]);
+  });
+
+  it("si el servidor rechaza con 422 porque la pantalla estaba desactualizada, lo muestra, recarga y no navega", async () => {
+    let cargas = 0;
+    const mensaje = "Piezas obligatorias sin texto legible: Fallo de primera instancia (002.pdf). El modelo no podrá leerlas y redactará sin ellas; confirme que desea continuar de todos modos.";
+    const llamadas = base(estadoRevision(), {
+      "GET /api/casos/c1/estado": () => ok(++cargas === 1 ? estadoRevision() : estadoRevision(conCiegas([2]))),
+      "POST /api/casos/c1/run": () => ({ estado: 422, cuerpo: { detail: { codigo: "obligatorios_sin_texto", mensaje } } }),
+    });
+    render(<Documentos caso="c1" />);
+
+    await screen.findByLabelText("Rol de 002.pdf");
+    iniciar();
+
+    expect(await screen.findByText(mensaje)).toBeTruthy();
+    expect(location.hash).toBe("#/segunda/c1/documentos");
+    expect(await screen.findByText("Hay piezas obligatorias sin texto legible")).toBeTruthy();
+    expect(cuerpoDe(llamadas)).toEqual([{ cmd: "iniciar" }]);
+  });
+});
+
 describe("Datos del auto: firma", () => {
   it("muestra firmante y cargo del firmante, vacíos si no se fijaron, y explica el valor por defecto", async () => {
     base(estadoRevision());

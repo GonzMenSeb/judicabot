@@ -85,6 +85,10 @@ class RunBody(BaseModel):
     cmd: Literal["nuevo", "iniciar", "decidir", "continuar"]
     decision: dict[str, Any] | None = None
     forzar: bool = False
+    confirmar_sin_texto: list[str] = Field(
+        default_factory=list,
+        description="Al iniciar, doc_id de las piezas obligatorias que se acepta no poder leer.",
+    )
     descartar: bool = Field(
         default=False,
         description="Confirma que nuevo/iniciar descarten el borrador, la decisión y el fallo ya generados (antes se guarda una copia en la papelera).",
@@ -262,7 +266,8 @@ def _ejecutar(job: dict[str, Any], fn: Callable[[], dict[str, Any]]) -> None:
 
 
 def _comando(
-    cmd: str, caso_dir: Path, decision: dict[str, Any] | None, forzar: bool = False, descartar: bool = False
+    cmd: str, caso_dir: Path, decision: dict[str, Any] | None, forzar: bool = False, descartar: bool = False,
+    confirmar_sin_texto: list[str] | None = None,
 ) -> dict[str, Any]:
     from tutela2 import preferencias
 
@@ -272,6 +277,8 @@ def _comando(
     if cmd == "nuevo":
         return api.nuevo(caso_dir, descartar=True) if descartar else api.nuevo(caso_dir)
     if cmd == "iniciar":
+        if confirmar_sin_texto:
+            return api.iniciar(caso_dir, descartar=descartar, confirmar_sin_texto=confirmar_sin_texto)
         return api.iniciar(caso_dir, descartar=True) if descartar else api.iniciar(caso_dir)
     if cmd == "continuar":
         return api.continuar(caso_dir, forzar)
@@ -495,6 +502,18 @@ def _bloqueo_apoderados(caso_dir: Path) -> str | None:
     return estado_apoderados.mensaje_bloqueo(pendientes) if pendientes else None
 
 
+def _aviso_sin_texto(caso_dir: Path, confirmados: list[str]) -> str | None:
+    """Aviso anticipado de piezas obligatorias sin texto; ``api.iniciar`` lo vuelve a aplicar con la ingesta que lee."""
+    from tutela2 import ingest
+    from tutela2.models import Ingesta
+
+    try:
+        ing = Ingesta.model_validate_json((caso_dir / "caso.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return ingest.aviso_sin_texto(ing, confirmados) if ing.completo else None
+
+
 @app.post(
     "/api/casos/{caso_id}/run",
     response_model=JobInicio,
@@ -527,6 +546,10 @@ def ejecutar(caso_id: str, body: RunBody) -> dict[str, str]:
             trabajo = descarte.trabajo_previo(caso_dir) if body.cmd == "nuevo" else descarte.trabajo_huerfano(caso_dir)
             if trabajo:
                 raise HTTPException(409, descarte.detalle(trabajo, body.cmd))
+        if body.cmd == "iniciar":
+            aviso = _aviso_sin_texto(caso_dir, body.confirmar_sin_texto)
+            if aviso:
+                raise HTTPException(422, {"codigo": "obligatorios_sin_texto", "mensaje": aviso})
         if body.cmd == "decidir" and ediciones.hay_conflictos(caso_dir):
             raise HTTPException(409, "Hay conflictos de edición sin resolver en el borrador: resuélvalos antes de decidir.")
         # Mismo orden que ``api.decidir`` y el Dock: primero los conflictos de edición, luego los apoderados.
@@ -540,7 +563,9 @@ def ejecutar(caso_id: str, body: RunBody) -> dict[str, str]:
             del JOBS[viejo]
             eventos.olvidar(viejo)
     threading.Thread(
-        target=_ejecutar, args=(job, lambda: _comando(body.cmd, caso_dir, body.decision, body.forzar, body.descartar)), daemon=True
+        target=_ejecutar,
+        args=(job, lambda: _comando(body.cmd, caso_dir, body.decision, body.forzar, body.descartar, body.confirmar_sin_texto)),
+        daemon=True,
     ).start()
     return {"job_id": job["id"]}
 

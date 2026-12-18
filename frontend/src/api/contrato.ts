@@ -354,6 +354,7 @@ export interface RunCuerpo {
   cmd: "nuevo" | "iniciar" | "decidir" | "continuar";
   decision?: Record<string, unknown>;
   forzar?: boolean;
+  confirmar_sin_texto?: string[];
   /** Confirma que nuevo/iniciar descarten el trabajo ya generado; el servidor guarda antes una copia en la papelera. */
   descartar?: boolean;
 }
