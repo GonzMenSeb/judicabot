@@ -4,6 +4,14 @@ Fuente: una sola llamada a api.estado por reconstrucción. El resultado se guard
 <caso>/.resumen.json junto con la firma (st_mtime_ns) de caso.json, hilo.sqlite, hilo.sqlite-wal,
 decision.json, config.json, salidas/ e insumos/. Si la firma coincide se lee el JSON sin abrir el grafo.
 
+La firma no distingue dos escrituras dentro del mismo tick del reloj del núcleo (4 ms con CONFIG_HZ=250, hasta 10 ms
+con 100): comparten mtime. Como construir firma justo después de que se escribieron los archivos, una escritura posterior
+del mismo tick dejaría la firma intacta y el caché con el estado viejo hasta el próximo cambio. Por eso firma_asentada
+no firma mientras algún mtime esté a menos de VENTANA_NS (el tick más largo) del reloj: espera a que pasen y vuelve a
+firmar, a lo sumo INTENTOS_ASENTAR veces. Desde ahí toda escritura nueva trae un mtime distinto. Solo espera quien
+reconstruye justo después de escribir (hasta VENTANA_NS); leer con el caché vigente nunca espera, ni los archivos
+viejos o fechados en el futuro.
+
 estado: el de api.estado (sin_iniciar, incompleto, revision, esperando_decision, terminado, error),
 o "corriendo" cuando el caso tiene un job activo (se aplica al listar con con_job; no se cachea).
 
@@ -56,6 +64,7 @@ import os
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from time import sleep, time_ns
 from typing import Any, Callable
 
 from tutela2 import resumen_segunda
@@ -66,6 +75,8 @@ log = logging.getLogger("tutela2.resumen_caso")
 ARCHIVO = ".resumen.json"
 NOMBRE = ".nombre"
 VERSION = 3
+VENTANA_NS = 10_000_000
+INTENTOS_ASENTAR = 5
 PROCESO = "segunda"
 RASTREADOS = (
     "caso.json", "hilo.sqlite", "hilo.sqlite-wal", "decision.json", "config.json", "salidas", "insumos",
@@ -102,6 +113,18 @@ def firma(caso_dir: Path) -> list[int | None]:
         except OSError:
             resultado.append(None)
     return resultado
+
+
+def firma_asentada(caso_dir: Path) -> list[int | None]:
+    sig = firma(caso_dir)
+    for _ in range(INTENTOS_ASENTAR):
+        ahora = time_ns()
+        recientes = [n for n in sig if n is not None and ahora - VENTANA_NS < n <= ahora + VENTANA_NS]
+        if not recientes:
+            break
+        sleep((max(recientes) + VENTANA_NS - ahora) / 1e9)
+        sig = firma(caso_dir)
+    return sig
 
 
 def _contar_insumos(caso_dir: Path) -> int:
@@ -178,7 +201,7 @@ def _leer_estado(caso_dir: Path) -> dict[str, Any] | None:
 
 
 def construir(caso_dir: Path) -> tuple[list[int | None], dict[str, Any]]:
-    sig = firma(caso_dir)
+    sig = firma_asentada(caso_dir)
     respuesta = _leer_estado(caso_dir)
     datos = {
         "nombre": _nombre(caso_dir),
