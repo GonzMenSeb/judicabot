@@ -12,7 +12,7 @@ from typing import Any, Literal, get_args, get_origin
 
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
-from tutela2 import formulas
+from tutela2 import formulas, termino
 from tutela2.models import (
     PLAZO_MAXIMO,
     Decision,
@@ -449,7 +449,7 @@ def decision_vista(parcial: Any, md: Metadatos, hoy: date | None = None) -> dict
             {"campo": c, "mensaje": m} for m in dec.advertencias() for c in _campos_del_error(m, dec)
         ],
         "encabezado": formulas.encabezado_decision(dec),
-        "fecha_fallo": dec.fecha_fallo or (hoy or date.today()).isoformat(),
+        "fecha_fallo": dec.fecha_fallo or (hoy or termino.hoy()).isoformat(),
         "fecha_por_defecto": dec.fecha_fallo is None,
     }
 

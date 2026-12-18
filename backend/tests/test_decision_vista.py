@@ -17,7 +17,7 @@ from docx import Document
 from fastapi.testclient import TestClient
 from test_graph import DECISION, Verificador, ingesta_sintetica
 
-from tutela2 import api, decision_vista, formulas, ingest, salidas, server
+from tutela2 import api, decision_vista, formulas, ingest, salidas, server, termino
 from tutela2 import citas as citas_real
 from tutela2.config import Config, LLMConfig
 from tutela2.models import MSG_DERECHOS_AMPARAR, Decision, DisposicionReparo, Metadatos, Orden, colapsar_texto, normalizar_decision
@@ -410,12 +410,7 @@ def test_la_vista_expone_encabezado_y_si_la_fecha_es_por_defecto():
 
 
 def test_la_fecha_por_defecto_sigue_a_date_today(monkeypatch):
-    class Falsa(date):
-        @classmethod
-        def today(cls):
-            return cls(2031, 1, 2)
-
-    monkeypatch.setattr(decision_vista, "date", Falsa)
+    monkeypatch.setattr(termino, "hoy", lambda: date(2031, 1, 2))
     salida = decision_vista.decision_vista(BASE, Metadatos())
     assert salida["fecha_fallo"] == "2031-01-02" and salida["fecha_por_defecto"] is True
 
