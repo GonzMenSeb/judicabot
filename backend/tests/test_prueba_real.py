@@ -784,11 +784,12 @@ class SDKViaFake:
 
     def stream(self, **kwargs):
         from tutela2.llm import FakeClient
-        from tutela2.models import AperturaLLM, CasoConcretoLLM, ConsideracionesLLM
+        from tutela2.models import AperturaLLM, ApoderadosLLM, CasoConcretoLLM, ConsideracionesLLM
 
         self.llamadas.append(kwargs)
         titulo = kwargs["output_config"]["format"]["schema"]["title"]
-        esquema = {"AperturaLLM": AperturaLLM, "ConsideracionesLLM": ConsideracionesLLM, "CasoConcretoLLM": CasoConcretoLLM}[titulo]
+        esquemas = (AperturaLLM, ApoderadosLLM, ConsideracionesLLM, CasoConcretoLLM)
+        esquema = {s.__name__: s for s in esquemas}[titulo]
         salida, _ = FakeClient().estructurado(titulo, kwargs["system"], kwargs["messages"][0]["content"], esquema, self.cfg)
         return Flujo(respuesta(texto=salida.model_dump_json(), entrada=12_000, salida=3_000))
 
@@ -805,22 +806,22 @@ def test_flujo_completo_con_sdk_simulado_cuenta_y_reporta(pr, monkeypatch, tmp_p
 
     assert pr.main(["hasta-decision", "--carpeta", str(carpeta)], fabrica_sdk=fabrica) in (pr.SALIDA_OK, pr.SALIDA_FALLA)
     datos = json.loads((carpeta / "presupuesto.json").read_text(encoding="utf-8"))
-    assert datos["llamadas"] == 2
-    assert datos["acumulado_usd"] == pytest.approx(2 * (12_000 * 2 + 3_000 * 10) / 1e6)
+    assert datos["llamadas"] == len(sdk.llamadas) == 3
+    assert datos["acumulado_usd"] == pytest.approx(3 * (12_000 * 2 + 3_000 * 10) / 1e6)
     assert (carpeta / "reporte_hasta-decision.json").is_file()
     assert (carpeta / "reporte_hasta-decision.md").is_file()
     assert (carpeta / pr.MARCA).is_file()
 
     assert pr.main(["hasta-decision", "--carpeta", str(carpeta)], fabrica_sdk=fabrica) == pr.SALIDA_USO
-    assert len(sdk.llamadas) == 2
+    assert len(sdk.llamadas) == 3
 
     assert pr.main(["rehacer", "--carpeta", str(carpeta)], fabrica_sdk=fabrica) in (pr.SALIDA_OK, pr.SALIDA_FALLA)
     datos = json.loads((carpeta / "presupuesto.json").read_text(encoding="utf-8"))
-    assert datos["rehacer"] == 1 and datos["llamadas"] == 3
+    assert datos["rehacer"] == 1 and datos["llamadas"] == len(sdk.llamadas) == 4
 
     assert pr.main(["decidir", "--carpeta", str(carpeta)], fabrica_sdk=fabrica) in (pr.SALIDA_OK, pr.SALIDA_FALLA)
     datos = json.loads((carpeta / "presupuesto.json").read_text(encoding="utf-8"))
-    assert datos["llamadas"] == 4
+    assert datos["llamadas"] == len(sdk.llamadas) == 5
     assert (carpeta / "salidas" / "trabajo" / "informe_verificacion.docx").is_file()
 
 
@@ -858,7 +859,7 @@ def test_entrada_imprime_tamanos_por_nodo_sin_llamar_a_la_api(pr, monkeypatch, c
     monkeypatch.setattr(anthropic, "Anthropic", lambda *a, **k: pytest.fail("entrada no debe crear el cliente"))
     assert pr.main(["entrada"]) == pr.SALIDA_OK
     salida = capsys.readouterr().out
-    for nodo in ("apertura", "consideraciones", "caso_concreto"):
+    for nodo in ("apertura", "apoderados", "consideraciones", "caso_concreto"):
         assert nodo in salida
     assert "system=" in salida and "user=" in salida
 
@@ -891,7 +892,7 @@ def test_extremo_a_extremo_corre_los_tres_pasos_y_evalua_los_tres_grupos(pr, mon
     assert reporte["estado_final"] == "terminado"
     assert set(reporte["criterios"]) == {"consideraciones", "decision", "informe"}
     assert [p["paso"] for p in reporte["pasos"]] == ["iniciar", "decidir"]
-    assert reporte["costo"]["llamadas"] == len(sdk.llamadas) == 3
+    assert reporte["costo"]["llamadas"] == len(sdk.llamadas) == 4
 
 
 def test_respuesta_sin_uso_de_tokens_cobra_el_peor_caso_y_aborta(pr, tmp_path):
@@ -1138,11 +1139,12 @@ def test_truncada_en_decidir_se_reporta_y_continuar_no_repaga_el_expediente(pr, 
     assert SECRETO in (carpeta / "reporte_decidir.md").read_text(encoding="utf-8")
     salida = capsys.readouterr().out
     assert SECRETO not in salida and "truncada" in salida.lower()
-    assert titulos() == ["AperturaLLM", "ConsideracionesLLM", "CasoConcretoLLM"]
+    hasta_decidir = ["AperturaLLM", "ApoderadosLLM", "ConsideracionesLLM", "CasoConcretoLLM"]
+    assert titulos() == hasta_decidir
 
     sdk.truncar = False
     pr.main(["continuar", "--carpeta", str(carpeta)], fabrica_sdk=lambda: sdk)
-    assert titulos() == ["AperturaLLM", "ConsideracionesLLM", "CasoConcretoLLM", "CasoConcretoLLM"]
+    assert titulos() == [*hasta_decidir, "CasoConcretoLLM"]
     reporte = json.loads((carpeta / "reporte_continuar.json").read_text(encoding="utf-8"))
     assert reporte["estado_final"] == "terminado"
     assert "respuesta_truncada" not in reporte
