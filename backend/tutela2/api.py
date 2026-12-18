@@ -16,6 +16,8 @@ from pydantic import ValidationError
 from tutela2 import config as cfgmod
 from tutela2 import ediciones as ed
 from tutela2 import (
+    almacenamiento,
+    citas,
     correcciones,
     descarte,
     estado_apoderados,
@@ -29,6 +31,7 @@ from tutela2 import (
     render,
     resumen_caso,
     salidas,
+    validacion,
     vigencia,
 )
 from tutela2.config import Config
@@ -242,13 +245,17 @@ def _hilo_ilegible(e: Exception) -> bool:
 
 
 def _fallo(caso_dir: Path, e: Exception) -> dict:
-    log.exception("Falló la operación sobre %s", caso_dir.name)
+    del_disco = almacenamiento.describir(e, caso_dir)
+    if del_disco:
+        log.error("Falló la operación sobre %s: %s", caso_dir.name, del_disco)
+    else:
+        log.exception("Falló la operación sobre %s", caso_dir.name)
     if _hilo_ilegible(e):
         respuesta = _respuesta("error", caso_dir, ok=False, error=HILO_DANADO)
         respuesta["historial_perdido"] = True
         respuesta["trabajo_previo"] = descarte.trabajo_previo(caso_dir)
         return respuesta
-    return _respuesta("error", caso_dir, ok=False, error=str(e) or type(e).__name__)
+    return _respuesta("error", caso_dir, ok=False, error=del_disco or str(e) or type(e).__name__)
 
 
 def _cargar_ingesta(caso_dir: Path) -> Ingesta | None:
@@ -340,6 +347,22 @@ def nuevo(caso_dir: str | Path, descartar: bool = False) -> dict:
         return _fallo(caso_dir, e)
 
 
+def _auto_con_cambios(caso_dir: Path, cambios: Any) -> DatosAuto | str:
+    """El auto guardado con los cambios aplicados, o el motivo (en español) por el que no se aceptan."""
+    if not isinstance(cambios, dict):
+        return "Los datos del auto deben ser un objeto con sus campos."
+    campos = list(DatosAuto.model_fields)
+    desconocidos = sorted(k for k in cambios if k not in campos)
+    if desconocidos:
+        return f"Campos del auto desconocidos: {', '.join(desconocidos)}. Los válidos son: {', '.join(campos)}."
+    previo = caso_dir / "auto.json"
+    guardado = DatosAuto.model_validate_json(previo.read_text(encoding="utf-8")) if previo.exists() else DatosAuto()
+    try:
+        return DatosAuto.model_validate({**guardado.model_dump(), **cambios})
+    except ValidationError as e:
+        return f"Datos del auto no válidos: {validacion.motivos(e)}"
+
+
 @resumen_caso.tras_transicion
 def revisar(caso_dir: str | Path, roles: dict[str, str] | None = None, auto: dict | None = None) -> dict:
     caso_dir = Path(caso_dir).resolve()
@@ -358,6 +381,11 @@ def revisar(caso_dir: str | Path, roles: dict[str, str] | None = None, auto: dic
         if ing is None:
             return _respuesta("sin_iniciar", caso_dir, ok=False, error="El caso no tiene ingesta; use nuevo.")
         cfg = cfgmod.cargar(caso_dir)
+        nuevo_auto = None
+        if auto is not None:
+            nuevo_auto = _auto_con_cambios(caso_dir, auto)
+            if isinstance(nuevo_auto, str):
+                return _respuesta("revision" if ing.completo else "incompleto", caso_dir, ok=False, error=nuevo_auto)
         if roles:
             validos = set(get_args(Rol))
             ids = {d.doc_id for d in ing.documentos}
@@ -371,14 +399,9 @@ def revisar(caso_dir: str | Path, roles: dict[str, str] | None = None, auto: dic
                 )
             ing = ingest.reaplicar(ing, roles)
             (caso_dir / "caso.json").write_text(ing.model_dump_json(indent=2), encoding="utf-8")
-        nuevo_auto = None
-        if auto is not None:
-            previo = caso_dir / "auto.json"
-            guardado = DatosAuto.model_validate_json(previo.read_text(encoding="utf-8")) if previo.exists() else DatosAuto()
-            cambios = {k: v for k, v in auto.items() if k in DatosAuto.model_fields}
-            nuevo_auto = DatosAuto.model_validate({**guardado.model_dump(), **cambios})
+        if nuevo_auto is not None:
             _generar_previos(caso_dir, ing, cfg, nuevo_auto)
-            previo.write_text(nuevo_auto.model_dump_json(indent=2), encoding="utf-8")
+            (caso_dir / "auto.json").write_text(nuevo_auto.model_dump_json(indent=2), encoding="utf-8")
         else:
             _generar_previos(caso_dir, ing, cfg)
         return _respuesta_revision(caso_dir, ing)
@@ -413,6 +436,9 @@ def iniciar(caso_dir: str | Path, descartar: bool = False, confirmar_sin_texto: 
         if aviso := ingest.aviso_sin_texto(ing, confirmar_sin_texto):
             return _respuesta("revision", caso_dir, ok=False, resumen=_resumen_ingesta(caso_dir, ing), error=aviso)
         cfg = cfgmod.cargar(caso_dir)
+        # Antes de la primera llamada a la IA: sin dataset ni dónde guardarlo, la verificación de citas fallaría después de pagarlas.
+        if motivo := citas.motivo_sin_dataset(cfg):
+            return _respuesta("revision", caso_dir, ok=False, resumen=_resumen_ingesta(caso_dir, ing), error=motivo)
         cliente = llm.cliente_para(cfg)
         respaldo = None
         if perdido:
@@ -486,6 +512,8 @@ def decidir(caso_dir: str | Path, decision: dict) -> dict:
                 if actual == "error":
                     mensaje += " Reanude la ejecución desde Proceso (o con `tutela2 continuar`), sin volver a enviar la decisión."
                 return _respuesta(actual, caso_dir, ok=False, error=mensaje)
+            if not isinstance(decision, dict) or not decision:
+                return _respuesta(actual, caso_dir, ok=False, error="Falta la decisión: debe ser un objeto con sus campos.")
             valores = dict(antes.values)
             capa, _ = _sincronizar(caso_dir, cfg, valores)
             if capa["conflictos"]:
@@ -524,7 +552,8 @@ def decidir(caso_dir: str | Path, decision: dict) -> dict:
                     "decisiones": valores.get("decisiones") or [],
                     "estado": {campo: valores.get(campo) for campo in correcciones.BORRADOR},
                 }
-            (caso_dir / "decision.json").write_bytes(enviada)
+            if valida:
+                (caso_dir / "decision.json").write_bytes(enviada)
             g.invoke(
                 Command(update=actualizacion, resume=decision) if actualizacion else Command(resume=decision),
                 hilo,
@@ -532,7 +561,10 @@ def decidir(caso_dir: str | Path, decision: dict) -> dict:
             )
             despues = g.get_state(hilo).values.get("decisiones") or []
             rehecho = len(despues) > n_antes and despues[-1]["accion"].startswith("rehacer")
-            return _leer_estado(g, hilo, cfg, caso_dir, regenerar_previo=rehecho)
+            respuesta = _leer_estado(g, hilo, cfg, caso_dir, regenerar_previo=rehecho)
+            if respuesta["estado"] == "esperando_decision" and (respuesta["payload"] or {}).get("errores"):
+                respuesta["decision_rechazada"] = True
+            return respuesta
     except Exception as e:
         return _fallo(caso_dir, e)
 

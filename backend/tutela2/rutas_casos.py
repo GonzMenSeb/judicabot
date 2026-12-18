@@ -30,6 +30,8 @@ def listar_casos() -> list[dict[str, Any]]:
 
     raiz = server.casos_dir()
     if not raiz.is_dir():
+        if raiz.exists():
+            raise HTTPException(503, f"CASOS_DIR={raiz} no es una carpeta; revise la variable de entorno.")
         return []
     activos = _jobs_activos()
     return [_resumen_de(raiz / nombre, activos.get(nombre)) for nombre in resumen_caso.nombres_de_casos(raiz)]

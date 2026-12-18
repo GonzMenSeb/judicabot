@@ -218,7 +218,7 @@ apertura → validar_apertura → consideraciones → verificar_consideraciones 
 | `prompts_default()` | Devuelve `{nodo: texto}` |
 | `nuevo(caso_dir)` | Hace la ingesta, escribe `caso.json` y genera AutoAsume. Si falta alguna pieza, genera el requerimiento y responde `estado="incompleto"`. Si no, crea el hilo, corre hasta la pausa, genera `previo.docx` y responde `estado="esperando_decision"` con el payload |
 | `estado(caso_dir)` | Responde `incompleto`, `sin_iniciar`, `esperando_decision`, `terminado` o `error`. Incluye el payload si hay pausa, las salidas que existen y un `resumen` para la UI: textos de la apertura, consideraciones, citas verificadas, caso concreto, alertas por nodo y bitácora |
-| `decidir(caso_dir, decision: dict)` | Reanuda con `Command(resume=decision)`. Al terminar responde `terminado`; si vuelve a pausar (rehacer o decisión inválida), responde `esperando_decision` |
+| `decidir(caso_dir, decision: dict)` | Reanuda con `Command(resume=decision)`. Al terminar responde `terminado`; si vuelve a pausar (rehacer o decisión inválida), responde `esperando_decision`. Con una decisión inválida, `ok` sigue en `true`, los motivos van en `payload.errores`, la respuesta agrega `decision_rechazada: true` y `decision.json` no se escribe; una decisión que no es un objeto con campos responde `ok: false` («Falta la decisión…») |
 | `continuar(caso_dir)` | Ejecuta `invoke(None, cfg)` |
 
 El cliente LLM sale de `llm.cliente_para(cfg)`, con `cfg` leído de `config.json` del caso. Los logs van al logger `tutela2` (`logging`).
