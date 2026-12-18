@@ -2,13 +2,24 @@ from __future__ import annotations
 
 from typing import Any
 
-from tutela2 import lint
+from tutela2 import eventos, lint
 from tutela2.clasificar import texto_cabecera
 from tutela2.config import Config
-from tutela2.jev import ErrorJev, JevClient, RespuestaJev, descripcion_error, llamada_fallida, llamada_ia
+from tutela2.jev import MAX_CHARS_ERROR, JevClient, RespuestaJev, como_error_jev, llamadas_de_consulta
 from tutela2.models import AperturaLLM, Doc, Ingesta
 
 NODO = "metadatos"
+FALLO_APERTURA = f"{lint.ALERTA}Jev no pudo verificar los metadatos de la apertura."
+NOMBRES_PREGUNTA = {
+    "sentido_fallo": "el sentido del fallo de primera instancia",
+    "sentido_clausula": "la frase del borrador sobre la decisión de primera instancia",
+    "rol_impugnante": "quién impugna",
+}
+DESCARTES = {
+    "sin_respuesta": "no respondió",
+    "fuera_de_catalogo": "propuso una opción que no existe para",
+    "sin_confianza": "no dio una confianza válida para",
+}
 SENTIDOS: tuple[str, ...] = ("ampara", "niega", "improcedente", "carencia_actual_de_objeto", "otro")
 ROLES_IMPUGNANTE: tuple[str, ...] = ("accionante", "accionada", "vinculada", "otro")
 
@@ -101,21 +112,28 @@ def _confianza_valida(valor: Any) -> bool:
     return isinstance(valor, (int, float)) and not isinstance(valor, bool) and 0 <= valor <= 1
 
 
-def _leer_respuestas(resp: RespuestaJev, preguntas: dict) -> tuple[dict[str, tuple[str, float]], list[str]]:
+def _enumerar(nombres: list[str]) -> str:
+    return nombres[0] if len(nombres) == 1 else f"{', '.join(nombres[:-1])} y {nombres[-1]}"
+
+
+def _leer_respuestas(resp: RespuestaJev, preguntas: dict) -> tuple[dict[str, tuple[str, float]], list[str], str]:
     leidas: dict[str, tuple[str, float]] = {}
-    alertas: list[str] = []
+    descartes: dict[str, list[str]] = {causa: [] for causa in DESCARTES}
     for id_ in preguntas:
         bruta = resp.respuestas.get(id_)
-        bruta = bruta if isinstance(bruta, dict) else {}
+        if not isinstance(bruta, dict):
+            descartes["sin_respuesta"].append(NOMBRES_PREGUNTA[id_])
+            continue
         etiqueta, confianza = bruta.get("choice"), bruta.get("confidence")
-        if isinstance(etiqueta, str) and etiqueta in _OPCIONES[id_] and _confianza_valida(confianza):
-            leidas[id_] = (etiqueta, float(confianza))
+        if not isinstance(etiqueta, str) or etiqueta not in _OPCIONES[id_]:
+            descartes["fuera_de_catalogo"].append(NOMBRES_PREGUNTA[id_])
+        elif not _confianza_valida(confianza):
+            descartes["sin_confianza"].append(NOMBRES_PREGUNTA[id_])
         else:
-            alertas.append(
-                f"{lint.ALERTA}Jev devolvió para {id_} una respuesta fuera del catálogo o sin confianza válida "
-                f"({etiqueta!r}); se ignora."
-            )
-    return leidas, alertas
+            leidas[id_] = (etiqueta, float(confianza))
+    frases = [f"Jev {texto} {_enumerar(nombres)}" for causa, texto in DESCARTES.items() if (nombres := descartes[causa])]
+    alertas = [f"{lint.ALERTA}{frase}; se ignora." for frase in frases]
+    return leidas, alertas, "; ".join(frases) + "; se ignoró su opinión."
 
 
 def firme(lectura: tuple[str, float] | None, umbral: float) -> bool:
@@ -131,13 +149,28 @@ def verificar_apertura(
     preguntas = {id_: p for id_, p in PREGUNTAS.items() if _FUENTE[id_] in estado}
     if not preguntas:
         return [], [], None
+    eventos.emitir(
+        "apertura",
+        "verifica",
+        f"Consultando la segunda opinión de Jev sobre los metadatos de la apertura "
+        f"(espera máxima de {cfg.jev.timeout_s:g} s; puede seguir sin Jev).",
+        {"jev": "consultando", "timeout_s": cfg.jev.timeout_s},
+    )
     try:
         resp = cliente.preguntar(estado, preguntas, cfg.jev.modelo)
     except Exception as e:
-        fallida = [llamada_fallida(NODO, estado, preguntas, cfg.jev.modelo, e)] if isinstance(e, ErrorJev) and e.enviada else []
-        return [f"{lint.ALERTA}Jev no pudo verificar los metadatos de la apertura ({descripcion_error(e)})."], fallida, None
-    bitacora = [llamada_ia(NODO, estado, preguntas, resp, cfg.jev.modelo)]
-    leidas, alertas = _leer_respuestas(resp, preguntas)
+        error = como_error_jev(e)
+        eventos.emitir("apertura", "verifica", f"Jev no pudo verificar la apertura: {error}", {"jev": "fallo"})
+        return (
+            [f"{FALLO_APERTURA} {error.explicacion}"],
+            llamadas_de_consulta(NODO, estado, preguntas, cfg.jev.modelo, error),
+            None,
+        )
+    eventos.emitir("apertura", "verifica", "Jev respondió sobre los metadatos de la apertura.", {"jev": "listo"})
+    bitacora = llamadas_de_consulta(NODO, estado, preguntas, cfg.jev.modelo, resp)
+    leidas, alertas, motivo = _leer_respuestas(resp, preguntas)
+    if not leidas:
+        bitacora[-1]["error"] = motivo[:MAX_CHARS_ERROR]
     umbral = cfg.jev.umbral_confianza
 
     coincide_sentido = None

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
-import { api, cancelable, esAbortado, useEventos } from "../../api";
+import { api, cancelable, ErrorApi, esAbortado, useEventos } from "../../api";
 import type { Evento } from "../../api/contrato";
-import { estadoServidor, nombreModelo, plural } from "../../estado";
+import { estadoServidor, mostrarToast, nombreModelo, plural } from "../../estado";
 import { Aviso, Boton, Cargando, cx } from "../../ui";
 import { AccionFinal, BloqueError, baseCaso } from "./Acciones";
 import { IconoEtapa, IconoTipo } from "./iconos";
@@ -11,6 +11,7 @@ import {
   agrupar,
   datosEtapa,
   duracionEventos,
+  esperaJev,
   estadoEtapas,
   formatearTiempo,
   marcaDe,
@@ -95,6 +96,24 @@ export function Seguimiento(props: PropsSeguimiento) {
   const inicio = primero ? Date.parse(primero.t) : Number.NaN;
 
   const transcurrido = useTranscurrido(eventos, corriendo);
+
+  const espera = corriendo ? esperaJev(eventos) : null;
+  const esperando = espera !== null;
+  const [omitida, setOmitida] = useState(false);
+  useEffect(() => {
+    if (!esperando) setOmitida(false);
+  }, [esperando]);
+  const omitirJev = async () => {
+    setOmitida(true);
+    try {
+      await api.post(`/api/jobs/${encodeURIComponent(jobId)}/omitir-jev`);
+    } catch (error) {
+      if (!(error instanceof ErrorApi && error.estado === 409)) {
+        setOmitida(false);
+        mostrarToast(error instanceof ErrorApi ? error.message : "No se pudo seguir sin Jev. Inténtelo de nuevo.", { tipo: "error" });
+      }
+    }
+  };
 
   const [final, setFinal] = useState<EstadoCaso | null>(null);
   const [falloFinal, setFalloFinal] = useState(false);
@@ -183,6 +202,22 @@ export function Seguimiento(props: PropsSeguimiento) {
           {textoConexion}
         </span>
       </div>
+
+      {espera && (
+        <Aviso
+          class="tz-aviso"
+          titulo="Esperando la segunda opinión de Jev"
+          acciones={
+            <Boton onClick={() => void omitirJev()} disabled={omitida}>
+              Seguir sin Jev
+            </Boton>
+          }
+        >
+          {omitida
+            ? "Se cancela la espera; la lectura sigue sin la opinión de Jev."
+            : `Jev es opcional.${espera.timeoutS === null ? "" : ` Se espera su respuesta hasta ${espera.timeoutS} s por consulta.`} Si tarda, puede seguir sin él y repetir la lectura después.`}
+        </Aviso>
+      )}
 
       {completo && errorFin && (
         <BloqueError

@@ -413,6 +413,7 @@ describe("Decisión: clave del proveedor activo", () => {
     api_key: true,
     gemini_key: false,
     jev_key: false,
+    jev_key_invalida: false,
     modelo: "claude-sonnet-5-5",
     modelos: [],
     modelos_gemini: [],

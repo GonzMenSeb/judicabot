@@ -32,6 +32,7 @@ class IAEstado(BaseModel):
     api_key: bool
     gemini_key: bool
     jev_key: bool
+    jev_key_invalida: bool
     jev: IAJev
     effort: pref.Effort
     max_tokens: int
@@ -126,6 +127,7 @@ def _estado() -> IAEstado:
         api_key=claves["api_key"],
         gemini_key=claves["gemini_key"],
         jev_key=claves["jev_key"],
+        jev_key_invalida=claves["jev_key_invalida"],
         jev=IAJev(modo=_o(guardadas.jev.modo, jev.modo), umbral=_o(guardadas.jev.umbral, jev.umbral_confianza)),
         effort=_o(guardadas.effort, llm.effort),
         max_tokens=_o(guardadas.max_tokens, llm.max_tokens),
