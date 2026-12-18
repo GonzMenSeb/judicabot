@@ -88,7 +88,7 @@ def _generador():
 
 
 @pytest.fixture(scope="module")
-def sintetico(tmp_path_factory) -> tuple[Path, dict]:
+def sintetico(tmp_path_factory, dataset_sintetico) -> tuple[Path, dict]:
     if not (shutil.which("soffice") and shutil.which("pdftotext")):
         pytest.skip("requiere soffice y pdftotext")
     modulo = _generador()
