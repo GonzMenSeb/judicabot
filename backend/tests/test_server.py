@@ -328,6 +328,21 @@ def test_job_con_excepcion_queda_en_error(cliente, caso):
     assert any("fallo simulado" in linea for linea in job["log"])
 
 
+def test_el_error_de_un_job_no_deja_ver_la_clave_del_servidor(cliente, caso, api, monkeypatch):
+    clave = "sk-ant-api03-claveSecretaDePrueba1234567890"
+    monkeypatch.setenv("ANTHROPIC_API_KEY", clave)
+
+    def falla(caso_dir, forzar=False):
+        raise RuntimeError(f"401 con la clave {clave}")
+
+    api.modulo.continuar = falla
+    job_id = cliente.post(f"/api/casos/{caso}/run", json={"cmd": "continuar"}).json()["job_id"]
+    job = _esperar(cliente, job_id)
+    assert job["estado"] == "error"
+    assert clave not in json.dumps(job) and "claveSecretaDePrueba" not in json.dumps(job)
+    assert "401 con la clave" in job["error"]
+
+
 def test_job_con_ok_falso_queda_en_error(cliente, caso, api):
     api.modulo.nuevo = lambda caso_dir: {**_envelope("error"), "ok": False, "error": "Faltan insumos"}
     job_id = cliente.post(f"/api/casos/{caso}/run", json={"cmd": "nuevo"}).json()["job_id"]

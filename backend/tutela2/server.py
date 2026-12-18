@@ -28,7 +28,7 @@ from starlette.types import Receive, Scope, Send
 
 from tutela2 import acceso
 from tutela2 import config as cfgmod
-from tutela2 import festivos, termino
+from tutela2 import fallos, festivos, termino
 from tutela2.config import Config
 from tutela2.estaticos import SIN_GZIP, CabecerasEstaticas
 from tutela2.jev import clave_valida
@@ -258,8 +258,9 @@ def _ejecutar(job: dict[str, Any], fn: Callable[[], dict[str, Any]]) -> None:
             estado, error = "error", resultado.get("error") or "La operación falló."
         log.info("Fin de %s: %s", job["cmd"], estado)
     except Exception as exc:
-        log.exception("Falló %s: %s", job["cmd"], exc)
-        estado, error = "error", str(exc) or type(exc).__name__
+        detalle = fallos.depurar(str(exc))
+        log.exception("Falló %s: %s", job["cmd"], detalle)
+        estado, error = "error", detalle or type(exc).__name__
     finally:
         eventos.desactivar(token_eventos)
         _JOB_ACTUAL.reset(token)

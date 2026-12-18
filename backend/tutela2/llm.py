@@ -363,7 +363,7 @@ class AnthropicClient:
         except self._anthropic.BadRequestError as e:
             if "fallback" not in str(e).lower():
                 raise
-            log.warning("La API rechazó los fallbacks del servidor; se reintenta sin ellos: %s", e)
+            log.warning("La API rechazó los fallbacks del servidor; se reintenta sin ellos: %s", fallos.depurar(str(e)))
             return self._una(cliente, args)
 
     @staticmethod
