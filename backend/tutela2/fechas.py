@@ -29,7 +29,7 @@ RECIBIDO = "la fecha «Recibido el»"
 FALLO = "la fecha del fallo"
 OFICIO = "la fecha del oficio"
 
-_FORMA = re.compile(r"(\d+)-(\d{2})-(\d{2})")
+_FORMA = re.compile(r"([0-9]+)-([0-9]{2})-([0-9]{2})")
 _REVISE = "revise que sea correcta."
 
 

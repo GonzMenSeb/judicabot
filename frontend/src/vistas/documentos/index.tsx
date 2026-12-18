@@ -242,7 +242,15 @@ function VistaDocumentos({ caso }: { caso: string }) {
     let vigente = termino;
     // Los roles y la fecha de reparto cambian el término propuesto: se vuelve a pedir si el usuario no lo editó.
     if (!nuevoTermino && revisionGuardada) vigente = (await recargarTermino()) ?? termino;
-    if (!nuevoTermino && confirmar && vigente?.por_defecto && vigente.termino) nuevoTermino = vigente.termino;
+    if (!nuevoTermino && confirmar && vigente?.por_defecto && vigente.termino) {
+      // Recalculado tras guardar los roles: el propuesto puede ser de una fecha futura que aún no se confirmó.
+      const futura = fechaFuturaConfirmada === vigente.termino.inicio ? null : avisoPosteriorAHoy(ETIQUETA.recibido, vigente.termino.inicio, hoyColombia());
+      if (futura) {
+        setAviso({ tipo: "alerta", texto: `Los cambios sí se guardaron, pero el término no. ${futura} Marque que es correcta y vuelva a iniciar.` });
+        return null;
+      }
+      nuevoTermino = vigente.termino;
+    }
     if (nuevoTermino && !(await guardarTermino(nuevoTermino, revisionGuardada))) return null;
     return actual;
   };

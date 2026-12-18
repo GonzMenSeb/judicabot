@@ -85,6 +85,16 @@
       "mensaje": "La fecha del auto no es válida."
     },
     {
+      "valor": "٢٠٢٦-١١-١٧",
+      "etiqueta": "recibido",
+      "mensaje": "La fecha «Recibido el» no es válida."
+    },
+    {
+      "valor": "２０２６-１１-１７",
+      "etiqueta": "fallo",
+      "mensaje": "La fecha del fallo no es válida."
+    },
+    {
       "valor": "2000-01-01",
       "etiqueta": "reparto",
       "mensaje": null

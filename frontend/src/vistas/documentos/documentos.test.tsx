@@ -1765,6 +1765,38 @@ describe("Documentos: política de fechas", () => {
       expect(llamadas.find((l) => l.metodo === "PUT" && l.ruta.endsWith("/termino"))?.cuerpo).toEqual({ inicio: "2062-10-07", dias: 20, unidad: "habiles" });
     });
 
+    it("si al guardar los roles el término propuesto pasa a una fecha futura, no se guarda sin confirmarla", async () => {
+      let pedidos = 0;
+      const futuro: TerminoRespuesta = { ...TERMINO_PROPUESTO, termino: { inicio: FUTURA, dias: 20, unidad: "habiles" }, fecha_reparto: FUTURA };
+      const llamadas = conTermino(TERMINO_PROPUESTO, {
+        "GET /api/casos/c1/termino": () => ok(++pedidos === 1 ? TERMINO_PROPUESTO : futuro),
+        "PUT /api/casos/c1/revision": () => ok(estadoRevision()),
+        "PUT /api/casos/c1/termino": () => ok({ ...futuro, por_defecto: false }),
+        "POST /api/casos/c1/run": () => ok({ job_id: "j1" }),
+      });
+      render(<Documentos caso="c1" />);
+      await grupoTermino();
+      fireEvent.click(screen.getByRole("button", { name: /Aceptar Memorial como rol de 004\.pdf/ }));
+      expect(screen.queryByRole("checkbox", { name: /es correcta/ })).toBeNull();
+
+      fireEvent.click(screen.getByRole("button", { name: "Iniciar redacción" }));
+      const aviso = await screen.findByText(/Los cambios sí se guardaron, pero el término no\./);
+      expect(aviso.textContent).toContain("La fecha «Recibido el» (17 de noviembre de 2062) es posterior a hoy");
+      expect(llamadas.filter((l) => l.metodo !== "GET").map((l) => `${l.metodo} ${l.ruta}`)).toEqual(["PUT /api/casos/c1/revision"]);
+      expect(location.hash).toBe("#/segunda/c1/documentos");
+      expect(campo("Recibido el").value).toBe(FUTURA);
+
+      fireEvent.click(casilla());
+      fireEvent.click(screen.getByRole("button", { name: "Iniciar redacción" }));
+      await waitFor(() => expect(location.hash).toBe("#/segunda/c1/proceso"));
+      expect(llamadas.filter((l) => l.metodo !== "GET").map((l) => `${l.metodo} ${l.ruta}`)).toEqual([
+        "PUT /api/casos/c1/revision",
+        "PUT /api/casos/c1/termino",
+        "POST /api/casos/c1/run",
+      ]);
+      expect(llamadas.find((l) => l.metodo === "PUT" && l.ruta.endsWith("/termino"))?.cuerpo).toEqual({ inicio: FUTURA, dias: 20, unidad: "habiles" });
+    });
+
     it("un término ya guardado con fecha futura se avisa pero no pide confirmar mientras no se toque", async () => {
       const llamadas = conTermino(
         { ...TERMINO_PROPUESTO, termino: { inicio: FUTURA, dias: 20, unidad: "habiles" }, por_defecto: false },

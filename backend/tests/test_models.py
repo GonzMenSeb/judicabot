@@ -107,6 +107,8 @@ def test_orden_numerales_indice_fuera_de_rango():
 
 def test_fechas_iso():
     assert "La fecha del fallo no es válida." in _decision(fecha_fallo="2026-13-01").errores()
+    assert "La fecha del fallo no es válida." in _decision(fecha_fallo="٢٠٢٦-١١-١٧").errores()
+    assert "La fecha del oficio no es válida." in _decision(fecha_oficio="２０２６-１１-１７").errores()
     assert "La fecha del oficio no es válida." in _decision(fecha_oficio="xx").errores()
     assert _decision(fecha_fallo="2026-10-21", fecha_oficio="2026-10-22").errores() == []
 

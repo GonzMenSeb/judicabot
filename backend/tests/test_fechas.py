@@ -74,3 +74,12 @@ def test_datos_del_auto_rechaza_con_el_texto_de_cada_campo_y_acepta_vacios():
     }
     assert DatosAuto(fecha="  ", fecha_reparto=None).fecha is None
     assert DatosAuto(fecha=" 2026-10-08 ").fecha == "2026-10-08"
+
+
+@pytest.mark.parametrize("valor", ["٢٠٢٦-١١-١٧", "２０２６-１１-１７", "२०२६-११-१७"])
+def test_los_digitos_que_no_son_ascii_no_son_una_fecha_que_se_pueda_calcular(valor):
+    assert fechas.dia(valor) is None
+    with pytest.raises(ValueError, match="no es válida"):
+        Termino(inicio=valor, dias=20, unidad="habiles")
+    with pytest.raises(ValueError, match="no es válida"):
+        DatosAuto(fecha=valor)
