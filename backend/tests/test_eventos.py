@@ -418,7 +418,7 @@ def fuente_sintetica(tmp_path_factory):
     return modulo, carpeta
 
 
-def test_caso_sintetico_eventos_reales_y_latencia(fuente_sintetica, tmp_path, monkeypatch, entorno):
+def test_caso_sintetico_eventos_reales_y_latencia(fuente_sintetica, dataset_sintetico, tmp_path, monkeypatch, entorno):
     modulo, fuente = fuente_sintetica
     monkeypatch.setitem(sys.modules, "tutela2.api", importlib.import_module("tutela2.api"))
     monkeypatch.setenv("CASOS_DIR", str(tmp_path / "casos"))

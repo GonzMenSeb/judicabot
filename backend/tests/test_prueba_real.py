@@ -44,7 +44,7 @@ def pr():
 
 
 @pytest.fixture(autouse=True)
-def gasto_aislado(pr, tmp_path_factory, monkeypatch):
+def gasto_aislado(pr, tmp_path_factory, monkeypatch, dataset_sintetico):
     base = tmp_path_factory.mktemp("cache_tutela2")
     monkeypatch.setattr(pr, "CARPETA_DEFECTO", base / "prueba_real")
     monkeypatch.setattr(pr, "RUTA_GASTO", base / "prueba_real_gasto.json")
