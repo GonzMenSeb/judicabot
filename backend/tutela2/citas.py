@@ -77,6 +77,21 @@ class ErrorDataset(RuntimeError):
     pass
 
 
+MENSAJE_SIN_DATASET = (
+    "No se pudo obtener el dataset de sentencias de la Corte Constitucional, que se usa para verificar las citas, y el "
+    "servidor no tiene una copia. Revise la conexión del servidor con datos.gov.co (o abra la aplicación desde un equipo con "
+    "acceso a internet, para que el navegador lo cargue) y pulse «Continuar»; el detalle consta en el registro del servidor."
+)
+MENSAJE_DATASET_INVALIDO = (
+    "El archivo que se descargó como dataset de sentencias no tiene el formato esperado y el servidor no tiene otra copia. "
+    "Avise al administrador; el detalle consta en el registro del servidor."
+)
+MENSAJE_DATASET_ILEGIBLE = (
+    "La copia local del dataset de sentencias está dañada o incompleta. Pulse «Continuar» para que el servidor la descargue "
+    "de nuevo; si persiste, avise al administrador."
+)
+
+
 def _anio4(s: str) -> int:
     v = int(s)
     if len(s) == 4:
@@ -179,14 +194,14 @@ def cargar_dataset(cfg: Config) -> dict[str, dict]:
             log.warning("No se pudo actualizar el dataset (%s); se usa la copia local %s", e, ruta)
         except (OSError, ValueError, csv.Error) as e:
             if not ruta.is_file():
-                raise ErrorDataset(
-                    f"No se pudo descargar el dataset de sentencias ({e}) y no hay copia local en {ruta}."
-                ) from e
+                log.error("No se pudo descargar el dataset de sentencias (%s) y no hay copia local en %s.", e, ruta)
+                raise ErrorDataset(MENSAJE_SIN_DATASET if isinstance(e, OSError) else MENSAJE_DATASET_INVALIDO) from e
             log.warning("No se pudo actualizar el dataset (%s); se usa la copia local %s", e, ruta)
     try:
         return _indexar(ruta.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError, csv.Error) as e:
-        raise ErrorDataset(f"La copia local del dataset es ilegible ({e}): {ruta}.") from e
+        log.error("La copia local del dataset es ilegible (%s): %s.", e, ruta)
+        raise ErrorDataset(MENSAJE_DATASET_ILEGIBLE) from e
 
 
 class _ExtractorTexto(HTMLParser):

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 
 import pytest
 from google import genai
@@ -20,7 +21,8 @@ except ImportError:
 
 CASO = CasoConcretoLLM(problema_juridico="p", parrafos=[], conclusion="c")
 MENSAJE_DOS_LAZOS = (
-    "El modelo entró en un lazo de repetición en dos intentos consecutivos; use 'continuar' para reintentar."
+    "El modelo entró en un lazo de repetición en dos intentos seguidos y se abortó la respuesta. "
+    "Pulse «Continuar» para reintentar."
 )
 PREFIJO_LAZO = '{"problema_juridico": "' + "El Despacho analiza el asunto con cuidado. " * 8
 
@@ -143,33 +145,45 @@ def test_el_uso_es_el_ultimo_no_nulo_del_flujo():
 
 
 def test_respuesta_truncada_pide_subir_max_tokens():
-    with pytest.raises(ErrorLLM, match=r"límite de tokens \(64000\); aumente llm.max_tokens"):
+    with pytest.raises(ErrorLLM) as e:
         llamar(lambda p: respuesta_ok('{"problema_juridico": "p", "parr', "MAX_TOKENS"))
+    assert e.value.familia == "tokens" and "límite de tokens (64000)" in e.value.detalle
+    assert "llm.max_tokens" not in str(e.value) and "nivel de razonamiento" in str(e.value)
 
 
 @pytest.mark.parametrize("motivo", ["SAFETY", "RECITATION", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII", "OTHER"])
 def test_otro_motivo_de_cierre_se_nombra(motivo):
-    with pytest.raises(ErrorLLM, match=rf"finish_reason={motivo}\)"):
+    with pytest.raises(ErrorLLM) as e:
         llamar(lambda p: respuesta_ok(fin=motivo))
+    assert e.value.familia == "rechazo" and f"finish_reason={motivo})" in e.value.detalle
+    assert "Gemini" in str(e.value) and motivo not in str(e.value)
 
 
 def test_flujo_sin_motivo_de_cierre_es_error():
     texto = CASO.model_dump_json()
-    with pytest.raises(ErrorLLM, match="finish_reason=ausente"):
+    with pytest.raises(ErrorLLM) as e:
         llamar(lambda p: sse(trozo(texto)))
+    assert e.value.familia == "corte" and "sin finish_reason" in e.value.detalle
+    assert "interrumpió" in str(e.value)
 
 
 def test_solicitud_bloqueada_nombra_el_motivo():
     bloqueo = {"promptFeedback": {"blockReason": "PROHIBITED_CONTENT"}, "usageMetadata": {"promptTokenCount": 7, "totalTokenCount": 7}}
-    with pytest.raises(ErrorLLM, match=r"block_reason=PROHIBITED_CONTENT"):
+    with pytest.raises(ErrorLLM) as e:
         llamar(lambda p: sse(bloqueo))
+    assert e.value.familia == "rechazo" and "block_reason=PROHIBITED_CONTENT" in e.value.detalle
 
 
 def test_texto_vacio_o_fuera_de_esquema_reutiliza_los_mensajes():
-    with pytest.raises(ErrorLLM, match="no devolvió una salida estructurada"):
+    with pytest.raises(ErrorLLM) as e:
         llamar(lambda p: respuesta_ok("   "))
-    with pytest.raises(ErrorLLM, match="no cumple el esquema: parrafos"):
+    assert e.value.familia == "respuesta_alterada" and "no devolvió una salida estructurada" in e.value.detalle
+    with pytest.raises(ErrorLLM) as e:
         llamar(lambda p: respuesta_ok('{"problema_juridico": "p", "parrafos": 3, "conclusion": "c"}'))
+    assert e.value.familia == "esquema" and "no cumple el esquema: parrafos" in e.value.detalle
+    with pytest.raises(ErrorLLM) as e:
+        llamar(lambda p: respuesta_ok("Este sitio ha sido bloqueado por la política de la red."))
+    assert e.value.familia == "respuesta_alterada" and "Invalid JSON" in e.value.detalle
 
 
 def test_error_de_la_api_es_error_del_proveedor_sin_reintentos():
@@ -180,8 +194,10 @@ def test_error_de_la_api_es_error_del_proveedor_sin_reintentos():
         n += 1
         return httpx.Response(400, json={"error": {"code": 400, "message": "schema inválido", "status": "INVALID_ARGUMENT"}})
 
-    with pytest.raises(ErrorLLM, match=r"Error del proveedor \(ClientError\).*INVALID_ARGUMENT"):
+    with pytest.raises(ErrorLLM) as e:
         llamar(manejador, gemini(max_retries=3))
+    assert e.value.familia == "solicitud" and re.search(r"ClientError: .*INVALID_ARGUMENT", e.value.detalle)
+    assert "ClientError" not in str(e.value) and "INVALID_ARGUMENT" not in str(e.value)
     assert n == 1
 
 
@@ -194,8 +210,10 @@ def test_los_reintentos_del_sdk_siguen_max_retries(sin_esperas, reintentos):
         n += 1
         return httpx.Response(503, json={"error": {"code": 503, "message": "sobrecargado", "status": "UNAVAILABLE"}})
 
-    with pytest.raises(ErrorLLM, match=r"Error del proveedor \(ServerError\)"):
+    with pytest.raises(ErrorLLM) as e:
         llamar(manejador, gemini(max_retries=reintentos))
+    assert e.value.familia == "servicio" and e.value.detalle.startswith("ServerError")
+    assert "saturado" in str(e.value) and "ServerError" not in str(e.value)
     assert n == reintentos + 1
 
 
@@ -215,8 +233,10 @@ def test_fallo_de_red_es_error_del_proveedor():
     def manejador(peticion: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("sin red", request=peticion)
 
-    with pytest.raises(ErrorLLM, match=r"Error del proveedor \(ConnectError\)"):
+    with pytest.raises(ErrorLLM) as e:
         llamar(manejador, gemini(max_retries=0))
+    assert e.value.familia == "conexion" and e.value.detalle.startswith("ConnectError")
+    assert e.value.sin_coste is True and "conexión" in str(e.value)
 
 
 def cuerpo_lazo(veces: int, leidos: list[int]):
@@ -256,7 +276,7 @@ def test_dos_lazos_levantan_error_llm_con_dos_peticiones():
 
     with pytest.raises(ErrorLLM) as e:
         llamar(manejador)
-    assert type(e.value) is ErrorLLM and str(e.value) == MENSAJE_DOS_LAZOS and len(peticiones) == 2
+    assert type(e.value) is ErrorLLM and str(e.value) == MENSAJE_DOS_LAZOS and e.value.familia == "repeticion" and len(peticiones) == 2
 
 
 def test_lazo_y_error_del_proveedor_en_el_reintento_se_reportan_como_error_llm():
@@ -268,8 +288,9 @@ def test_lazo_y_error_del_proveedor_en_el_reintento_se_reportan_como_error_llm()
             return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=cuerpo_lazo(3000, []))
         return httpx.Response(500, json={"error": {"code": 500, "status": "INTERNAL"}})
 
-    with pytest.raises(ErrorLLM, match=r"Error del proveedor \(ServerError\)"):
+    with pytest.raises(ErrorLLM) as e:
         llamar(manejador, gemini(max_retries=0))
+    assert e.value.familia == "servicio" and e.value.detalle.startswith("ServerError")
 
 
 def test_nivel_no_admitido_por_el_modelo_falla_antes_de_llamar(monkeypatch):

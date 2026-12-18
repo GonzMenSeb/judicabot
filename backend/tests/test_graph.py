@@ -746,22 +746,24 @@ def test_anthropic_reintenta_sin_fallbacks_si_la_api_los_rechaza():
 
 def test_anthropic_no_reintenta_otros_400():
     sdk = SDKFalso(error_400("prompt demasiado largo"))
-    with pytest.raises(ErrorLLM, match="prompt demasiado largo"):
+    with pytest.raises(ErrorLLM) as e:
         AnthropicClient(sdk).estructurado("apertura", "s", "u", CasoConcretoLLM, Config())
+    assert e.value.familia == "solicitud" and "prompt demasiado largo" in e.value.detalle
     assert len(sdk.llamadas) == 1
 
 
 @pytest.mark.parametrize(
-    "respuesta, texto",
+    "respuesta, familia, detalle",
     [
-        (respuesta_sdk(None, "refusal"), "rechazó"),
-        (respuesta_sdk(None, "max_tokens"), "límite de tokens"),
-        (respuesta_sdk(None, "end_turn"), "salida estructurada"),
+        (respuesta_sdk(None, "refusal"), "rechazo", "rechazó"),
+        (respuesta_sdk(None, "max_tokens"), "tokens", "límite de tokens"),
+        (respuesta_sdk(None, "end_turn"), "respuesta_alterada", "salida estructurada"),
     ],
 )
-def test_anthropic_errores_claros(respuesta, texto):
-    with pytest.raises(ErrorLLM, match=texto):
+def test_anthropic_errores_claros(respuesta, familia, detalle):
+    with pytest.raises(ErrorLLM) as e:
         AnthropicClient(SDKFalso(respuesta)).estructurado("apertura", "s", "u", CasoConcretoLLM, Config())
+    assert e.value.familia == familia and detalle in e.value.detalle
 
 
 class ClienteCaso:
@@ -1886,3 +1888,74 @@ def test_un_registro_que_no_se_puede_escribir_no_detiene_la_corrida(cfg, tmp_pat
     assert g.get_state(h).next == ("decision",)
     assert g.get_state(h).values["apoderados"]["apoderados"]
     assert "no se pudo copiar la identificación" in caplog.text
+
+
+# --- El dataset de sentencias se comprueba antes de pagar la redacción ---
+
+
+def _cfg_pagada(tmp_path) -> Config:
+    return Config(llm=LLMConfig(proveedor="anthropic"), verificar_relatoria=False, cache_dir=str(tmp_path / "cache"))
+
+
+def _sin_dataset(monkeypatch, llamadas: list):
+    def cargar(cfg):
+        llamadas.append(cfg)
+        raise citas_real.ErrorDataset(citas_real.MENSAJE_SIN_DATASET)
+
+    monkeypatch.setattr(citas_real, "cargar_dataset", cargar)
+
+
+def test_sin_dataset_la_redaccion_falla_antes_de_la_primera_llamada_al_modelo(tmp_path, monkeypatch):
+    llamadas: list = []
+    _sin_dataset(monkeypatch, llamadas)
+    cfg = _cfg_pagada(tmp_path)
+    cliente = FakeClient()
+    g = graph.construir(cfg, cliente, InMemorySaver())
+    with pytest.raises(citas_real.ErrorDataset) as e:
+        g.invoke(graph.estado_inicial(tmp_path / "caso-1", cfg, ingesta_sintetica()), hilo(), durability="sync")
+    assert str(e.value) == citas_real.MENSAJE_SIN_DATASET and "«Continuar»" in str(e.value)
+    assert cliente.llamadas == [] and len(llamadas) == 1
+    assert g.get_state(hilo()).next == ("apertura",)
+
+
+def test_al_volver_el_dataset_continuar_retoma_la_redaccion_desde_el_mismo_paso(tmp_path, monkeypatch):
+    llamadas: list = []
+    _sin_dataset(monkeypatch, llamadas)
+    cfg = _cfg_pagada(tmp_path)
+    cliente = FakeClient()
+    g = graph.construir(cfg, cliente, InMemorySaver())
+    with pytest.raises(citas_real.ErrorDataset):
+        g.invoke(graph.estado_inicial(tmp_path / "caso-1", cfg, ingesta_sintetica()), hilo(), durability="sync")
+    monkeypatch.setattr(citas_real, "cargar_dataset", lambda c: {})
+    out = g.invoke(None, hilo(), durability="sync")
+    assert out["__interrupt__"] and [n for n, _ in cliente.llamadas][:1] == ["apertura"]
+
+
+def test_rehacer_las_consideraciones_tampoco_paga_si_el_dataset_desaparecio(tmp_path, monkeypatch):
+    cfg = _cfg_pagada(tmp_path)
+    g, h, cliente = arrancar(cfg, tmp_path)
+    antes = len(cliente.llamadas)
+    _sin_dataset(monkeypatch, [])
+    with pytest.raises(citas_real.ErrorDataset):
+        g.invoke(Command(resume={"accion": "rehacer_consideraciones", "instruccion": "Más breve."}), h, durability="sync")
+    assert len(cliente.llamadas) == antes
+
+
+def test_con_dataset_vigente_no_se_vuelve_a_cargar_antes_de_cada_paso_pagado(tmp_path, monkeypatch):
+    cfg = _cfg_pagada(tmp_path)
+    cache = cfg.cache_path()
+    (cache / "cc_sentencias.csv").write_text("sentencia\n", encoding="utf-8")
+    cargas: list = []
+    monkeypatch.setattr(citas_real, "cargar_dataset", lambda c: cargas.append(c) or {})
+    cliente = FakeClient()
+    estado = graph.estado_inicial(tmp_path / "caso-1", cfg, ingesta_sintetica())
+    graph.nodo_apertura(estado, cfg, cliente)
+    assert cargas == [] and len(cliente.llamadas) == 1
+
+
+def test_el_proveedor_falso_no_comprueba_el_dataset_porque_no_paga_nada(tmp_path, monkeypatch):
+    llamadas: list = []
+    _sin_dataset(monkeypatch, llamadas)
+    cfg = Config(llm=LLMConfig(proveedor="fake"), verificar_relatoria=False, cache_dir=str(tmp_path / "cache"))
+    graph.nodo_apertura(graph.estado_inicial(tmp_path / "caso-1", cfg, ingesta_sintetica()), cfg, FakeClient())
+    assert llamadas == []

@@ -13,6 +13,8 @@ from tutela2 import apoderados, fallos
 from tutela2.config import (
     NODOS_LLM,
     RESPALDO_CLIENTE,
+    TOKENS_MAX,
+    TOKENS_MIN,
     VARIABLE_MODELOS_PERMITIDOS,
     Config,
     modelo_permitido,
@@ -65,20 +67,79 @@ CITAS_FAKE = {
 class ErrorLLM(Exception):
     """Fallo de la llamada al modelo.
 
+    El mensaje es el que ve el usuario: dice qué pasó y qué hacer. ``familia`` es la clave de ``fallos.FAMILIAS`` y
+    ``detalle`` el texto técnico original (sin claves), que va al registro del caso y al informe interno, nunca a la pantalla.
+
     ``sin_coste`` marca el que ocurrió antes de que el proveedor recibiera o cobrara el expediente (clave ausente
     o rechazada, límite de peticiones, servicio caído, sin conexión): no cuenta para el tope de reintentos.
     """
 
-    def __init__(self, *args: object, sin_coste: bool = False):
+    def __init__(self, *args: object, sin_coste: bool = False, familia: str | None = None, detalle: str | None = None):
         super().__init__(*args)
         self.sin_coste = sin_coste
+        self.familia = familia
+        self.detalle = detalle
 
 
-VARIABLE_CLAVE = {"anthropic": "ANTHROPIC_API_KEY", "gemini": "GEMINI_API_KEY"}
+VARIABLE_CLAVE = fallos.VARIABLE_CLAVE
 MENSAJE_SIN_CLAVE = {
     "anthropic": "Falta la clave de la API de Anthropic (ANTHROPIC_API_KEY): agréguela en Inteligencia artificial y vuelva a intentarlo.",
     "gemini": "Falta la clave de la API de Gemini (GEMINI_API_KEY): agréguela en Inteligencia artificial y vuelva a intentarlo.",
 }
+
+
+def _contexto(cfg: Config, nodo: str | None = None, proveedor: str | None = None) -> dict[str, str]:
+    proveedor = proveedor or cfg.llm.proveedor
+    razonamiento = "el nivel de razonamiento" if proveedor == "gemini" else "el esfuerzo de razonamiento"
+    if cfg.llm.max_tokens >= TOKENS_MAX:
+        ajuste = f"Baje {razonamiento} en Inteligencia artificial"
+    else:
+        ajuste = f"Suba «Máximo de tokens de salida» (Inteligencia artificial > Opciones avanzadas) o baje {razonamiento}"
+    return {
+        "proveedor": fallos.nombre_proveedor(proveedor),
+        "modelo": cfg.modelo_para(nodo) if nodo else cfg.llm.modelo,
+        "max_tokens": fallos.miles(cfg.llm.max_tokens),
+        "razonamiento": razonamiento,
+        "ajuste": ajuste,
+    }
+
+
+def _error(
+    clave: str,
+    cfg: Config,
+    nodo: str | None = None,
+    *,
+    detalle: str | None = None,
+    sin_coste: bool | None = None,
+    proveedor: str | None = None,
+) -> ErrorLLM:
+    familia = fallos.familia(clave)
+    return ErrorLLM(
+        fallos.mensaje(clave, **_contexto(cfg, nodo, proveedor)),
+        familia=clave,
+        detalle=fallos.depurar(detalle) if detalle else None,
+        sin_coste=familia.sin_coste if sin_coste is None else sin_coste,
+    )
+
+
+_TIPOS_ERROR_EN_EL_FLUJO = {
+    "overloaded_error": "servicio",
+    "api_error": "servicio",
+    "rate_limit_error": "limite",
+    "authentication_error": "credenciales",
+    "permission_error": "credenciales",
+    "not_found_error": "modelo",
+    "invalid_request_error": "solicitud",
+    "timeout_error": "tiempo_agotado",
+}
+
+
+def _tipo_de_error_en_el_cuerpo(e: BaseException) -> str | None:
+    """Tipo de un error que la API envía como evento ``error`` a mitad del flujo, que llega con estado 200."""
+    cuerpo = getattr(e, "body", None)
+    interno = cuerpo.get("error") if isinstance(cuerpo, dict) else None
+    tipo = interno.get("type") if isinstance(interno, dict) else None
+    return tipo if isinstance(tipo, str) else None
 
 
 def _familia_del_error(e: BaseException) -> str | None:
@@ -94,10 +155,16 @@ def _familia_del_error(e: BaseException) -> str | None:
     estado = getattr(e, "status_code", None)
     if estado is None:
         estado = getattr(e, "code", None)
+    if estado is None or (isinstance(estado, int) and 200 <= estado < 300):
+        familia = _TIPOS_ERROR_EN_EL_FLUJO.get(_tipo_de_error_en_el_cuerpo(e))
+        if familia:
+            return familia
     if isinstance(estado, int):
         texto = str(e).lower()
         if estado in (401, 403):
             return "credenciales"
+        if estado == 404:
+            return "modelo"
         if estado == 429:
             return "limite"
         if 500 <= estado <= 599:
@@ -106,17 +173,55 @@ def _familia_del_error(e: BaseException) -> str | None:
             return "saldo"
         if estado == 400 and "api key not valid" in texto:
             return "clave_gemini"
+        if estado in (400, 413) and fallos.familia("contexto").patron.search(texto):
+            return "contexto"
+        if estado in (400, 413, 422):
+            return "solicitud"
         return None
     if isinstance(e, httpx.HTTPError):
         return "corte"
     return None
 
 
-def _error_proveedor(e: BaseException, *, hubo_respuesta: bool = False) -> ErrorLLM:
-    familia = _familia_del_error(e)
+def _error_clave_invalida(proveedor: str) -> ErrorLLM:
+    return ErrorLLM(
+        fallos.mensaje("clave_invalida", proveedor=fallos.nombre_proveedor(proveedor), variable=VARIABLE_CLAVE[proveedor]),
+        familia="clave_invalida",
+        sin_coste=True,
+    )
+
+
+def _llego_dentro_del_flujo(e: BaseException) -> bool:
+    """Un error con estado 2xx es un evento ``error`` enviado una vez aceptada la petición: el proveedor pudo haber generado y cobrado."""
+    estado = getattr(e, "status_code", None)
+    return isinstance(estado, int) and 200 <= estado < 300
+
+
+def _error_proveedor(e: BaseException, cfg: Config, nodo: str | None = None, *, hubo_respuesta: bool = False) -> ErrorLLM:
+    familia = _familia_del_error(e) or "desconocido"
     tipo = "ConnectError" if familia == "conexion" else type(e).__name__
-    sin_coste = not hubo_respuesta and familia is not None and fallos.familia(familia).sin_coste
-    return ErrorLLM(f"Error del proveedor ({tipo}): {e}", sin_coste=sin_coste)
+    return _error(
+        familia,
+        cfg,
+        nodo,
+        detalle=f"{tipo}: {e}",
+        sin_coste=not (hubo_respuesta or _llego_dentro_del_flujo(e)) and fallos.familia(familia).sin_coste,
+    )
+
+
+_FALLOS_DE_RESPUESTA = (AssertionError, ValueError, LookupError, AttributeError, TypeError, OSError)
+"""Lo que el SDK deja escapar cuando la respuesta no es la esperada (página HTML con 200, JSON roto, TLS). Las demás
+excepciones, como las guardas de gasto de ``scripts/prueba_real.py``, no se traducen: deben abortar la corrida."""
+
+
+def _error_inesperado(e: BaseException, cfg: Config, nodo: str | None = None) -> ErrorLLM:
+    if isinstance(e, TimeoutError):
+        familia = "tiempo_agotado"
+    elif isinstance(e, OSError):
+        familia = "corte"
+    else:
+        familia = "respuesta_alterada"
+    return _error(familia, cfg, nodo, detalle=f"{type(e).__name__}: {e}")
 
 
 class ErrorLLMDegenerado(ErrorLLM):
@@ -170,7 +275,7 @@ def _transmitir(abrir: Any, consumir: Any = _consumir):
             return consumir(flujo)
     except ErrorLLMDegenerado as e:
         raise ErrorLLM(
-            "El modelo entró en un lazo de repetición en dos intentos consecutivos; use 'continuar' para reintentar."
+            fallos.mensaje("repeticion"), familia="repeticion", detalle="El modelo entró en un lazo de repetición en dos intentos consecutivos."
         ) from e
 
 
@@ -223,26 +328,26 @@ class AnthropicClient:
                 previos.append(resp)
                 resp = self._llamar(cliente, {**args, "model": respaldo}, True)
                 if resp.stop_reason == "refusal":
-                    raise ErrorLLM(f"Los modelos {modelo} y {respaldo} rechazaron la solicitud (stop_reason=refusal).")
-        except TypeError as e:
-            if "authentication" not in str(e):
-                raise
-            raise ErrorLLM(MENSAJE_SIN_CLAVE["anthropic"], sin_coste=not previos) from e
-        except (anthropic.AnthropicError, httpx.HTTPError) as e:
-            raise _error_proveedor(e, hubo_respuesta=bool(previos)) from e
+                    raise _error(
+                        "rechazo", cfg, nodo, detalle=f"Los modelos {modelo} y {respaldo} rechazaron la solicitud (stop_reason=refusal)."
+                    )
+        except (self._anthropic.AnthropicError, httpx.HTTPError, *_FALLOS_DE_RESPUESTA) as e:
+            raise self._traducir(e, cfg, nodo, hubo_respuesta=bool(previos)) from e
         if resp.stop_reason == "refusal":
-            raise ErrorLLM("El modelo rechazó la solicitud (stop_reason=refusal).")
+            raise _error("rechazo", cfg, nodo, detalle="El modelo rechazó la solicitud (stop_reason=refusal).")
         if resp.stop_reason == "max_tokens":
-            raise ErrorLLM(
-                f"La respuesta se cortó por el límite de tokens ({cfg.llm.max_tokens}); aumente llm.max_tokens."
-            )
+            raise _error("tokens", cfg, nodo, detalle=f"La respuesta se cortó por el límite de tokens ({cfg.llm.max_tokens}) (stop_reason=max_tokens).")
+        if resp.stop_reason == "model_context_window_exceeded":
+            raise _error("contexto", cfg, nodo, detalle="La respuesta se detuvo por la ventana de contexto (stop_reason=model_context_window_exceeded).")
+        if resp.stop_reason is None:
+            raise _error("corte", cfg, nodo, detalle="El flujo terminó sin stop_reason: la conexión se cortó antes de recibir el final de la respuesta.")
         texto = "".join(b.text for b in resp.content if b.type == "text")
         if not texto.strip():
-            raise ErrorLLM(f"El modelo no devolvió una salida estructurada (stop_reason={resp.stop_reason}).")
+            raise _error("respuesta_alterada", cfg, nodo, detalle=f"El modelo no devolvió una salida estructurada (stop_reason={resp.stop_reason}).")
         try:
             salida = schema.model_validate_json(texto)
         except ValidationError as e:
-            raise ErrorLLM(f"La respuesta del modelo no cumple el esquema: {_resumen_errores(e)}.") from e
+            raise _error_esquema(e, cfg, nodo) from e
         entrada = salida_tokens = 0
         for r in (*previos, resp):
             e, o = _tokens(r)
@@ -264,12 +369,19 @@ class AnthropicClient:
         except self._anthropic.BadRequestError as e:
             if "fallback" not in str(e).lower():
                 raise
-            log.warning("La API rechazó los fallbacks del servidor; se reintenta sin ellos: %s", e)
+            log.warning("La API rechazó los fallbacks del servidor; se reintenta sin ellos: %s", fallos.depurar(str(e)))
             return self._una(cliente, args)
 
     @staticmethod
     def _una(cliente: Any, args: dict):
         return _transmitir(lambda: cliente.messages.stream(**args))
+
+    def _traducir(self, e: Exception, cfg: Config, nodo: str, *, hubo_respuesta: bool) -> ErrorLLM:
+        if isinstance(e, TypeError) and "authentication" in str(e):
+            return ErrorLLM(MENSAJE_SIN_CLAVE["anthropic"], familia="clave_ausente", sin_coste=not hubo_respuesta)
+        if isinstance(e, (self._anthropic.AnthropicError, httpx.HTTPError)):
+            return _error_proveedor(e, cfg, nodo, hubo_respuesta=hubo_respuesta)
+        return _error_inesperado(e, cfg, nodo)
 
 
 _CLAVES_GEMINI = {
@@ -363,13 +475,9 @@ class GeminiClient:
 
             clave = os.environ.get("GEMINI_API_KEY", "").strip()
             if not clave:
-                raise ErrorLLM(MENSAJE_SIN_CLAVE["gemini"], sin_coste=True)
+                raise ErrorLLM(MENSAJE_SIN_CLAVE["gemini"], familia="clave_ausente", sin_coste=True)
             if not clave_valida(clave):
-                raise ErrorLLM(
-                    "La clave de Gemini (GEMINI_API_KEY) tiene caracteres no válidos (solo ASCII visible, sin espacios ni saltos de línea): "
-                    "vuelva a agregarla en Inteligencia artificial.",
-                    sin_coste=True,
-                )
+                raise _error_clave_invalida("gemini")
             self._client = genai.Client(api_key=clave, vertexai=False)
         return self._client
 
@@ -402,22 +510,24 @@ class GeminiClient:
                 _consumir_gemini,
             )
         except (errors.APIError, errors.UnknownApiResponseError, httpx.HTTPError) as e:
-            raise _error_proveedor(e) from e
+            raise _error_proveedor(e, cfg, nodo) from e
+        except _FALLOS_DE_RESPUESTA as e:
+            raise _error_inesperado(e, cfg, nodo) from e
         if resp.bloqueo:
-            raise ErrorLLM(f"Gemini bloqueó la solicitud (block_reason={_nombre(resp.bloqueo)}).")
+            raise _error("rechazo", cfg, nodo, detalle=f"Gemini bloqueó la solicitud (block_reason={_nombre(resp.bloqueo)}).")
         if resp.fin == types.FinishReason.MAX_TOKENS:
-            raise ErrorLLM(
-                f"La respuesta se cortó por el límite de tokens ({cfg.llm.max_tokens}); aumente llm.max_tokens."
-            )
+            raise _error("tokens", cfg, nodo, detalle=f"La respuesta se cortó por el límite de tokens ({cfg.llm.max_tokens}) (finish_reason=MAX_TOKENS).")
+        if resp.fin is None:
+            raise _error("corte", cfg, nodo, detalle="El flujo terminó sin finish_reason: la conexión se cortó antes de recibir el final de la respuesta.")
         if resp.fin != types.FinishReason.STOP:
-            raise ErrorLLM(f"Gemini detuvo la respuesta (finish_reason={_nombre(resp.fin) if resp.fin else 'ausente'}).")
+            raise _error("rechazo", cfg, nodo, detalle=f"Gemini detuvo la respuesta (finish_reason={_nombre(resp.fin)}).")
         texto = "".join(resp.texto)
         if not texto.strip():
-            raise ErrorLLM(f"El modelo no devolvió una salida estructurada (stop_reason={_nombre(resp.fin)}).")
+            raise _error("respuesta_alterada", cfg, nodo, detalle=f"El modelo no devolvió una salida estructurada (stop_reason={_nombre(resp.fin)}).")
         try:
             salida = schema.model_validate_json(texto)
         except ValidationError as e:
-            raise ErrorLLM(f"La respuesta del modelo no cumple el esquema: {_resumen_errores(e)}.") from e
+            raise _error_esquema(e, cfg, nodo) from e
         uso = resp.uso
         meta = {
             "modelo_efectivo": resp.modelo or modelo,
@@ -436,6 +546,12 @@ def _tokens(resp: Any) -> tuple[int, int]:
             sum(getattr(i, "output_tokens", 0) or 0 for i in iteraciones),
         )
     return resp.usage.input_tokens, resp.usage.output_tokens
+
+
+def _error_esquema(e: ValidationError, cfg: Config, nodo: str | None = None) -> ErrorLLM:
+    """Un texto que ni siquiera es JSON es una respuesta alterada (proxy, HTML); uno con JSON válido pero de otra forma, un fallo del esquema."""
+    familia = "respuesta_alterada" if all(err["type"] == "json_invalid" for err in e.errors()) else "esquema"
+    return _error(familia, cfg, nodo, detalle=f"La respuesta del modelo no cumple el esquema: {_resumen_errores(e)}.")
 
 
 def _resumen_errores(e: ValidationError, maximo: int = 5) -> str:
@@ -865,10 +981,30 @@ def _exigir_modelos_permitidos(cfg: Config) -> None:
 
 
 def _exigir_clave(cfg: Config) -> None:
-    """Falla antes de abrir el hilo si el proveedor necesita una clave que el servidor no tiene."""
+    """Falla antes de abrir el hilo si el proveedor necesita una clave que el servidor no tiene o que no puede ser una clave."""
     proveedor = cfg.llm.proveedor
-    if proveedor in VARIABLE_CLAVE and not os.environ.get(VARIABLE_CLAVE[proveedor], "").strip():
-        raise ErrorLLM(MENSAJE_SIN_CLAVE[proveedor], sin_coste=True)
+    variable = VARIABLE_CLAVE.get(proveedor)
+    if variable is None:
+        return
+    valor = os.environ.get(variable, "")
+    clave = valor.strip()
+    if not clave:
+        raise ErrorLLM(MENSAJE_SIN_CLAVE[proveedor], familia="clave_ausente", sin_coste=True)
+    if not clave_valida(clave):
+        raise _error_clave_invalida(proveedor)
+    if clave != valor:
+        os.environ[variable] = clave
+
+
+def _exigir_tokens(cfg: Config) -> None:
+    """Falla antes de pagar una llamada que, con un tope de salida tan bajo, siempre se cortaría."""
+    if cfg.llm.max_tokens < TOKENS_MIN:
+        raise ErrorLLM(
+            f"El máximo de tokens de salida ({fallos.miles(cfg.llm.max_tokens)}) es demasiado bajo: una redacción nunca cabría. "
+            f"Súbalo, al menos a {fallos.miles(TOKENS_MIN)}, en Inteligencia artificial > Opciones avanzadas y vuelva a intentarlo.",
+            familia="tokens",
+            sin_coste=True,
+        )
 
 
 def cliente_para(cfg: Config) -> LLMClient:
@@ -876,6 +1012,7 @@ def cliente_para(cfg: Config) -> LLMClient:
         return FakeClient()
     _exigir_modelos_permitidos(cfg)
     _exigir_clave(cfg)
+    _exigir_tokens(cfg)
     if cfg.llm.proveedor == "gemini":
         return GeminiClient()
     return AnthropicClient()

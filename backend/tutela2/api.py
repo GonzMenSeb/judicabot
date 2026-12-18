@@ -152,18 +152,21 @@ def _mensaje_error(error: Any) -> str:
     return texto
 
 
+def _a_medias(etapa: str, fallas: str) -> str:
+    fallas = fallas.strip()
+    if fallas and fallas[-1] not in ".!?":
+        fallas += "."
+    reanudar = "" if "Continuar" in fallas else "Use «Continuar» para reanudarlo."
+    return " ".join(p for p in (f"El proceso quedó a medias en {etapa}.", fallas, reanudar) if p)
+
+
 def _clasificar(snap: Any) -> tuple[str, dict | None, str | None]:
     pendientes = [i for t in snap.tasks for i in t.interrupts]
     if pendientes:
         return "esperando_decision", pendientes[0].value, None
     if snap.next:
         fallas = "; ".join(_mensaje_error(t.error) for t in snap.tasks if t.error)
-        detalle = f" ({fallas})" if fallas else ""
-        return (
-            "error",
-            None,
-            f"El proceso quedó a medias en {', '.join(snap.next)}{detalle}. Use continuar para reanudarlo.",
-        )
+        return "error", None, _a_medias(", ".join(_ETAPAS.get(n, n) for n in snap.next), fallas)
     if snap.values:
         return "terminado", None, None
     return "sin_iniciar", None, None
@@ -605,6 +608,7 @@ _ETAPAS = {
     "caso_concreto": "el caso concreto",
     "validar_caso": "la revisión del caso concreto",
     "ensamblar": "el armado de los documentos",
+    "restaurar_decision": "la restauración del borrador anterior",
 }
 
 
@@ -620,7 +624,7 @@ def _mensaje_tope(snap: Any, cfg: Config, caso_dir: Path) -> str | None:
         return None
     return (
         f"La llamada a la IA falló {len(seguidos)} veces seguidas en {_ETAPAS.get(nodo, nodo)} "
-        f"(último error: {seguidos[-1].get('error', 'desconocido')}). Para evitar otro envío que podría generar "
+        f"(último motivo: {fallos.motivo(seguidos[-1]).rstrip('.')}). Para evitar otro envío que podría generar "
         "un cobro, «Continuar» ya no la repite. Revise la clave y el modelo en Inteligencia "
         "artificial y, cuando haya corregido la causa, use «Reintentar de todos modos» "
         "(en la línea de comandos, `continuar --forzar`)."
