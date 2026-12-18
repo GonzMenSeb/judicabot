@@ -386,6 +386,8 @@ function VistaDocumentos({ caso }: { caso: string }) {
       setCambios({});
       setEdicion({});
       setEdTermino({});
+      setErroresServidor({});
+      setFechaFuturaConfirmada(null);
     }
     const copia = job?.resultado?.papelera;
     if (job?.estado === "error") setAviso({ tipo: "error", texto: job.error || "La lectura del expediente falló." });

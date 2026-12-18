@@ -1755,6 +1755,30 @@ describe("Documentos: política de fechas", () => {
     expect(screen.queryByText("No se guardó ningún cambio: corrija las fechas marcadas del auto.")).toBeNull();
   });
 
+  it("al volver a leer el expediente se descartan también las fechas que el servidor había rechazado", async () => {
+    const motivo = "La fecha del auto (20 de octubre de 2026) no puede ser anterior a la fecha de reparto (28 de octubre de 2026).";
+    const llamadas = conTermino(TERMINO_PROPUESTO, {
+      "PUT /api/casos/c1/revision": () => ({ estado: 422, cuerpo: { detail: { mensaje: motivo, errores: [{ campo: "auto.fecha", mensaje: motivo }] } } }),
+      "POST /api/casos/c1/run": () => ok({ job_id: "j8" }),
+      "GET /api/jobs/j8": () => ok({ id: "j8", caso: "c1", cmd: "nuevo", estado: "terminado", error: null, resultado: { ok: true } }),
+    });
+    render(<Documentos caso="c1" />);
+    await grupoTermino();
+    fireEvent.input(campo("Fecha de reparto"), { target: { value: "2026-10-28" } });
+    fireEvent.click(screen.getByRole("button", { name: "Guardar cambios" }));
+    expect(await screen.findByText("No se guardó ningún cambio: corrija las fechas marcadas del auto.")).toBeTruthy();
+    expect(campo("Fecha del auto").getAttribute("aria-invalid")).toBe("true");
+
+    fireEvent.click(screen.getByRole("button", { name: "Volver a leer el expediente" }));
+    const dialogo = (await screen.findByRole("heading", { name: "¿Volver a leer el expediente?" })).closest("dialog") as HTMLElement;
+    fireEvent.click(within(dialogo).getByRole("button", { name: "Volver a leer" }));
+    await waitFor(() => expect(llamadas.some((l) => l.metodo === "POST" && l.ruta.endsWith("/run"))).toBe(true));
+    await waitFor(() => expect(screen.queryByText(motivo)).toBeNull());
+    expect(screen.queryByText("No se guardó ningún cambio: corrija las fechas marcadas del auto.")).toBeNull();
+    expect((await screen.findByLabelText("Fecha del auto") as HTMLInputElement).getAttribute("aria-invalid")).toBeNull();
+    expect((screen.getByLabelText("Fecha de reparto") as HTMLInputElement).value).toBe("2026-10-21");
+  });
+
   it("si el auto se guarda y el término es rechazado lo dice, con el motivo, y conserva lo editado del término", async () => {
     const motivo = "El año de la fecha «Recibido el» debe estar entre 2000 y 2100 (indicó 2101).";
     const llamadas = conTermino(TERMINO_PROPUESTO, {
