@@ -661,10 +661,14 @@ def test_guardar_dataset_invalido_no_pisa_la_cache(cfg, basura):
     assert ruta.read_bytes() == antes and not list(ruta.parent.glob("*.tmp"))
 
 
-def test_cargar_dataset_sin_cache_ni_red_falla_claro(cfg):
-    (cfg.cache_path() / "cc_sentencias.csv").unlink()
-    with pytest.raises(citas.ErrorDataset, match="No se pudo descargar"):
+def test_cargar_dataset_sin_cache_ni_red_falla_claro(cfg, caplog):
+    ruta = cfg.cache_path() / "cc_sentencias.csv"
+    ruta.unlink()
+    with caplog.at_level("ERROR", logger="tutela2"), pytest.raises(citas.ErrorDataset) as e:
         citas.cargar_dataset(cfg)
+    assert str(e.value) == citas.MENSAJE_SIN_DATASET and "«Continuar»" in str(e.value)
+    assert str(ruta) not in str(e.value) and "urlopen" not in str(e.value) and "Errno" not in str(e.value)
+    assert str(ruta) in caplog.text
 
 
 def test_cargar_dataset_descarga_invalida_no_pisa_la_cache(cfg, monkeypatch):
@@ -677,13 +681,14 @@ def test_cargar_dataset_descarga_invalida_no_pisa_la_cache(cfg, monkeypatch):
     assert ruta.read_bytes() == antes
 
 
-def test_cargar_dataset_exige_las_columnas_usadas(cfg, monkeypatch):
+def test_cargar_dataset_exige_las_columnas_usadas(cfg, monkeypatch, caplog):
     ruta = cfg.cache_path() / "cc_sentencias.csv"
     ruta.unlink()
     sin_mp = _csv_bytes().replace(b'"magistrado_a"', b'"ponente"')
     _red(monkeypatch, sin_mp)
-    with pytest.raises(citas.ErrorDataset, match="magistrado_a"):
+    with caplog.at_level("ERROR", logger="tutela2"), pytest.raises(citas.ErrorDataset) as e:
         citas.cargar_dataset(cfg)
+    assert str(e.value) == citas.MENSAJE_DATASET_INVALIDO and "magistrado_a" in caplog.text
     assert not ruta.exists()
 
 

@@ -41,7 +41,7 @@ test("ia: cambiar modelo, modo de Jev y avanzadas persiste tras recargar", async
   await page.locator("label", { hasText: "Sombra" }).click();
   await page.getByRole("combobox", { name: "Esfuerzo de razonamiento" }).selectOption("medium");
   await page.getByText("Opciones avanzadas").click();
-  const tokens = page.getByRole("spinbutton", { name: "Máximo de tokens de salida" });
+  const tokens = page.getByRole("textbox", { name: "Máximo de tokens de salida" });
   await tokens.fill("0");
   await page.getByRole("button", { name: "Guardar cambios" }).click();
   await expect(tokens).toHaveAttribute("aria-invalid", "true");
@@ -58,14 +58,14 @@ test("ia: cambiar modelo, modo de Jev y avanzadas persiste tras recargar", async
   await expect(page.getByRole("radio", { name: /^Sombra/ })).toBeChecked();
   await expect(page.getByRole("combobox", { name: "Esfuerzo de razonamiento" })).toHaveValue("medium");
   await page.getByText("Opciones avanzadas").click();
-  await expect(page.getByRole("spinbutton", { name: "Máximo de tokens de salida" })).toHaveValue("32000");
+  await expect(page.getByRole("textbox", { name: "Máximo de tokens de salida" })).toHaveValue("32000");
   await expect(enlaceIa).toContainText("Opus 5.5");
   await capturar(page, "18-ia-guardada");
 
   await page.locator("label", { hasText: "Sonnet 5.5" }).click();
   await page.locator("label", { hasText: "Apagado" }).click();
   await page.getByRole("combobox", { name: "Esfuerzo de razonamiento" }).selectOption("high");
-  await page.getByRole("spinbutton", { name: "Máximo de tokens de salida" }).fill("64000");
+  await page.getByRole("textbox", { name: "Máximo de tokens de salida" }).fill("64000");
   await page.getByRole("button", { name: "Guardar cambios" }).click();
   await expect
     .poll(async () => ((await (await request.get("/api/ia")).json()) as { modelo: string; jev: { modo: string } }))

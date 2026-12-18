@@ -317,6 +317,7 @@ export interface PreferenciasIa {
   api_key: boolean;
   gemini_key: boolean;
   jev_key: boolean;
+  jev_key_invalida: boolean;
   jev: { modo: ModoJev; umbral: number };
   effort: Effort;
   max_tokens: number;
@@ -338,6 +339,7 @@ export interface EstadoServidor {
   api_key: boolean;
   gemini_key: boolean;
   jev_key: boolean;
+  jev_key_invalida: boolean;
   modelo: string;
   modelos: string[];
   modelos_gemini: string[];

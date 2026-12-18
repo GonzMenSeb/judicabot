@@ -328,6 +328,21 @@ def test_job_con_excepcion_queda_en_error(cliente, caso):
     assert any("fallo simulado" in linea for linea in job["log"])
 
 
+def test_el_error_de_un_job_no_deja_ver_la_clave_del_servidor(cliente, caso, api, monkeypatch):
+    clave = "sk-ant-api03-claveSecretaDePrueba1234567890"
+    monkeypatch.setenv("ANTHROPIC_API_KEY", clave)
+
+    def falla(caso_dir, forzar=False):
+        raise RuntimeError(f"401 con la clave {clave}")
+
+    api.modulo.continuar = falla
+    job_id = cliente.post(f"/api/casos/{caso}/run", json={"cmd": "continuar"}).json()["job_id"]
+    job = _esperar(cliente, job_id)
+    assert job["estado"] == "error"
+    assert clave not in json.dumps(job) and "claveSecretaDePrueba" not in json.dumps(job)
+    assert "401 con la clave" in job["error"]
+
+
 def test_job_con_ok_falso_queda_en_error(cliente, caso, api):
     api.modulo.nuevo = lambda caso_dir: {**_envelope("error"), "ok": False, "error": "Faltan insumos"}
     job_id = cliente.post(f"/api/casos/{caso}/run", json={"cmd": "nuevo"}).json()["job_id"]
@@ -767,6 +782,52 @@ def test_api_key_vacia_se_rechaza(cliente, monkeypatch):
     assert "ANTHROPIC_API_KEY" not in os.environ
 
 
+@pytest.mark.parametrize(
+    "clave",
+    ["sk-ant-…", "hola mundo", "“sk-ant-SECRETO”", "sk-ant-SECRETO é", "sk-ant-SECRETO\nx", "sk-ant-SECRETO\x00x", "sk-ant-a b"],
+)
+def test_clave_de_anthropic_con_caracteres_no_validos_se_rechaza_sin_repetirla(cliente, monkeypatch, clave):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    r = cliente.post("/api/api-key", json={"key": clave})
+    assert r.status_code == 422 and "ANTHROPIC_API_KEY" not in os.environ
+    assert r.json()["detail"] == "La clave de Anthropic solo admite caracteres ASCII visibles, sin espacios ni saltos de línea."
+    assert "SECRETO" not in r.text
+    assert cliente.get("/api/estado-servidor").json()["api_key"] is False
+
+
+def test_un_sustituto_unicode_suelto_en_la_clave_ya_no_es_un_error_500(cliente, monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    r = cliente.post("/api/api-key", content='{"key": "sk-ant-SECRETO\\ud800"}', headers={"content-type": "application/json"})
+    assert r.status_code == 422 and "SECRETO" not in r.text and "ANTHROPIC_API_KEY" not in os.environ
+
+
+@pytest.mark.parametrize("clave", ["AIzaSyD-1234567890abcdef", "hola", "1234567890"])
+def test_una_clave_de_anthropic_debe_empezar_por_sk_ant(cliente, monkeypatch, clave):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_BASE_URL", raising=False)
+    r = cliente.post("/api/api-key", json={"key": clave})
+    assert r.status_code == 422 and "«sk-ant-»" in r.json()["detail"]
+    assert clave not in r.text and "ANTHROPIC_API_KEY" not in os.environ
+
+
+def test_con_una_url_base_propia_se_acepta_una_clave_de_otro_formato(cliente, monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://pasarela.interna:4000")
+    assert cliente.post("/api/api-key", json={"key": "pasarela-123"}).status_code == 200
+    assert os.environ["ANTHROPIC_API_KEY"] == "pasarela-123"
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+
+
+def test_el_indicador_de_las_claves_del_entorno_ignora_espacios_y_no_da_por_lista_una_clave_inservible(cliente, monkeypatch):
+    for variable, indicador in (("ANTHROPIC_API_KEY", "api_key"), ("GEMINI_API_KEY", "gemini_key")):
+        monkeypatch.setenv(variable, "   ")
+        assert cliente.get("/api/estado-servidor").json()[indicador] is False
+        monkeypatch.setenv(variable, "clave con espacio dentro")
+        assert cliente.get("/api/estado-servidor").json()[indicador] is False
+        monkeypatch.setenv(variable, " clave-valida \n")
+        assert cliente.get("/api/estado-servidor").json()[indicador] is True
+
+
 def test_modelo_global_se_elige_persiste_y_aplica(cliente, tmp_path, monkeypatch):
     monkeypatch.delenv("TUTELA2_MODELO", raising=False)
     estado = cliente.get("/api/estado-servidor").json()
@@ -909,6 +970,81 @@ def test_estado_servidor_informa_si_hay_clave_de_jev(cliente, monkeypatch):
     assert cliente.get("/api/estado-servidor").json()["jev_key"] is True
     monkeypatch.setenv("JEV_API_KEY", "   ")
     assert cliente.get("/api/estado-servidor").json()["jev_key"] is False
+
+
+def test_una_clave_de_jev_del_entorno_con_caracteres_no_validos_no_se_informa_como_lista(cliente, monkeypatch):
+    monkeypatch.setenv("JEV_API_KEY", "clavé con espacio")
+    estado = cliente.get("/api/estado-servidor").json()
+    assert estado["jev_key"] is False and estado["jev_key_invalida"] is True
+    assert "clavé" not in str(estado)
+    ia = cliente.get("/api/ia").json()
+    assert ia["jev_key"] is False and ia["jev_key_invalida"] is True
+    monkeypatch.setenv("JEV_API_KEY", "sk-valida-123")
+    estado = cliente.get("/api/estado-servidor").json()
+    assert estado["jev_key"] is True and estado["jev_key_invalida"] is False
+    monkeypatch.delenv("JEV_API_KEY")
+    estado = cliente.get("/api/estado-servidor").json()
+    assert estado["jev_key"] is False and estado["jev_key_invalida"] is False
+
+
+def test_guardar_una_clave_valida_corrige_la_del_entorno_invalida(cliente, monkeypatch):
+    monkeypatch.setenv("JEV_API_KEY", "con espacio")
+    assert cliente.post("/api/jev-key", json={"key": "sk-nueva-123"}).status_code == 200
+    estado = cliente.get("/api/estado-servidor").json()
+    assert estado["jev_key"] is True and estado["jev_key_invalida"] is False
+
+
+def test_omitir_jev_activa_la_senal_del_job_en_curso_y_deja_un_evento(cliente, caso, api):
+    from tutela2 import eventos, jev
+
+    vistas: list = []
+
+    def nuevo(caso_dir):
+        vistas.append(jev.cliente_jev(Config(jev={"modo": "sombra"})))
+        api.soltar.wait(5)
+        return _envelope("esperando_decision")
+
+    os.environ["JEV_API_KEY"] = "sk-valida-123"
+    try:
+        api.modulo.nuevo = nuevo
+        api.soltar.clear()
+        job_id = cliente.post(f"/api/casos/{caso}/run", json={"cmd": "nuevo"}).json()["job_id"]
+        limite = time.time() + 5
+        while not vistas and time.time() < limite:
+            time.sleep(0.02)
+        assert vistas and not vistas[0].omitir.is_set()
+        r = cliente.post(f"/api/jobs/{job_id}/omitir-jev")
+        assert r.status_code == 200 and r.json() == {"omitida": True}
+        assert vistas[0].omitir.is_set()
+        lista, _ = eventos.buffer(job_id).leer(0)
+        assert [e["datos"] for e in lista if (e["datos"] or {}).get("jev")] == [{"jev": "omitido"}]
+        api.soltar.set()
+        assert _esperar(cliente, job_id)["estado"] == "terminado"
+    finally:
+        os.environ.pop("JEV_API_KEY", None)
+        api.soltar.set()
+
+
+def test_omitir_jev_de_un_job_que_ya_termino_o_no_existe(cliente, caso, api):
+    job_id = cliente.post(f"/api/casos/{caso}/run", json={"cmd": "nuevo"}).json()["job_id"]
+    _esperar(cliente, job_id)
+    r = cliente.post(f"/api/jobs/{job_id}/omitir-jev")
+    assert r.status_code == 409 and r.json()["detail"] == "La ejecución ya terminó."
+    assert cliente.post("/api/jobs/no-existe/omitir-jev").status_code == 404
+
+
+def test_cada_job_tiene_su_propia_senal_de_omision(cliente, caso, api):
+    from tutela2 import jev
+
+    api.soltar.clear()
+    job_id = cliente.post(f"/api/casos/{caso}/run", json={"cmd": "nuevo"}).json()["job_id"]
+    try:
+        assert jev.omitir_jev("otro-job") is False
+        assert cliente.post(f"/api/jobs/{job_id}/omitir-jev").status_code == 200
+    finally:
+        api.soltar.set()
+    _esperar(cliente, job_id)
+    assert jev.omitir_jev(job_id) is False
 
 
 def test_config_de_un_caso_acepta_y_devuelve_los_ajustes_de_jev(cliente, caso):

@@ -16,8 +16,8 @@ from pydantic import BaseModel, ValidationError
 from tutela2 import apoderados, citas, correcciones, eventos, expediente, fallos, formulas, ingest, lint, prompts, termino
 from tutela2.config import Config
 from tutela2.jev import JevClient, cliente_jev
-from tutela2.jev_metadatos import verificar_apertura
-from tutela2.llm import LLMClient, leer_secciones, seccion
+from tutela2.jev_metadatos import FALLO_APERTURA, verificar_apertura
+from tutela2.llm import ErrorLLM, LLMClient, leer_secciones, seccion
 from tutela2.models import (
     AperturaLLM,
     ApoderadosLLM,
@@ -57,6 +57,7 @@ def estado_inicial(caso_dir: Path, cfg: Config, ing: Ingesta) -> Estado:
         "bitacora": list(ing.llamadas_jev),
         "salidas": {},
         "jev_metadatos": None,
+        "jev_fallo_apertura": None,
         "apoderados": None,
     }
 
@@ -147,7 +148,8 @@ def _llamar(
         eventos.emitir(
             etapa,
             "error",
-            f"La llamada al modelo falló en el intento {intento}: {type(e).__name__}: {e}",
+            f"La llamada al modelo falló en el intento {intento}: "
+            + (str(e) if isinstance(e, ErrorLLM) else "error inesperado; el detalle consta en el registro del servidor."),
             {"nodo": nodo, "intento": intento, "tipo_error": type(e).__name__},
         )
         try:
@@ -161,10 +163,12 @@ def _llamar(
                     "modelo_pedido": cfg.modelo_para(nodo),
                     "max_tokens": cfg.llm.max_tokens,
                     "sin_coste": bool(getattr(e, "sin_coste", False)),
+                    "familia": getattr(e, "familia", None),
                     "prompt_id": prompt_id,
                     "sha256_entrada": _sha(user),
                     "tipo_error": type(e).__name__,
                     "error": str(e),
+                    "detalle": getattr(e, "detalle", None),
                 },
             )
         except OSError:
@@ -244,7 +248,14 @@ def _cierre_validacion(state: Estado, cfg: Config, nodo: str, mensajes: list[str
     return {"errores": bloqueantes, "alertas": {**(state.get("alertas") or {}), nodo: mensajes}}
 
 
+def _exigir_dataset(cfg: Config) -> None:
+    """Falla antes de pagar la redacción si el dataset de sentencias, que solo se usa al verificar las citas, no se puede obtener."""
+    if cfg.llm.proveedor != "fake" and not citas.dataset_vigente(cfg):
+        citas.cargar_dataset(cfg)
+
+
 def nodo_apertura(state: Estado, cfg: Config, cliente: LLMClient) -> dict:
+    _exigir_dataset(cfg)
     ing = Ingesta.model_validate(state["ingesta"])
     texto = ingest.texto_para_llm(ing, max_chars=cfg.max_chars_documento)
     user = "\n".join(
@@ -318,7 +329,12 @@ def nodo_validar_apertura(state: Estado, cfg: Config, jev: JevClient | None = No
     for campo, texto in medidas.items():
         mensajes += lint.extension(texto, cfg.rango_palabras[campo], campo)
     mensajes += _verificar_metadatos(ap, ing)
-    alertas_jev, llamadas_jev, metadatos_jev = verificar_apertura(ing, ap, jev, cfg)
+    previo_fallo = state.get("jev_fallo_apertura")
+    if previo_fallo and state.get("intentos", {}).get("apertura", 0) > 1:
+        alertas_jev, llamadas_jev, metadatos_jev = [previo_fallo], [], None
+    else:
+        alertas_jev, llamadas_jev, metadatos_jev = verificar_apertura(ing, ap, jev, cfg)
+    fallo_jev = next((a for a in alertas_jev if a.startswith(FALLO_APERTURA)), None)
     mensajes += alertas_jev
     mensajes += lint.duplicados_apertura(ap, cfg.jaccard_duplicados)
 
@@ -334,6 +350,7 @@ def nodo_validar_apertura(state: Estado, cfg: Config, jev: JevClient | None = No
         **_cierre_validacion(state, cfg, "apertura", mensajes),
         "bitacora": llamadas_jev,
         "jev_metadatos": metadatos_jev,
+        "jev_fallo_apertura": fallo_jev,
     }
 
 
@@ -439,6 +456,7 @@ def nodo_apoderados(state: Estado, cfg: Config, cliente: LLMClient) -> dict:
 
 
 def nodo_consideraciones(state: Estado, cfg: Config, cliente: LLMClient) -> dict:
+    _exigir_dataset(cfg)
     ap = AperturaLLM.model_validate(state["apertura"])
     md = Metadatos.model_validate(state["metadatos"])
     limites = f"Máximo de bloques temáticos: {cfg.max_bloques_tematicos}"

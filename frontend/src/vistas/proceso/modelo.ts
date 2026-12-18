@@ -90,3 +90,18 @@ export function mensajeError(fin: FinJob | null, eventos: readonly Evento[]): st
   const ultimo = [...eventos].reverse().find((e) => e.tipo === "error");
   return ultimo?.texto ?? "La ejecución se detuvo antes de terminar.";
 }
+
+export interface EsperaJev {
+  timeoutS: number | null;
+}
+
+/** La consulta a Jev que el trabajo está esperando ahora: su último evento sobre Jev dice «consultando». */
+export function esperaJev(eventos: readonly Evento[]): EsperaJev | null {
+  for (let i = eventos.length - 1; i >= 0; i--) {
+    const datos = eventos[i]!.datos;
+    if (!datos || !("jev" in datos)) continue;
+    if (datos.jev !== "consultando") return null;
+    return { timeoutS: typeof datos.timeout_s === "number" ? datos.timeout_s : null };
+  }
+  return null;
+}

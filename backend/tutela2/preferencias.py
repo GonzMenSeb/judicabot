@@ -17,7 +17,8 @@ from tutela2 import config as cfgmod
 log = logging.getLogger("tutela2.preferencias")
 
 ARCHIVO = ".preferencias.json"
-MAX_TOKENS = 64000
+MIN_TOKENS = cfgmod.TOKENS_MIN
+MAX_TOKENS = cfgmod.TOKENS_MAX
 MAX_REINTENTOS = 5
 
 Proveedor = Literal["anthropic", "gemini"]
@@ -28,7 +29,7 @@ Effort = Literal[cfgmod.ESFUERZOS]
 RazonamientoGemini = Literal[cfgmod.NIVELES_GEMINI]
 
 COMPLETAS = {"completas": True}
-_SOLO_LECTURA = ("modelos", "modelos_gemini", "razonamientos_gemini", "api_key", "gemini_key", "jev_key")
+_SOLO_LECTURA = ("modelos", "modelos_gemini", "razonamientos_gemini", "api_key", "gemini_key", "jev_key", "jev_key_invalida")
 _VARIABLES = {
     ("proveedor",): "TUTELA2_PROVEEDOR_LLM",
     ("modelo",): "TUTELA2_MODELO",
@@ -94,7 +95,7 @@ class Preferencias(_Estricto):
     gemini: GeminiPreferencias = Field(default_factory=GeminiPreferencias)
     jev: JevPreferencias = Field(default_factory=JevPreferencias)
     effort: Effort | None = None
-    max_tokens: Annotated[int, Field(ge=1, le=MAX_TOKENS)] | None = None
+    max_tokens: Annotated[int, Field(ge=MIN_TOKENS, le=MAX_TOKENS)] | None = None
     max_retries: Annotated[int, Field(ge=0, le=MAX_REINTENTOS)] | None = None
 
     @model_validator(mode="before")

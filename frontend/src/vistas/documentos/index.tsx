@@ -12,6 +12,7 @@ import { Barra } from "./Barra";
 import { Cabeza } from "./Cabeza";
 import { DialogoClave } from "./DialogoClave";
 import { DialogoDescartar } from "./DialogoDescartar";
+import { DialogoReleer } from "./DialogoReleer";
 import { DialogoRevisar } from "./DialogoRevisar";
 import { FilaDoc } from "./FilaDoc";
 import { FormAuto } from "./FormAuto";
@@ -72,6 +73,7 @@ function VistaDocumentos({ caso }: { caso: string }) {
   const [procesando, setProcesando] = useState(false);
   const [pidiendoClave, setPidiendoClave] = useState(false);
   const [confirmandoRevisar, setConfirmandoRevisar] = useState(false);
+  const [confirmandoReleer, setConfirmandoReleer] = useState(false);
   const [descarte, setDescarte] = useState<Descarte | null>(null);
   const nuevaSenal = useRef(cancelable()).current;
   const iniciandoAhora = useRef(false);
@@ -337,6 +339,11 @@ function VistaDocumentos({ caso }: { caso: string }) {
 
   const alTerminarLectura = (job: JobEstado | null) => {
     setTrabajo(null);
+    if (job?.estado !== "error") {
+      setCambios({});
+      setEdicion({});
+      setEdTermino({});
+    }
     const copia = job?.resultado?.papelera;
     if (job?.estado === "error") setAviso({ tipo: "error", texto: job.error || "La lectura del expediente falló." });
     else if (copia) {
@@ -546,6 +553,14 @@ function VistaDocumentos({ caso }: { caso: string }) {
         ))}
       </ul>
       {nRoles > 0 && <p class="docs-ayuda">Los roles cambiados se aplican al guardar; entonces se vuelve a revisar si están las piezas obligatorias.</p>}
+      {editable && (
+        <p class="docs-ayuda docs-releer">
+          Si Jev no respondió o cambió su modo después de crear el caso, la lectura no lo refleja hasta que se repita. Se conservan los roles que usted fijó.{" "}
+          <Boton variante="fantasma" onClick={() => setConfirmandoReleer(true)} cargando={procesando}>
+            Volver a leer el expediente
+          </Boton>
+        </p>
+      )}
       <FormAuto
         base={autoBase}
         edicion={edicion}
@@ -580,6 +595,15 @@ function VistaDocumentos({ caso }: { caso: string }) {
         onGuardada={() => {
           setPidiendoClave(false);
           void iniciar();
+        }}
+      />
+      <DialogoReleer
+        abierto={confirmandoReleer}
+        sinGuardar={resumenCambios ? resumenCambios.replace(/\.$/, "") : null}
+        onCancelar={() => setConfirmandoReleer(false)}
+        onConfirmar={() => {
+          setConfirmandoReleer(false);
+          void procesar();
         }}
       />
       <DialogoRevisar

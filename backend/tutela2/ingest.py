@@ -24,8 +24,8 @@ from .clasificar import (
     texto_cabecera,
 )
 from .clasificar import plano as _plano
-from . import eventos
-from .config import Config
+from . import almacenamiento, eventos
+from .config import VARIABLE_CACHE, Config
 from .jev import JevClient, cliente_jev
 from .jev_roles import aplicar, segunda_opinion
 from .letras import letras_a_entero, letras_a_numero
@@ -1431,7 +1431,7 @@ def ingerir(caso_dir: Path, cfg: Config, jev: JevClient | None = None) -> Ingest
         )
 
     ocr = cfg.ocr and _ocr_disponible()
-    dir_cache = (cfg.cache_path() / "ocr-psm1") if ocr else None
+    dir_cache = (cfg.cache_dir_path() / "ocr-psm1") if ocr else None
     previo = os.environ.get("OMP_THREAD_LIMIT")
     os.environ["OMP_THREAD_LIMIT"] = "1"
     try:
@@ -1450,6 +1450,11 @@ def ingerir(caso_dir: Path, cfg: Config, jev: JevClient | None = None) -> Ingest
         alertas_lectura.append(
             "pdftotext (poppler-utils) no está instalado: se usa pypdf, que ordena peor el texto y puede fallar con PDF cifrados."
         )
+    if dir_cache is not None and any(p.ocr for d in docs for p in d.paginas):
+        if problema := almacenamiento.problema_carpeta(dir_cache):
+            alertas_lectura.append(
+                f"La caché del OCR no se puede escribir: {problema} El OCR se repetirá en cada lectura; revise la carpeta de caché ({VARIABLE_CACHE} o cache_dir)."
+            )
     if cfg.ocr and not ocr and any(p.sin_texto for d in docs for p in d.paginas):
         alertas_lectura.append(
             "OCR no disponible (falta tesseract o el extra 'ocr'): las páginas escaneadas no se pueden leer."
@@ -1468,7 +1473,7 @@ def ingerir(caso_dir: Path, cfg: Config, jev: JevClient | None = None) -> Ingest
             "verifica",
             f"Segunda opinión de Jev (modo {cfg.jev.modo}): {len(llamadas_jev)} consultas, "
             f"{con_opinion} de {len(docs)} documentos con rol propuesto, {len(alertas_jev)} alertas.",
-            {"modo": cfg.jev.modo, "consultas": len(llamadas_jev), "con_opinion": con_opinion, "alertas": alertas_jev},
+            {"jev": "listo", "modo": cfg.jev.modo, "consultas": len(llamadas_jev), "con_opinion": con_opinion, "alertas": alertas_jev},
         )
     if cfg.jev.modo == "relleno":
         resolver_caso(docs, prefijo)

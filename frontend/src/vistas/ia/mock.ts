@@ -16,6 +16,7 @@ let preferencias: PreferenciasIa = {
   api_key: true,
   gemini_key: false,
   jev_key: false,
+  jev_key_invalida: false,
   jev: { modo: "apagado", umbral: 0.9 },
   effort: "high",
   max_tokens: 64000,
@@ -30,7 +31,7 @@ function errores(cuerpo: PreferenciasIaCuerpo): { campo: string; mensaje: string
     lista.push({ campo: "gemini.razonamiento", mensaje: `con ${cuerpo.gemini.modelo} debe ser uno de: low, medium o high.` });
   }
   if (!(cuerpo.jev.umbral >= 0 && cuerpo.jev.umbral <= 1)) lista.push({ campo: "jev.umbral", mensaje: "debe estar entre 0 y 1." });
-  if (!Number.isInteger(cuerpo.max_tokens) || cuerpo.max_tokens < 1 || cuerpo.max_tokens > 64000) lista.push({ campo: "max_tokens", mensaje: "debe estar entre 1 y 64000." });
+  if (!Number.isInteger(cuerpo.max_tokens) || cuerpo.max_tokens < 4000 || cuerpo.max_tokens > 64000) lista.push({ campo: "max_tokens", mensaje: "debe estar entre 4000 y 64000." });
   if (!Number.isInteger(cuerpo.max_retries) || cuerpo.max_retries < 0 || cuerpo.max_retries > 5) lista.push({ campo: "max_retries", mensaje: "debe estar entre 0 y 5." });
   return lista;
 }
@@ -54,7 +55,7 @@ export const mocks: MockRuta[] = [
     metodo: "POST",
     ruta: "/api/api-key",
     respuesta: ({ cuerpo }) => {
-      if (!claveDe(cuerpo)) throw new ErrorApi(422, "La API key no puede estar vacía.", "La API key no puede estar vacía.");
+      if (!claveDe(cuerpo)) throw new ErrorApi(422, "La clave de Anthropic no puede estar vacía.", "La clave de Anthropic no puede estar vacía.");
       preferencias = { ...preferencias, api_key: true };
       return { api_key: true };
     },

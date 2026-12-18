@@ -66,7 +66,7 @@ function instalarFetch() {
       if (/^\/api\/casos\/c1\/resumen$/.test(ruta)) return json(servidor.resumen);
       if (/^\/api\/casos\/c1\/estado$/.test(ruta)) return json(servidor.estado, servidor.estadoStatus);
       if (ruta === "/api/estado-servidor" && servidor.claves) {
-        return json({ proveedor: "anthropic", api_key: false, gemini_key: false, jev_key: false, modelo: "claude-sonnet-5-5", modelos: [], modelos_gemini: [], festivos: [], ...servidor.claves });
+        return json({ proveedor: "anthropic", api_key: false, gemini_key: false, jev_key: false, jev_key_invalida: false, modelo: "claude-sonnet-5-5", modelos: [], modelos_gemini: [], festivos: [], ...servidor.claves });
       }
       if (metodo === "POST" && (ruta === "/api/api-key" || ruta === "/api/gemini-key")) {
         servidor.claveGuardada = JSON.parse(String(init?.body));

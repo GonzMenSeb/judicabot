@@ -24,7 +24,7 @@ from tutela2.apoderados import es_particula, plegar, tokens_nombre
 from tutela2.config import Config
 from tutela2.ediciones import parrafos
 from tutela2.formulas import encabezado_decision as decision_encabezado
-from tutela2.letras import fecha_larga, numero_a_letras
+from tutela2.letras import MESES, fecha_corta, fecha_larga, numero_a_letras
 from tutela2.models import (
     AperturaLLM,
     CasoConcretoLLM,
@@ -1212,6 +1212,23 @@ def _momento(iso: str | None) -> str:
     return t.astimezone(HORA_COLOMBIA).strftime("%d/%m/%Y %H:%M")
 
 
+def _momento_largo(valor: object) -> str:
+    """Día y hora de Colombia, en letras, de una marca guardada en UTC: «17 de noviembre de 2026, 8:30 p. m.»."""
+    texto = str(valor or "").strip()
+    if not texto:
+        return "—"
+    try:
+        t = datetime.fromisoformat(texto)
+    except ValueError:
+        return texto
+    if "T" not in texto and " " not in texto:
+        return fecha_corta(t.date().isoformat())
+    if t.tzinfo is None:
+        t = t.replace(tzinfo=timezone.utc)
+    t = t.astimezone(HORA_COLOMBIA)
+    return f"{t.day} de {MESES[t.month - 1]} de {t.year}, {t.hour % 12 or 12}:{t.minute:02d} {'a' if t.hour < 12 else 'p'}. m."
+
+
 def _registro_apoderados(estado: dict) -> Registro | None:
     """El registro de apoderados del caso (consultas, ajustes y revisiones) con la identificación que
     muestra la pestaña Apoderados: la del espejo o, si falta, la del estado. ``None`` si el registro
@@ -1422,12 +1439,18 @@ def render_informe(estado: dict, cfg: Config | dict, ruta: Path, pendientes: lis
         )
     if c.fallos:
         d.titulo("LLAMADAS FALLIDAS A LA IA")
-        _tabla_fallos(d, c)
+        _tabla_fallos(d, c, tecnico=True)
     return d.guardar(ruta)
 
 
+SIN_RESPUESTA = "sin respuesta utilizable"
+
+
 def _modelos_usados(c: Any, cfg: Config, proveedor: str | None = None) -> list[str]:
-    llamadas = [b for b in c.bitacora if proveedor in (None, b.proveedor)]
+    todas = [b for b in c.bitacora if proveedor in (None, b.proveedor)]
+    llamadas = [b for b in todas if not b.error]
+    if todas and not llamadas:
+        return [SIN_RESPUESTA]
     resueltos = {
         b.modelo_pedido
         for b in llamadas
@@ -1484,14 +1507,19 @@ def _citas_normativas(d: "_Docx", c: Any) -> None:
     )
 
 
-def _tabla_fallos(d: "_Docx", c: Any) -> None:
+def _tabla_fallos(d: "_Docx", c: Any, tecnico: bool = False) -> None:
+    """Llamadas fallidas con su motivo en español. Solo el informe interno (``tecnico``) añade el texto original del error."""
+
+    def motivo(f: dict) -> str:
+        if not tecnico:
+            return fallos.motivo(f)
+        original = f.get("detalle") or f.get("error") or ""
+        return f"{fallos.motivo(f)}\n{f.get('tipo_error', '')}: {original}" if original else fallos.motivo(f)
+
     d.tabla(
-        [
-            [f["nodo"], f.get("fecha", ""), f.get("modelo_pedido", ""), f"{f.get('tipo_error', '')}: {f.get('error', '')}"]
-            for f in c.fallos
-        ],
+        [[f["nodo"], _momento_largo(f.get("fecha")), f.get("modelo_pedido", ""), motivo(f)] for f in c.fallos],
         [2.6, 3.0, 3.0, 7.5],
-        cabecera=["Nodo", "Fecha", "Modelo", "Error"],
+        cabecera=["Nodo", "Fecha", "Modelo", "Detalle técnico" if tecnico else "Motivo"],
         tam=7,
     )
 
@@ -1517,7 +1545,9 @@ def _proveedores_usados(c: Any, cfg: Config) -> list[str]:
 
 
 def _uso_ia(c: Any) -> str:
-    nodos = {b.nodo for b in c.bitacora if b.proveedor == "jev"}
+    consultas = [b for b in c.bitacora if b.proveedor == "jev"]
+    nodos = {b.nodo for b in consultas}
+    fallidas = sum(1 for b in consultas if b.error)
     fines = []
     if "roles" in nodos:
         fines.append("como segunda opinión sobre el rol de cada documento del expediente")
@@ -1525,9 +1555,11 @@ def _uso_ia(c: Any) -> str:
         fines.append("para verificar el sentido de la decisión de primera instancia y el rol del impugnante")
     if not fines:
         return USO_IA
+    sin_respuesta = f" (consultas sin respuesta utilizable: {fallidas} de {len(consultas)})" if fallidas else ""
     return (
         f"{USO_IA}. Además se consultó a {PROVEEDORES['jev']} (Jev), un modelo de decisión que no genera texto, "
         f"{' y '.join(fines)}; para ello se le enviaron fragmentos acotados de los documentos del expediente"
+        f"{sin_respuesta}"
     )
 
 
@@ -1541,11 +1573,12 @@ def _agrupar(bitacora: list[LlamadaIA], clave) -> list[list[LlamadaIA]]:
 def _fila_llamadas(lote: list[LlamadaIA]) -> list[str]:
     b = lote[0]
     fechas = sorted(x.fecha for x in lote)
+    primera, ultima = _momento_largo(fechas[0]), _momento_largo(fechas[-1])
     return [
         b.nodo,
         f"{b.proveedor} / {b.modelo_efectivo or b.modelo_pedido}" + (f"\nFalló: {b.error}" if b.error else ""),
         str(len(lote)),
-        fechas[0] if fechas[0] == fechas[-1] else f"{fechas[0]}\na {fechas[-1]}",
+        primera if primera == ultima else f"{primera}\na {ultima}",
         b.prompt_id,
         "\n".join(dict.fromkeys(x.sha256_instrucciones for x in lote)),
     ]
@@ -1734,7 +1767,7 @@ def render_declaracion_ia(estado: dict, cfg: Config | dict, ruta: Path, hoy: dat
         d.tabla(
             [
                 ["Decidido por", c.decision.decidido_por.strip() or "no consta"],
-                ["Fecha", str(c.decision_raw.get("fecha") or "no consta")],
+                ["Fecha", _momento_largo(c.decision_raw.get("fecha")) if c.decision_raw.get("fecha") else "no consta"],
                 ["Sentido", decision_encabezado(c.decision)],
                 ["Eje de la decisión", c.decision.eje.strip() or "no consta"],
                 ["Borrador previo (sha256)", c.decision.previo_sha256 or "no consta"],

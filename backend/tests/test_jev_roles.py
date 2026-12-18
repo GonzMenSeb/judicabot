@@ -91,13 +91,15 @@ def test_peticion_respeta_max_chars_cabecera_de_la_configuracion():
 def test_etiqueta_fuera_del_catalogo_se_ignora_con_alerta():
     fake = FakeJev({"rol": {"type": "choice", "choice": "inventado", "confidence": 0.99, "probabilidades": {}}})
     ops, alertas = segunda_opinion([doc_con_texto()], fake, CFG)
-    assert ops == [] and len(alertas) == 1 and "inventado" in alertas[0]
-    assert alertas[0].startswith("1a-001 001.pdf: ")
+    assert ops == [] and alertas == [
+        "Jev propuso un rol que no existe en el catálogo en 1 de 1 documento (001.pdf); se ignora su opinión."
+    ]
 
 
 def test_producto_despacho_no_esta_en_el_catalogo_y_se_ignora():
     ops, alertas = segunda_opinion([doc_con_texto()], FakeJev(choice("producto_despacho")), CFG)
-    assert ops == [] and len(alertas) == 1 and "producto_despacho" in alertas[0]
+    assert ops == [] and len(alertas) == 1 and "no existe en el catálogo" in alertas[0]
+    assert "producto_despacho" not in alertas[0]
 
 
 @pytest.mark.parametrize(
@@ -114,7 +116,8 @@ def test_producto_despacho_no_esta_en_el_catalogo_y_se_ignora():
 )
 def test_respuesta_mal_formada_se_ignora_con_alerta_sin_excepcion(respuesta):
     ops, alertas = segunda_opinion([doc_con_texto()], FakeJev(respuesta), CFG)
-    assert ops == [] and len(alertas) == 1 and alertas[0].startswith("1a-001 001.pdf: ")
+    assert ops == [] and len(alertas) == 1 and "(001.pdf); se ignora su opinión." in alertas[0]
+    assert not any(t in alertas[0] for t in ("[", "{", "None", "'", "1a-001", "choice"))
 
 
 def test_respuesta_sin_probabilidades_se_acepta_con_dict_vacio():
@@ -127,6 +130,84 @@ def test_error_de_jev_produce_una_alerta_y_no_excepcion():
     ops, alertas = segunda_opinion([doc_con_texto()], FakeJev(_lanza(ErrorJev("429"))), CFG)
     assert ops == [] and len(alertas) == 1
     assert "Jev" in alertas[0] and "429" in alertas[0]
+
+
+def test_la_alerta_de_un_fallo_dice_la_causa_que_hacer_y_como_repetir():
+    error = ErrorJev("Jev no está disponible ahora (error 502).", enviada=True, causa="no_disponible")
+    docs = [doc_con_texto(f"1a-{i:03d}", f"{i:03d}.pdf") for i in range(1, 10)]
+    ops, alertas = segunda_opinion(docs, FakeJev(_lanza(error)), CFG)
+    assert ops == [] and alertas == [
+        "Jev no pudo dar su segunda opinión sobre 9 de 9 documentos. Jev no está disponible ahora (error 502). "
+        "Puede continuar sin esa opinión o intentarlo de nuevo más tarde. "
+        "Para repetir la consulta, use «Volver a leer el expediente»."
+    ]
+
+
+def test_una_clave_invalida_dice_donde_corregirla():
+    error = ErrorJev("La clave de Jev tiene caracteres no válidos.", reintentable=False, causa="clave_invalida")
+    _, alertas = segunda_opinion([doc_con_texto()], FakeJev(_lanza(error)), CFG)
+    assert len(alertas) == 1 and "JEV_API_KEY" in alertas[0] and "Configuración > Inteligencia artificial" in alertas[0]
+
+
+def test_si_el_usuario_sigue_sin_jev_la_alerta_lo_dice_y_no_culpa_al_servicio():
+    omitida = ErrorJev("Se siguió sin Jev por decisión del usuario.", enviada=True, reintentable=False, causa="omitida")
+    caido = ErrorJev("Jev no está disponible ahora (error 502).", enviada=True, causa="no_disponible")
+    barrera = threading.Barrier(2, timeout=5)
+
+    def responder(estado, preguntas):
+        barrera.wait()
+        raise caido if "001.pdf" in estado else omitida
+
+    docs = [doc_con_texto(f"1a-{i:03d}", f"{i:03d}.pdf") for i in range(1, 3)]
+    _, alertas = segunda_opinion(docs, FakeJev(responder), Config(jev=JevConfig(modo="sombra", concurrencia=2)))
+    assert len(alertas) == 1 and "Se siguió sin Jev por decisión del usuario." in alertas[0]
+    assert "no está disponible" not in alertas[0] and "Volver a leer el expediente" in alertas[0]
+
+
+def test_las_respuestas_inutilizables_se_agrupan_por_causa_en_una_alerta_por_causa():
+    respuestas = {
+        "001.pdf": {"rol": {"type": "choice", "choice": "inventado", "confidence": 0.99}},
+        "002.pdf": {"rol": {"type": "choice", "choice": ["otro"], "confidence": 0.99}},
+        "003.pdf": {"rol": {"type": "choice", "choice": "otro", "confidence": "0.99"}},
+        "004.pdf": {},
+        "005.pdf": choice("memorial"),
+    }
+
+    def responder(estado, preguntas):
+        return respuestas[estado.split("\n")[0].removeprefix("Nombre del archivo: ")]
+
+    docs = [doc_con_texto(f"1a-{i:03d}", f"{i:03d}.pdf") for i in range(1, 6)]
+    ops, alertas = segunda_opinion(docs, FakeJev(responder), CFG)
+    assert [o.doc_id for o in ops] == ["1a-005"]
+    assert alertas == [
+        "Jev no respondió la pregunta sobre el rol en 1 de 5 documentos (004.pdf); se ignora su opinión.",
+        "Jev propuso un rol que no existe en el catálogo en 2 de 5 documentos (001.pdf, 002.pdf); se ignora su opinión.",
+        "Jev no dio una confianza válida para el rol propuesto en 1 de 5 documentos (003.pdf); se ignora su opinión.",
+    ]
+
+
+def test_nueve_respuestas_inutilizables_dejan_una_sola_alerta_sin_nombres_internos():
+    fake = FakeJev({"rol": {"type": "choice", "choice": "inventado", "confidence": 0.99}})
+    docs = [doc_con_texto(f"1a-{i:03d}", f"{i:03d}.pdf") for i in range(1, 10)]
+    _, alertas = segunda_opinion(docs, fake, CFG)
+    assert alertas == ["Jev propuso un rol que no existe en el catálogo en 9 de 9 documentos; se ignora su opinión."]
+
+
+def test_los_reintentos_enviados_quedan_en_las_llamadas():
+    estados = iter([ErrorJev("Jev no está disponible ahora (error 500).", enviada=True, causa="no_disponible")])
+
+    class Reintenta:
+        def preguntar(self, estado, preguntas, modelo):
+            from tutela2.jev import RespuestaJev
+
+            previo = next(estados, None)
+            return RespuestaJev("jev-fake", choice("memorial"), 1, 1, fallos_previos=[previo] if previo else [])
+
+    llamadas: list[dict] = []
+    ops, alertas = segunda_opinion([doc_con_texto()], Reintenta(), CFG, llamadas=llamadas)
+    assert len(ops) == 1 and alertas == []
+    assert [(l["intento"], l["error"]) for l in llamadas] == [(1, "Jev no está disponible ahora (error 500)."), (2, None)]
+    assert ops[0].llamada is llamadas[-1]
 
 
 def test_varios_documentos_con_jev_caido_dejan_una_sola_alerta():
@@ -272,7 +353,8 @@ def test_excepcion_inesperada_del_cliente_produce_una_alerta_sin_su_mensaje(erro
     docs = [doc_con_texto(f"1a-{i:03d}", f"{i:03d}.pdf") for i in range(1, 4)]
     ops, alertas = segunda_opinion(docs, FakeJev(_lanza(error)), Config(jev=JevConfig(modo="sombra", concurrencia=1)))
     assert ops == [] and len(alertas) == 1
-    assert type(error).__name__ in alertas[0] and "SECRETO" not in alertas[0] and "3 de 3" in alertas[0]
+    assert "Ocurrió un error inesperado" in alertas[0] and "3 de 3" in alertas[0]
+    assert type(error).__name__ not in alertas[0] and "SECRETO" not in alertas[0]
 
 
 def test_llamadas_incluye_las_respuestas_descartadas():
@@ -280,9 +362,31 @@ def test_llamadas_incluye_las_respuestas_descartadas():
     llamadas: list[dict] = []
     docs = [doc_con_texto(f"1a-{i:03d}", f"{i:03d}.pdf") for i in range(1, 4)]
     ops, alertas = segunda_opinion(docs, fake, CFG, llamadas=llamadas)
-    assert ops == [] and len(alertas) == 3 and len(fake.llamadas) == 3
-    assert len(llamadas) == 3 and all(c["proveedor"] == "jev" and c["nodo"] == "roles" and c["error"] is None for c in llamadas)
+    assert ops == [] and len(alertas) == 1 and len(fake.llamadas) == 3
+    assert len(llamadas) == 3 and all(c["proveedor"] == "jev" and c["nodo"] == "roles" for c in llamadas)
+    assert {c["error"] for c in llamadas} == {"Jev propuso un rol que no existe en el catálogo; se ignoró su opinión."}
+    assert all(c["sha256_entrada"] and c["sha256_salida"] and c["modelo_efectivo"] == "jev-fake" for c in llamadas)
     assert all(TEXTO not in json.dumps(c) for c in llamadas)
+
+
+@pytest.mark.parametrize(
+    "respuesta, motivo",
+    [
+        ({}, "Jev no respondió la pregunta sobre el rol"),
+        ({"rol": {"type": "choice", "choice": "otro", "confidence": "0.99"}}, "Jev no dio una confianza válida para el rol propuesto"),
+        ({"rol": {"type": "choice", "choice": ["otro"], "confidence": 0.9}}, "Jev propuso un rol que no existe en el catálogo"),
+    ],
+)
+def test_toda_respuesta_descartada_queda_como_llamada_sin_respuesta_utilizable(respuesta, motivo):
+    llamadas: list[dict] = []
+    ops, _ = segunda_opinion([doc_con_texto()], FakeJev(respuesta), CFG, llamadas=llamadas)
+    assert ops == [] and [c["error"] for c in llamadas] == [f"{motivo}; se ignoró su opinión."]
+
+
+def test_una_respuesta_utilizable_no_queda_con_error():
+    llamadas: list[dict] = []
+    segunda_opinion([doc_con_texto()], FakeJev(choice("memorial")), CFG, llamadas=llamadas)
+    assert [c["error"] for c in llamadas] == [None]
 
 
 def test_llamadas_incluye_las_exitosas_en_el_orden_de_los_documentos():

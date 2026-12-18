@@ -1502,6 +1502,10 @@
             "title": "Jev Key",
             "type": "boolean"
           },
+          "jev_key_invalida": {
+            "title": "Jev Key Invalida",
+            "type": "boolean"
+          },
           "modelo": {
             "title": "Modelo",
             "type": "string"
@@ -1534,6 +1538,7 @@
           "api_key",
           "gemini_key",
           "jev_key",
+          "jev_key_invalida",
           "modelo",
           "modelos",
           "modelos_gemini",
@@ -2013,6 +2018,10 @@
             "title": "Jev Key",
             "type": "boolean"
           },
+          "jev_key_invalida": {
+            "title": "Jev Key Invalida",
+            "type": "boolean"
+          },
           "max_retries": {
             "title": "Max Retries",
             "type": "integer"
@@ -2079,6 +2088,7 @@
           "api_key",
           "gemini_key",
           "jev_key",
+          "jev_key_invalida",
           "jev",
           "effort",
           "max_tokens",
@@ -2533,7 +2543,7 @@
             "anyOf": [
               {
                 "maximum": 64000.0,
-                "minimum": 1.0,
+                "minimum": 4000.0,
                 "type": "integer"
               },
               {
@@ -4660,6 +4670,9 @@
               }
             },
             "description": "Successful Response"
+          },
+          "503": {
+            "description": "La carpeta de caché no se puede escribir y no hay una copia vigente del dataset."
           }
         },
         "summary": "Estado Dataset"
@@ -4689,6 +4702,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "description": "La carpeta de caché no se puede escribir o no hay espacio para guardar el dataset."
           }
         },
         "summary": "Subir Dataset"
@@ -5059,6 +5075,55 @@
         "summary": "Eventos Job"
       }
     },
+    "/api/jobs/{job_id}/omitir-jev": {
+      "post": {
+        "operationId": "omitir_jev_api_jobs__job_id__omitir_jev_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "boolean"
+                  },
+                  "title": "Response Omitir Jev Api Jobs  Job Id  Omitir Jev Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Job no encontrado."
+          },
+          "409": {
+            "description": "La ejecución ya terminó."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Omitir Jev"
+      }
+    },
     "/api/modelo": {
       "post": {
         "operationId": "elegir_modelo_api_modelo_post",
@@ -5181,6 +5246,9 @@
               }
             },
             "description": "Successful Response"
+          },
+          "503": {
+            "description": "La carpeta de casos (CASOS_DIR) no se puede escribir; el detalle va en `almacenamiento`."
           }
         },
         "summary": "Healthz"

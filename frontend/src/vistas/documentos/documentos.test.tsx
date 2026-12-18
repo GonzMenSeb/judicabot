@@ -17,6 +17,7 @@ type Salida = { estado: number; cuerpo: unknown };
 type Manejador = (cuerpo: unknown) => Salida;
 
 const ok = (cuerpo: unknown): Salida => ({ estado: 200, cuerpo });
+const cuerpoDe = (llamadas: Llamada[], ruta = "/api/casos/c1/run") => llamadas.filter((l) => l.metodo === "POST" && l.ruta === ruta).map((l) => l.cuerpo);
 const fallo = (estado: number, detail: string): Salida => ({ estado, cuerpo: { detail } });
 
 function instalar(rutas: Record<string, Manejador>) {
@@ -114,6 +115,7 @@ const servidor: EstadoServidor = {
   api_key: true,
   gemini_key: false,
   jev_key: false,
+  jev_key_invalida: false,
   modelo: "claude-sonnet-5-5",
   modelos: ["claude-sonnet-5-5"],
   modelos_gemini: ["gemini-4-argon"],
@@ -157,6 +159,101 @@ describe("Documentos", () => {
     fireEvent.click(screen.getByRole("button", { name: /Evidencia de 001\.pdf/ }));
     expect(screen.getByText("Evidencia del documento 1")).toBeTruthy();
     expect(screen.getByRole("button", { name: /Evidencia de 001\.pdf/ }).getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("una opinión de Jev por debajo del umbral no se resalta como discrepancia ni ofrece aceptarla", async () => {
+    base(
+      estadoRevision(
+        ingesta([
+          doc(1, "escrito_tutela", { jev_confianza: 0.98 }),
+          doc(2, "otro", { jev_rol: "anexo", jev_confianza: 0.97 }),
+          doc(3, "otro", { jev_rol: "memorial", jev_confianza: 0.5 }),
+        ]),
+      ),
+    );
+    render(<Documentos caso="c1" />);
+
+    await screen.findByLabelText("Rol de 003.pdf");
+    const alta = (await screen.findByLabelText("Rol de 002.pdf")).closest(".docs-fila")!.querySelector(".docs-jev")!;
+    expect(alta.className).toContain("discrepa");
+    expect(within(alta as HTMLElement).getByRole("button", { name: /Aceptar Anexo como rol de 002\.pdf/ })).toBeTruthy();
+
+    const baja = screen.getByLabelText("Rol de 003.pdf").closest(".docs-fila")!.querySelector(".docs-jev")! as HTMLElement;
+    expect(baja.className).toContain("bajo");
+    expect(baja.className).not.toContain("discrepa");
+    expect(baja.textContent).toMatch(/Jev sugiere Memorial, 50\s%\sde confianza/);
+    expect(baja.textContent).toContain("Por debajo del umbral: Jev no actúa y esta opinión se ignora.");
+    expect(within(baja).queryByRole("button")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Aceptar Memorial/ })).toBeNull();
+    expect((screen.getByLabelText("Rol de 003.pdf") as HTMLSelectElement).value).toBe("otro");
+  });
+
+  it("una opinión de Jev sin umbral guardado (casos anteriores) se sigue tratando como discrepancia", async () => {
+    base(estadoRevision(ingesta([doc(1, "otro", { jev_rol: "memorial", jev_confianza: 0.5, jev_umbral: null })])));
+    render(<Documentos caso="c1" />);
+
+    expect(await screen.findByRole("button", { name: /Aceptar Memorial como rol de 001\.pdf/ })).toBeTruthy();
+  });
+
+  it("ofrece volver a leer el expediente y, al confirmar, lanza «nuevo» sin descartar", async () => {
+    let leido = false;
+    const llamadas = base(estadoRevision(), {
+      "GET /api/casos/c1/estado": () => ok(leido ? estadoRevision() : estadoRevision()),
+      "POST /api/casos/c1/run": () => ok({ job_id: "j8" }),
+      "GET /api/jobs/j8": () => {
+        leido = true;
+        return ok({ id: "j8", caso: "c1", cmd: "nuevo", estado: "terminado", error: null, resultado: { ok: true } });
+      },
+    });
+    render(<Documentos caso="c1" />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Volver a leer el expediente" }));
+    const dialogo = (await screen.findByRole("heading", { name: "¿Volver a leer el expediente?" })).closest("dialog") as HTMLElement;
+    expect(within(dialogo).getByText(/Se conservan los roles que usted fijó y guardó/)).toBeTruthy();
+    expect(within(dialogo).queryByText(/Los cambios sin guardar/)).toBeNull();
+    expect(cuerpoDe(llamadas)).toEqual([]);
+
+    fireEvent.click(within(dialogo).getByRole("button", { name: "Volver a leer" }));
+    await waitFor(() => expect(leido).toBe(true));
+    expect(cuerpoDe(llamadas)).toEqual([{ cmd: "nuevo" }]);
+    expect(await screen.findByLabelText("Rol de 001.pdf")).toBeTruthy();
+  });
+
+  it("al volver a leer avisa de los cambios sin guardar y los descarta al terminar", async () => {
+    base(estadoRevision(), {
+      "POST /api/casos/c1/run": () => ok({ job_id: "j8" }),
+      "GET /api/jobs/j8": () => ok({ id: "j8", caso: "c1", cmd: "nuevo", estado: "terminado", error: null, resultado: { ok: true } }),
+    });
+    render(<Documentos caso="c1" />);
+
+    await screen.findByLabelText("Rol de 004.pdf");
+    fireEvent.click(screen.getByRole("button", { name: /Aceptar Memorial como rol de 004\.pdf/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Volver a leer el expediente" }));
+    const dialogo = (await screen.findByRole("heading", { name: "¿Volver a leer el expediente?" })).closest("dialog") as HTMLElement;
+    expect(within(dialogo).getByText(/Los cambios sin guardar de esta pantalla \(1 rol cambiado\) se pierden\./)).toBeTruthy();
+
+    fireEvent.click(within(dialogo).getByRole("button", { name: "Volver a leer" }));
+    await waitFor(() => expect((screen.getByLabelText("Rol de 004.pdf") as HTMLSelectElement).value).toBe("otro"));
+    expect(screen.queryByText(/rol cambiado/)).toBeNull();
+  });
+
+  it("cancelar el diálogo de volver a leer no envía nada", async () => {
+    const llamadas = base(estadoRevision());
+    render(<Documentos caso="c1" />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Volver a leer el expediente" }));
+    const dialogo = (await screen.findByRole("heading", { name: "¿Volver a leer el expediente?" })).closest("dialog") as HTMLElement;
+    fireEvent.click(within(dialogo).getByRole("button", { name: "Cancelar" }));
+    await waitFor(() => expect(dialogo.hasAttribute("open")).toBe(false));
+    expect(llamadas.filter((l) => l.metodo === "POST")).toEqual([]);
+  });
+
+  it("no ofrece volver a leer si la redacción ya inició", async () => {
+    base({ ...estadoRevision(), estado: "esperando_decision" });
+    render(<Documentos caso="c1" />);
+
+    await screen.findByLabelText("Rol de 001.pdf");
+    expect(screen.queryByRole("button", { name: "Volver a leer el expediente" })).toBeNull();
   });
 
   it("indica Reglas del código cuando Jev no opinó y muestra faltantes y esperados", async () => {
@@ -452,7 +549,6 @@ describe("Documentos", () => {
     "Este caso ya tiene el borrador, la decisión del juez y el fallo con sus documentos. Volver a procesar los documentos los descarta; antes se guarda una copia del caso en la papelera, donde se puede recuperar durante 30 días.";
   const conflictoDescarte = (mensaje = MENSAJE_NUEVO): Salida => ({ estado: 409, cuerpo: { detail: { codigo: "trabajo_previo", mensaje, trabajo: TRABAJO } } });
   const terminado = (): EstadoCaso => ({ ...estadoRevision(), estado: "terminado", salidas: ["trabajo/previo.docx"], ingesta: ingesta(DOCS) });
-  const cuerpoDe = (llamadas: Llamada[], ruta = "/api/casos/c1/run") => llamadas.filter((l) => l.metodo === "POST" && l.ruta === ruta).map((l) => l.cuerpo);
 
   it("si procesar responde 409 por trabajo previo, recarga y pide confirmar antes de descartar", async () => {
     let avanzo = false;
@@ -1667,6 +1763,82 @@ describe("Progreso de la lectura", () => {
     expect(screen.getByText("OCR: 1 documento escaneado, 5 páginas por leer.")).toBeTruthy();
     expect(screen.getByText("OCR: 02.pdf, página 1 de 5.")).toBeTruthy();
     expect(screen.getByText("Segunda opinión de Jev (modo sombra): 2 consultas.")).toBeTruthy();
+  });
+
+  it("mientras se espera a Jev avisa y ofrece seguir sin él; al responder el aviso desaparece", async () => {
+    await montarProgreso();
+    emitir("evento", evento(1, "Se leen 2 archivos.", { datos: { archivos: 2 } }));
+    expect(screen.queryByRole("button", { name: "Seguir sin Jev" })).toBeNull();
+
+    emitir(
+      "evento",
+      evento(2, "Consultando la segunda opinión de Jev sobre 2 documentos (espera máxima de 60 s por consulta; puede seguir sin Jev).", {
+        tipo: "verifica",
+        datos: { jev: "consultando", documentos: 2, timeout_s: 60 },
+      }),
+    );
+    expect(screen.getByText("Esperando la segunda opinión de Jev")).toBeTruthy();
+    expect(screen.getByText(/Se espera su respuesta hasta 60 s por consulta/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Seguir sin Jev" })).toBeTruthy();
+
+    emitir("evento", evento(3, "Segunda opinión de Jev (modo sombra): 2 consultas.", { tipo: "verifica", datos: { jev: "listo" } }));
+    expect(screen.queryByRole("button", { name: "Seguir sin Jev" })).toBeNull();
+    expect(screen.queryByText("Esperando la segunda opinión de Jev")).toBeNull();
+  });
+
+  it("«Seguir sin Jev» avisa al servidor y espera el evento que lo confirma", async () => {
+    const { llamadas } = await montarProgreso();
+    llamadas.length = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (ruta: string, init?: RequestInit) => {
+        llamadas.push({ metodo: init?.method ?? "GET", ruta, cuerpo: undefined });
+        return { ok: true, status: 200, json: async () => ({ omitida: true }) };
+      }),
+    );
+    emitir("evento", evento(1, "Consultando la segunda opinión de Jev.", { tipo: "verifica", datos: { jev: "consultando", timeout_s: 30 } }));
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Seguir sin Jev" }));
+    });
+    expect(llamadas).toEqual([{ metodo: "POST", ruta: "/api/jobs/j1/omitir-jev", cuerpo: undefined }]);
+    expect((screen.getByRole("button", { name: "Seguir sin Jev" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText(/Se cancela la espera; la lectura sigue sin la opinión de Jev/)).toBeTruthy();
+
+    emitir("evento", evento(2, "Se sigue sin la segunda opinión de Jev por decisión del usuario.", { etapa: "sistema", tipo: "sistema", datos: { jev: "omitido" } }));
+    expect(screen.queryByRole("button", { name: "Seguir sin Jev" })).toBeNull();
+  });
+
+  it("si el trabajo ya terminó al pulsar «Seguir sin Jev» no muestra un error", async () => {
+    await montarProgreso();
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 409, json: async () => ({ detail: "La ejecución ya terminó." }) })));
+    emitir("evento", evento(1, "Consultando la segunda opinión de Jev.", { tipo: "verifica", datos: { jev: "consultando" } }));
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Seguir sin Jev" }));
+    });
+    expect(toasts.value).toEqual([]);
+  });
+
+  it("si no se pudo avisar al servidor, lo dice y deja volver a intentarlo", async () => {
+    await montarProgreso();
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 500, json: async () => ({ detail: "boom" }) })));
+    emitir("evento", evento(1, "Consultando la segunda opinión de Jev.", { tipo: "verifica", datos: { jev: "consultando" } }));
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Seguir sin Jev" }));
+    });
+    await avanzar(0);
+    expect(toasts.value.map((t) => t.texto)).toEqual(["boom"]);
+    expect((screen.getByRole("button", { name: "Seguir sin Jev" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("al terminar el trabajo el aviso de Jev no queda colgado", async () => {
+    await montarProgreso();
+    emitir("evento", evento(1, "Consultando la segunda opinión de Jev.", { tipo: "verifica", datos: { jev: "consultando" } }));
+    expect(screen.getByRole("button", { name: "Seguir sin Jev" })).toBeTruthy();
+    emitir("fin", { estado: "error", error: "boom" });
+    expect(screen.queryByRole("button", { name: "Seguir sin Jev" })).toBeNull();
   });
 
   it("al terminar no muestra bloques de final ni consulta el estado del caso", async () => {

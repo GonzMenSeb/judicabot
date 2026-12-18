@@ -8,6 +8,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from tutela2 import almacenamiento
 from tutela2.models import limpiar_control
 
 log = logging.getLogger("tutela2")
@@ -26,6 +27,8 @@ RAZONAMIENTOS_GEMINI = {
 }
 RAZONAMIENTO_GEMINI = "high"
 RESPALDO_CLIENTE = {"claude-haiku-5-5": "claude-sonnet-5-5"}
+TOKENS_MIN = 4000
+TOKENS_MAX = 64000
 VARIABLE_MODELOS_PERMITIDOS = "TUTELA2_MODELOS_PERMITIDOS"
 VARIABLE_CACHE = "TUTELA2_CACHE_DIR"
 VARIABLE_CONSULTA_VIGENCIA = "TUTELA2_CONSULTA_VIGENCIA"
@@ -179,10 +182,21 @@ class Config(BaseModel):
                 return effort
         return RAZONAMIENTO_GEMINI if RAZONAMIENTO_GEMINI in admitidos else admitidos[-1]
 
+    def cache_dir_path(self) -> Path:
+        """TUTELA2_CACHE_DIR, si está definida y no vacía, manda sobre cache_dir (los config.json de caso ya guardan el valor por defecto).
+
+        No crea la carpeta: sirve para leer de la caché sin exigir que se pueda escribir en ella."""
+        return Path(os.environ.get(VARIABLE_CACHE, "").strip() or self.cache_dir).expanduser()
+
     def cache_path(self) -> Path:
-        """TUTELA2_CACHE_DIR, si está definida y no vacía, manda sobre cache_dir (los config.json de caso ya guardan el valor por defecto)."""
-        p = Path(os.environ.get(VARIABLE_CACHE, "").strip() or self.cache_dir).expanduser()
-        p.mkdir(parents=True, exist_ok=True)
+        """``cache_dir_path`` ya creada; si no se puede crear, ``ErrorAlmacenamiento`` con el motivo y la variable a revisar."""
+        p = self.cache_dir_path()
+        try:
+            p.mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            origen = VARIABLE_CACHE if os.environ.get(VARIABLE_CACHE, "").strip() else "cache_dir"
+            motivo = almacenamiento.describir(e, p) or f"No se pudo crear la carpeta de caché {p} ({e.strerror or e})."
+            raise almacenamiento.ErrorAlmacenamiento(f"{motivo} Revise {origen}.") from e
         return p
 
 

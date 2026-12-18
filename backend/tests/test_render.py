@@ -16,7 +16,7 @@ from docx.table import Table
 from docx.text.paragraph import Paragraph
 
 from tutela2 import formulas, render, termino
-from tutela2.config import Config, LLMConfig
+from tutela2.config import Config, JevConfig, LLMConfig
 from tutela2.jev import ErrorJev, RespuestaJev, llamada_fallida, llamada_ia
 from tutela2.models import (
     AperturaLLM,
@@ -181,7 +181,7 @@ def construir_estado(compulsa: bool = True) -> dict:
     bitacora = LlamadaIA(
         nodo="apertura", intento=1, proveedor="anthropic", modelo_pedido="claude-opus-5-5",
         modelo_efectivo="claude-opus-5-5", prompt_id="apertura@v1", sha256_instrucciones="a" * 64,
-        sha256_entrada="b" * 64, sha256_salida="c" * 64, fecha="2026-10-19T10:00:00",
+        sha256_entrada="b" * 64, sha256_salida="c" * 64, fecha="2026-10-19T15:00:00+00:00",
         tokens_entrada=1000, tokens_salida=500,
     )
     return {
@@ -1080,7 +1080,8 @@ def test_declaracion_ia(tmp_path, compulsa):
     assert "artículo 10 del Acuerdo PCSJA24-12243" in plano
     assert "Herramienta | Judicabot, versión" in plano and "tutela2" not in plano
     assert "anthropic / claude-opus-5-5" in plano
-    assert "apertura@v1" in plano and "a" * 64 in plano and "2026-10-19T10:00:00" in plano
+    assert "apertura@v1" in plano and "a" * 64 in plano and "19 de octubre de 2026, 10:00 a. m." in plano
+    assert "T15:00:00" not in plano and "+00:00" not in plano
     assert "ANTECEDENTES DEL CASO | IA |" in plano
     assert "CASO CONCRETO | IA |" in plano
     assert "RESUELVE | humano + plantilla + IA |" in plano
@@ -1090,7 +1091,7 @@ def test_declaracion_ia(tmp_path, compulsa):
     assert "Instrucciones del mensaje (sin documentos):" in plano
     assert ("OTRAS DETERMINACIONES | plantilla |" in plano) is compulsa
     assert "Decidido por | Juez Ejemplo" in texto
-    assert "Fecha | 2026-10-20" in texto
+    assert "Fecha | 20 de octubre de 2026" in texto
     assert "Sentido | REVOCA" in texto
     assert "Eje de la decisión | El eje de la decisión de ejemplo." in texto
 
@@ -1269,12 +1270,12 @@ def test_resumen_citas_una_rechazada(tmp_path, estado):
     assert "1 rechazada." in "\n".join(lineas(ruta))
 
 
-def _estado_con_fallo(tmp_path):
+def _estado_con_fallo(tmp_path, **extra):
     from tutela2 import fallos
 
-    fallos.registrar(tmp_path, {"nodo": "caso_concreto", "fecha": "2026-11-02T10:00:00+00:00", "proveedor": "anthropic",
+    fallos.registrar(tmp_path, {"nodo": "caso_concreto", "fecha": "2026-11-18T01:30:00+00:00", "proveedor": "anthropic",
                                 "modelo_pedido": "modelo-x", "prompt_id": "p", "sha256_entrada": "e" * 64,
-                                "tipo_error": "ErrorLLM", "error": "respuesta truncada de ejemplo"})
+                                "tipo_error": "ErrorLLM", "error": "respuesta truncada de ejemplo", **extra})
     return {**construir_estado(), "caso_dir": str(tmp_path)}
 
 
@@ -1283,7 +1284,43 @@ def test_informe_y_declaracion_listan_llamadas_fallidas(tmp_path):
     informe = "\n".join(lineas(render.render_informe(estado, Config(), tmp_path / "i.docx")))
     declaracion = "\n".join(lineas(render.render_declaracion_ia(estado, Config(), tmp_path / "d.docx", hoy=HOY)))
     for plano in (informe, declaracion):
-        assert "caso_concreto" in plano and "respuesta truncada de ejemplo" in plano and "modelo-x" in plano
+        assert "caso_concreto" in plano and "modelo-x" in plano
+        assert "17 de noviembre de 2026, 8:30 p. m." in plano and "2026-11-18" not in plano and "+00:00" not in plano
+        assert "falló por un motivo no previsto" in plano
+    assert "respuesta truncada de ejemplo" in informe and "ErrorLLM" in informe
+    assert "respuesta truncada de ejemplo" not in declaracion and "ErrorLLM" not in declaracion
+
+
+def test_la_declaracion_traduce_el_error_del_proveedor_y_no_imprime_su_texto_tecnico(tmp_path):
+    crudo = "Error del proveedor (OverloadedError): Error code: 529 - {'type': 'error', 'error': {'type': 'overloaded_error'}}"
+    estado = _estado_con_fallo(tmp_path, error=crudo)
+    informe = "\n".join(lineas(render.render_informe(estado, Config(), tmp_path / "i.docx")))
+    declaracion = "\n".join(lineas(render.render_declaracion_ia(estado, Config(), tmp_path / "d.docx", hoy=HOY)))
+    assert "El servicio de Anthropic no responde o está saturado." in declaracion
+    assert "overloaded_error" not in declaracion and "OverloadedError" not in declaracion and "{'type'" not in declaracion
+    assert "El servicio de Anthropic no responde o está saturado." in informe and "overloaded_error" in informe
+
+
+def test_la_declaracion_usa_la_familia_guardada_y_el_detalle_solo_va_al_informe(tmp_path):
+    estado = _estado_con_fallo(
+        tmp_path,
+        familia="tokens",
+        max_tokens=64000,
+        error="La respuesta se cortó por el límite de salida (64.000 tokens). Baje el esfuerzo de razonamiento.",
+        detalle="La respuesta se cortó por el límite de tokens (64000) (stop_reason=max_tokens).",
+    )
+    informe = "\n".join(lineas(render.render_informe(estado, Config(), tmp_path / "i.docx")))
+    declaracion = "\n".join(lineas(render.render_declaracion_ia(estado, Config(), tmp_path / "d.docx", hoy=HOY)))
+    assert "La respuesta se cortó por el límite de salida (64.000 tokens)." in declaracion
+    assert "Baje el esfuerzo" not in declaracion and "stop_reason" not in declaracion
+    assert "stop_reason=max_tokens" in informe
+
+
+def test_la_decision_humana_de_la_declaracion_va_en_hora_de_colombia(tmp_path):
+    estado = construir_estado()
+    estado["decisiones"][1]["fecha"] = "2026-11-18T01:40:00+00:00"
+    texto = lineas(render.render_declaracion_ia(estado, Config(), tmp_path / "d.docx", hoy=HOY))
+    assert "Fecha | 17 de noviembre de 2026, 8:40 p. m." in texto
 
 
 def _llamada(modelo_pedido: str, modelo_efectivo: str | None, intento: int = 1) -> dict:
@@ -1406,11 +1443,62 @@ def test_declaracion_marca_la_llamada_fallida_de_jev(tmp_path):
     assert "Empresa proveedora | Anthropic PBC; TypeSafe AI" in plano
 
 
-def test_declaracion_lista_el_alias_de_jev_solo_si_no_hay_modelo_efectivo(tmp_path):
+def test_declaracion_con_consultas_a_jev_sin_respuesta_utilizable_nombra_a_typesafe_sin_texto_tecnico(tmp_path):
+    estado = construir_estado()
+    error = ErrorJev("La respuesta de Jev no se pudo leer.", enviada=True, causa="ilegible")
+    estado["bitacora"] = [llamada_fallida("roles", "texto del expediente", {"p": {}}, "jev-latest", error) for _ in range(2)]
+    estado["bitacora"].append(llamada_fallida("metadatos", "e", {"p": {}}, "jev-latest", error))
+    plano = "\n".join(lineas(render.render_declaracion_ia(estado, Config(), tmp_path / "d.docx", hoy=HOY)))
+    assert "TypeSafe AI (Jev), un modelo de decisión que no genera texto" in plano
+    assert "como segunda opinión sobre el rol de cada documento del expediente" in plano
+    assert "para verificar el sentido de la decisión de primera instancia y el rol del impugnante" in plano
+    assert "fragmentos acotados de los documentos del expediente (consultas sin respuesta utilizable: 3 de 3)" in plano
+    assert "Empresa proveedora | TypeSafe AI" in plano and "Modelos usados | sin respuesta utilizable" in plano
+    assert "Falló: La respuesta de Jev no se pudo leer." in plano
+    assert "<html" not in plano and "IncompleteRead" not in plano and "texto del expediente" not in plano
+
+
+def test_declaracion_con_jev_parcial_cuenta_solo_las_consultas_fallidas(tmp_path):
+    estado = construir_estado()
+    error = ErrorJev("Jev no está disponible ahora (error 502).", enviada=True, causa="no_disponible")
+    estado["bitacora"].append(_llamada_jev("roles"))
+    estado["bitacora"].append(llamada_fallida("roles", "e", {"p": {}}, "jev-latest", error))
+    plano = "\n".join(lineas(render.render_declaracion_ia(estado, Config(), tmp_path / "d.docx", hoy=HOY)))
+    assert "(consultas sin respuesta utilizable: 1 de 2)" in plano
+    assert "TypeSafe AI: jev-1.14.0" in plano and "jev-latest" not in plano.split("Modelos usados")[1].splitlines()[0]
+
+
+def test_declaracion_cuenta_como_sin_respuesta_utilizable_las_respuestas_que_se_descartaron(tmp_path):
+    from tutela2.jev import FakeJev
+    from tutela2.jev_roles import segunda_opinion
+    from tutela2.models import Doc, Pagina
+
+    docs = [
+        Doc(doc_id=f"1a-00{i}", ruta=f"00{i}.pdf", nombre=f"00{i}.pdf", instancia="1a", rol="otro", sha256=str(i), paginas=[Pagina(n=1, texto=f"Texto {i}")])
+        for i in range(1, 4)
+    ]
+    llamadas: list[dict] = []
+    segunda_opinion(docs, FakeJev({"rol": {"type": "choice", "choice": "inventado", "confidence": 0.99}}), Config(jev=JevConfig(modo="sombra")), llamadas=llamadas)
+    estado = construir_estado()
+    estado["bitacora"] = [*llamadas, llamada_fallida("roles", "e", {"p": {}}, "jev-latest", ErrorJev("Jev no está disponible ahora (error 502).", enviada=True))]
+    plano = "\n".join(lineas(render.render_declaracion_ia(estado, Config(), tmp_path / "d.docx", hoy=HOY)))
+    assert "(consultas sin respuesta utilizable: 4 de 4)" in plano and "Modelos usados | sin respuesta utilizable" in plano
+    assert "Falló: Jev propuso un rol que no existe en el catálogo; se ignoró su opinión." in plano
+    assert "inventado" not in plano
+
+
+def test_declaracion_sin_consultas_fallidas_no_menciona_consultas_sin_respuesta(tmp_path):
+    estado = construir_estado()
+    estado["bitacora"].append(_llamada_jev("roles"))
+    plano = "\n".join(lineas(render.render_declaracion_ia(estado, Config(), tmp_path / "d.docx", hoy=HOY)))
+    assert "sin respuesta utilizable" not in plano
+
+
+def test_declaracion_lista_el_alias_de_jev_solo_si_hay_una_respuesta_con_modelo(tmp_path):
     estado = construir_estado()
     estado["bitacora"] = [llamada_fallida("roles", "e", {"p": {}}, "jev-latest", ErrorJev("boom", enviada=True))]
     plano = "\n".join(lineas(render.render_declaracion_ia(estado, Config(), tmp_path / "d.docx", hoy=HOY)))
-    assert "Modelos usados | jev-latest" in plano
+    assert "Modelos usados | sin respuesta utilizable" in plano and "Modelos usados | jev-latest" not in plano
     estado["bitacora"].append(_llamada_jev("roles"))
     plano = "\n".join(lineas(render.render_declaracion_ia(estado, Config(), tmp_path / "d2.docx", hoy=HOY)))
     assert "Modelos usados | jev-1.14.0" in plano and "Modelos usados | jev-latest" not in plano
@@ -1472,11 +1560,11 @@ def test_declaracion_no_mezcla_las_llamadas_fallidas_con_las_exitosas(tmp_path):
 def test_declaracion_conserva_fecha_y_huellas_de_las_llamadas_agrupadas(tmp_path):
     estado = construir_estado()
     estado["bitacora"] = [
-        {**_llamada("claude-sonnet-5-5", "claude-sonnet-5-5", 1), "fecha": "2026-10-19T10:00:00"},
-        {**_llamada("claude-sonnet-5-5", "claude-sonnet-5-5", 2), "fecha": "2026-10-19T10:05:00", "sha256_instrucciones": "e" * 64},
+        {**_llamada("claude-sonnet-5-5", "claude-sonnet-5-5", 1), "fecha": "2026-10-19T15:00:00+00:00"},
+        {**_llamada("claude-sonnet-5-5", "claude-sonnet-5-5", 2), "fecha": "2026-10-19T15:05:00+00:00", "sha256_instrucciones": "e" * 64},
     ]
     (fila,) = filas_llamadas(declaracion(tmp_path, estado))
-    assert "2026-10-19T10:00:00" in fila[3] and "2026-10-19T10:05:00" in fila[3]
+    assert "19 de octubre de 2026, 10:00 a. m." in fila[3] and "19 de octubre de 2026, 10:05 a. m." in fila[3]
     assert "a" * 64 in fila[5] and "e" * 64 in fila[5]
 
 
