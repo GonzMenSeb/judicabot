@@ -4660,6 +4660,9 @@
               }
             },
             "description": "Successful Response"
+          },
+          "503": {
+            "description": "La carpeta de caché no se puede escribir y no hay una copia vigente del dataset."
           }
         },
         "summary": "Estado Dataset"
@@ -4689,6 +4692,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "description": "La carpeta de caché no se puede escribir o no hay espacio para guardar el dataset."
           }
         },
         "summary": "Subir Dataset"
@@ -5181,6 +5187,9 @@
               }
             },
             "description": "Successful Response"
+          },
+          "503": {
+            "description": "La carpeta de casos (CASOS_DIR) no se puede escribir; el detalle va en `almacenamiento`."
           }
         },
         "summary": "Healthz"

@@ -25,8 +25,58 @@ COMANDOS = (
 RAIZ_REPO = Path(__file__).resolve().parents[2]
 
 
-def _json(ruta: Path | None):
-    return json.loads(ruta.read_text(encoding="utf-8")) if ruta else None
+def _tipo_json(valor: object) -> str:
+    if valor is None:
+        return "null"
+    if isinstance(valor, list):
+        return "una lista"
+    if isinstance(valor, str):
+        return "un texto"
+    if isinstance(valor, bool):
+        return "un valor Sí/No"
+    return "un número"
+
+
+def _json(parser: argparse.ArgumentParser, ruta: Path | None, opcion: str) -> dict | None:
+    """Lee el objeto JSON de ``opcion``; con un archivo ausente, ilegible, vacío o que no es un objeto termina con exit 2."""
+    if ruta is None:
+        return None
+    try:
+        texto = ruta.read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError:
+        parser.error(f"{opcion}: {ruta} no está en UTF-8; guárdelo como UTF-8 (en el Bloc de notas: Guardar como > Codificación UTF-8).")
+    except FileNotFoundError:
+        parser.error(f"{opcion}: no existe el archivo {ruta}.")
+    except OSError as e:
+        parser.error(f"{opcion}: no se pudo leer {ruta} ({e.strerror or e}).")
+    if not texto.strip():
+        parser.error(f"{opcion}: {ruta} está vacío; debe contener un objeto JSON con sus campos.")
+    try:
+        valor = json.loads(texto)
+    except json.JSONDecodeError as e:
+        parser.error(f"{opcion}: {ruta} no es JSON válido (línea {e.lineno}, columna {e.colno}).")
+    if not isinstance(valor, dict):
+        parser.error(f"{opcion}: {ruta} debe contener un objeto JSON ({{...}}), no {_tipo_json(valor)}.")
+    if not valor:
+        parser.error(f"{opcion}: {ruta} contiene un objeto vacío; indique al menos un campo.")
+    return valor
+
+
+def _caso_valido(parser: argparse.ArgumentParser, comando: str, caso: Path) -> None:
+    try:
+        if not caso.exists():
+            parser.error(f"No existe la carpeta del caso: {caso}.")
+        if not caso.is_dir():
+            parser.error(f"--caso debe ser la carpeta del caso, no un archivo: {caso}.")
+        if comando == "nuevo" and not (caso / "insumos").is_dir():
+            parser.error(
+                f"La carpeta del caso no tiene insumos: no existe {caso / 'insumos'}. --caso es la carpeta del caso, y "
+                "el expediente va dentro de insumos/ (por ejemplo insumos/01PrimeraInstancia)."
+            )
+        if comando == "nuevo" and not any(f.is_file() for f in (caso / "insumos").rglob("*")):
+            print(f"Aviso: {caso / 'insumos'} está vacía; el caso quedará incompleto.", file=sys.stderr)
+    except OSError as e:
+        parser.error(f"No se puede acceder a la carpeta del caso {caso}: {e.strerror or e}.")
 
 
 def _jev_bench(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
@@ -94,12 +144,20 @@ def main(argv: list[str] | None = None) -> int:
     else:
         if args.caso is None:
             parser.error("--caso es obligatorio para este comando")
+        _caso_valido(parser, args.comando, args.caso)
         if args.comando == "decidir":
             if args.decision is None:
                 parser.error("--decision es obligatorio para decidir")
-            resultado = api.decidir(args.caso, json.loads(args.decision.read_text(encoding="utf-8")))
+            resultado = api.decidir(args.caso, _json(parser, args.decision, "--decision"))
+            if resultado.get("decision_rechazada"):
+                motivos = " ".join(dict.fromkeys((resultado.get("payload") or {}).get("errores") or []))
+                resultado = {**resultado, "ok": False, "error": f"Su decisión no se aplicó: {motivos}"}
+                print(resultado["error"], file=sys.stderr)
         elif args.comando == "revisar":
-            resultado = api.revisar(args.caso, _json(args.roles), _json(args.auto))
+            roles = _json(parser, args.roles, "--roles")
+            if roles is not None and not all(isinstance(rol, str) for rol in roles.values()):
+                parser.error("--roles: cada documento debe llevar su rol como texto, por ejemplo {\"1a-001\": \"fallo_a_quo\"}.")
+            resultado = api.revisar(args.caso, roles, _json(parser, args.auto, "--auto"))
         elif args.comando == "continuar":
             resultado = api.continuar(args.caso, forzar=args.forzar)
         elif args.comando == "iniciar":
