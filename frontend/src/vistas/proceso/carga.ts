@@ -4,7 +4,7 @@ import type { Carga, EstadoCaso, InfoJob } from "./tipos";
 
 export async function cargar(caso: string, signal: AbortSignal): Promise<Carga> {
   const estado = await api.get<EstadoCaso>(`/api/casos/${encodeURIComponent(caso)}/estado`, { signal });
-  if (!estado.job_activo && estado.tope_intentos) return { estado, jobId: null, cmd: null };
+  if (!estado.job_activo && (estado.tope_intentos || estado.correccion_descartada)) return { estado, jobId: null, cmd: null };
   const candidato = estado.job_activo ?? jobActual.peek();
   if (!candidato) return { estado, jobId: null, cmd: null };
 

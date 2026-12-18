@@ -152,6 +152,7 @@ function SinEjecucion({ caso, estado, alNuevoJob, alReintentar }: PropsSin) {
         mensaje={estado.error ?? "El proceso quedó a medias."}
         cmd={accion === "decidir" ? "decidir" : null}
         tope={Boolean(estado.tope_intentos)}
+        correccion={estado.correccion_descartable}
         proveedor={estado.proveedor_llm ?? null}
         alNuevoJob={alNuevoJob}
         alReintentar={alReintentar}

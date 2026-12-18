@@ -13,7 +13,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 from pydantic import BaseModel, ValidationError
 
-from tutela2 import apoderados, citas, eventos, expediente, fallos, formulas, ingest, lint, prompts
+from tutela2 import apoderados, citas, correcciones, eventos, expediente, fallos, formulas, ingest, lint, prompts
 from tutela2.config import Config
 from tutela2.jev import JevClient, cliente_jev
 from tutela2.jev_metadatos import verificar_apertura
@@ -585,7 +585,7 @@ def nodo_decision(state: Estado) -> dict:
     else:
         intentos["caso_concreto"] = 0
     registro = {**decision.model_dump(mode="json"), "fecha": _ahora()}
-    return {"decisiones": [registro], "intentos": intentos, "errores": []}
+    return {"decisiones": [registro], "intentos": intentos, "errores": [], "restauracion_correccion": None}
 
 
 def _reparos_con_disposicion(ap: AperturaLLM, decision: Decision) -> list[dict]:
@@ -769,7 +769,9 @@ def construir(cfg: Config, llm: LLMClient, checkpointer: Any, jev: JevClient | N
         reintentar = state.get("errores") and state.get("intentos", {}).get("consideraciones", 0) < cfg.max_intentos
         return "consideraciones" if reintentar else "decision"
 
-    def tras_decision(state: Estado) -> Literal["apertura", "consideraciones", "caso_concreto"]:
+    def tras_decision(state: Estado) -> Literal["apertura", "consideraciones", "caso_concreto", "restaurar_decision"]:
+        if state.get("restauracion_correccion"):
+            return "restaurar_decision"
         accion = _ultima_decision(state)["accion"]
         if accion == "rehacer_apertura":
             return "apertura"
@@ -788,6 +790,7 @@ def construir(cfg: Config, llm: LLMClient, checkpointer: Any, jev: JevClient | N
     g.add_node("consideraciones", lambda s: nodo_consideraciones(s, cfg, llm))
     g.add_node("verificar_consideraciones", lambda s: nodo_verificar_consideraciones(s, cfg))
     g.add_node("decision", nodo_decision)
+    g.add_node("restaurar_decision", correcciones.restaurar_archivo)
     g.add_node("caso_concreto", lambda s: nodo_caso_concreto(s, cfg, llm))
     g.add_node("validar_caso", lambda s: nodo_validar_caso(s, cfg))
     g.add_node("ensamblar", lambda s: nodo_ensamblar(s, cfg))
@@ -799,6 +802,7 @@ def construir(cfg: Config, llm: LLMClient, checkpointer: Any, jev: JevClient | N
     g.add_edge("consideraciones", "verificar_consideraciones")
     g.add_conditional_edges("verificar_consideraciones", tras_verificar)
     g.add_conditional_edges("decision", tras_decision)
+    g.add_edge("restaurar_decision", "decision")
     g.add_edge("caso_concreto", "validar_caso")
     g.add_conditional_edges("validar_caso", tras_validar_caso)
     g.add_edge("ensamblar", END)

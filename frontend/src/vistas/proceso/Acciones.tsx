@@ -37,14 +37,16 @@ interface PropsError {
   mensaje: string;
   cmd: string | null;
   tope?: boolean;
+  correccion?: string;
   proveedor?: ProveedorCaso | null;
   alNuevoJob: (jobId: string) => void;
   alReintentar: () => void;
 }
 
-export function BloqueError({ caso, mensaje, cmd, tope = false, proveedor = null, alNuevoJob, alReintentar }: PropsError) {
+export function BloqueError({ caso, mensaje, cmd, tope = false, correccion, proveedor = null, alNuevoJob, alReintentar }: PropsError) {
   const [cargando, setCargando] = useState(false);
   const [confirmando, setConfirmando] = useState(false);
+  const [confirmandoDescarte, setConfirmandoDescarte] = useState<string | null>(null);
   // Guarda si el intento que pidió la clave era forzado, para repetirlo igual al guardarla.
   const [pidiendoClave, setPidiendoClave] = useState<{ proveedor: Proveedor; forzar: boolean } | null>(null);
 
@@ -77,21 +79,38 @@ export function BloqueError({ caso, mensaje, cmd, tope = false, proveedor = null
   };
 
   const haciaDecision = cmd === "decidir";
+  const descartar = async (punto: string) => {
+    setCargando(true);
+    try {
+      await api.post(`/api/casos/${encodeURIComponent(caso)}/descartar-correccion`, { punto });
+    } catch (error) {
+      mostrarToast(error instanceof Error ? error.message : "No se pudo descartar la corrección.", { tipo: "error" });
+    } finally {
+      setCargando(false);
+      setConfirmandoDescarte(null);
+      alReintentar();
+    }
+  };
   return (
     <>
       <Aviso
-        class="tz-aviso"
+        class={correccion ? "tz-aviso tz-aviso-correccion" : "tz-aviso"}
         tipo="error"
         titulo="La ejecución se detuvo"
         acciones={
           <>
             {tope ? (
-              <Boton variante="primario" onClick={() => setConfirmando(true)}>
+              <Boton variante="primario" disabled={cargando} onClick={() => setConfirmando(true)}>
                 Reintentar de todos modos
               </Boton>
             ) : (
               <Boton variante="primario" cargando={cargando} onClick={() => void lanzar(false)}>
                 Continuar
+              </Boton>
+            )}
+            {correccion && (
+              <Boton disabled={cargando} onClick={() => setConfirmandoDescarte(correccion)}>
+                Descartar la corrección y volver al borrador anterior
               </Boton>
             )}
             {/Inteligencia artificial/.test(mensaje) && <Boton href="#/configuracion/ia">Ir a Inteligencia artificial</Boton>}
@@ -125,6 +144,25 @@ export function BloqueError({ caso, mensaje, cmd, tope = false, proveedor = null
           cobrarse. Hágalo solo si ya corrigió la causa (por ejemplo, la clave o el modelo en Inteligencia artificial) o si el proveedor ya
           se recuperó.
         </p>
+      </Dialogo>
+      <Dialogo
+        abierto={confirmandoDescarte !== null}
+        titulo="¿Descartar la corrección fallida?"
+        onCerrar={() => {
+          if (!cargando) setConfirmandoDescarte(null);
+        }}
+        acciones={
+          <>
+            <Boton onClick={() => setConfirmandoDescarte(null)} disabled={cargando}>
+              Cancelar
+            </Boton>
+            <Boton variante="primario" cargando={cargando} onClick={() => confirmandoDescarte && void descartar(confirmandoDescarte)}>
+              Descartar la corrección
+            </Boton>
+          </>
+        }
+      >
+        <p>Podrá decidir sobre el borrador anterior. Sus ediciones se conservan y no se hará otra llamada a la IA.</p>
       </Dialogo>
       <DialogoClave
         abierto={pidiendoClave !== null}

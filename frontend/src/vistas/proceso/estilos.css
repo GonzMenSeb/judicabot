@@ -10,6 +10,9 @@
 .tz-conexion[data-conexion="cerrado"] .tz-punto { background: var(--tenue-deco); }
 
 .tz-aviso { margin-bottom: 1.2rem; }
+.tz-aviso-correccion { flex-direction: column; }
+.tz-aviso-correccion .acciones { max-width: 100%; }
+.tz-aviso-correccion .acciones .btn { white-space: normal; }
 .tz-fin { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; margin-bottom: 1.2rem; padding: 1rem 1.2rem; border-radius: 10px; background: var(--ok-fondo); color: var(--ok); }
 .tz-fin b { flex: 1; min-width: 12rem; font-weight: 500; }
 
