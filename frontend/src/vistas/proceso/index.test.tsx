@@ -47,6 +47,8 @@ interface Servidor {
   jobs: Record<string, { caso: string; cmd: string }>;
   nuevoJob: string;
   runs: unknown[];
+  descartes: unknown[];
+  descarteStatus: number;
   claves: { api_key?: boolean; gemini_key?: boolean } | null;
   claveGuardada: unknown;
 }
@@ -74,6 +76,12 @@ function instalarFetch() {
       if (metodo === "POST" && ruta === "/api/casos/c1/run") {
         servidor.runs.push(JSON.parse(String(init?.body)));
         return json({ job_id: servidor.nuevoJob });
+      }
+      if (metodo === "POST" && ruta === "/api/casos/c1/descartar-correccion") {
+        servidor.descartes.push(JSON.parse(String(init?.body)));
+        if (servidor.descarteStatus !== 200) return json({ detail: "El estado del caso cambió. Recargue Proceso antes de descartar la corrección." }, servidor.descarteStatus);
+        servidor.estado = { ok: true, estado: "esperando_decision", error: null, job_activo: null, correccion_descartada: true, resumen: {} };
+        return json({ ok: true });
       }
       const job = /^\/api\/jobs\/([^/]+)$/.exec(ruta)?.[1];
       if (job) {
@@ -105,6 +113,8 @@ beforeEach(() => {
     jobs: { j1: { caso: "c1", cmd: "iniciar" } },
     nuevoJob: "j2",
     runs: [],
+    descartes: [],
+    descarteStatus: 200,
     claves: null,
     claveGuardada: null,
   };
@@ -523,6 +533,77 @@ describe("sin ejecución activa", () => {
       fireEvent.click(within(campo.closest("dialog") as HTMLElement).getByRole("button", { name: "Guardar y continuar" }));
       await waitFor(() => expect(servidor.runs).toEqual([{ cmd: "continuar", forzar: true }]));
       expect(screen.queryByText("¿Reintentar de todos modos?")).toBeNull();
+    });
+  });
+
+  describe("corrección fallida descartable", () => {
+    const conCorreccion = (extra: Record<string, unknown> = {}) => {
+      servidor.estado = {
+        ok: false,
+        estado: "error",
+        error: "El proceso quedó a medias en consideraciones.",
+        tope_intentos: false,
+        correccion_descartable: "cp-1",
+        job_activo: null,
+        resumen: {},
+        ...extra,
+      };
+    };
+    const abrirConfirmacion = async () => {
+      fireEvent.click(await screen.findByRole("button", { name: "Descartar la corrección y volver al borrador anterior" }));
+      return (await screen.findByText("¿Descartar la corrección fallida?")).closest("dialog") as HTMLElement;
+    };
+
+    it("pide confirmación, envía el punto y deja decidir sobre el borrador anterior sin lanzar la IA", async () => {
+      conCorreccion();
+      render(<Proceso caso="c1" />);
+      const dialogo = await abrirConfirmacion();
+      expect(within(dialogo).getByText(/no se hará otra llamada a la IA/)).toBeTruthy();
+      expect(servidor.descartes).toEqual([]);
+
+      fireEvent.click(within(dialogo).getByRole("button", { name: "Descartar la corrección" }));
+      await waitFor(() => expect(servidor.descartes).toEqual([{ punto: "cp-1" }]));
+      expect((await screen.findByRole("link", { name: "Ver el borrador" })).getAttribute("href")).toBe("#/segunda/c1/borrador");
+      expect(servidor.runs).toEqual([]);
+      expect(FuenteSimulada.instancias).toHaveLength(0);
+    });
+
+    it("«Cancelar» no envía nada", async () => {
+      conCorreccion();
+      render(<Proceso caso="c1" />);
+      const dialogo = await abrirConfirmacion();
+      fireEvent.click(within(dialogo).getByRole("button", { name: "Cancelar" }));
+      await waitFor(() => expect(screen.queryByText("¿Descartar la corrección fallida?")).toBeNull());
+      expect(servidor.descartes).toEqual([]);
+      expect(screen.getByRole("button", { name: "Continuar" })).toBeTruthy();
+    });
+
+    it("conserva el reintento y no ofrece descartar cuando el servidor no lo marca", async () => {
+      conCorreccion({ correccion_descartable: undefined });
+      render(<Proceso caso="c1" />);
+      expect(await screen.findByRole("button", { name: "Continuar" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Descartar la corrección y volver al borrador anterior" })).toBeNull();
+    });
+
+    it("tras descartar no vuelve a mostrar la ejecución fallida que la vista recordaba", async () => {
+      servidor.estado = { ok: true, estado: "esperando_decision", error: null, job_activo: null, correccion_descartada: true, resumen: {} };
+      servidor.jobs.j1 = { caso: "c1", cmd: "decidir" };
+      casoActual.value = "c1";
+      jobActual.value = "j1";
+      render(<Proceso caso="c1" />);
+      expect(await screen.findByRole("link", { name: "Ver el borrador" })).toBeTruthy();
+      expect(FuenteSimulada.instancias).toHaveLength(0);
+    });
+
+    it("si el servidor rechaza el descarte, avisa y recarga el estado sin tocar nada más", async () => {
+      conCorreccion();
+      servidor.descarteStatus = 409;
+      render(<Proceso caso="c1" />);
+      const dialogo = await abrirConfirmacion();
+      fireEvent.click(within(dialogo).getByRole("button", { name: "Descartar la corrección" }));
+      await waitFor(() => expect(toasts.value.map((t) => t.texto)).toEqual([expect.stringContaining("El estado del caso cambió")]));
+      expect(servidor.runs).toEqual([]);
+      expect(await screen.findByRole("button", { name: "Continuar" })).toBeTruthy();
     });
   });
 

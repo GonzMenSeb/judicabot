@@ -3,7 +3,7 @@
 
 .docs-avisos { display: grid; gap: 0.6rem; margin-bottom: 1.5rem; }
 .docs > .aviso { margin-bottom: 1rem; }
-.docs-piezas { display: flex; flex-wrap: wrap; gap: 0.3rem 1rem; margin-top: 0.15rem; font-size: 0.9rem; }
+.docs-piezas { display: flex; flex-wrap: wrap; gap: 0.3rem 1rem; margin-top: 0.15rem; font-size: 0.9rem; overflow-wrap: anywhere; }
 .docs-nota { display: block; margin-top: 0.3rem; font-size: 0.9rem; }
 .docs-alertas { margin: 0.25rem 0 0; padding-left: 1.1rem; }
 .docs-alertas li + li { margin-top: 0.2rem; }

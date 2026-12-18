@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import ast
-import hashlib
 import json
 import logging
 import shutil
@@ -17,6 +16,7 @@ from pydantic import ValidationError
 from tutela2 import config as cfgmod
 from tutela2 import ediciones as ed
 from tutela2 import (
+    correcciones,
     descarte,
     estado_apoderados,
     expediente,
@@ -89,6 +89,7 @@ def _resumen_ingesta(caso_dir: Path, ing: Ingesta) -> dict:
         "n_documentos": len(ing.documentos),
         "documentos": [_doc_resumen(ing, d) for d in ing.documentos],
         "faltantes": ing.faltantes,
+        "obligatorios_sin_texto": [d.doc_id for d in ingest.obligatorios_sin_texto(ing)],
         "esperados_faltantes": ing.esperados_faltantes,
         "alertas": ing.alertas,
         "docs_ajenos": ing.docs_ajenos,
@@ -209,6 +210,20 @@ def _leer_estado(g: Any, hilo: dict, cfg: Config, caso_dir: Path, regenerar_prev
         estado, caso_dir, ok=estado != "error", payload=payload, resumen=_resumen(valores), error=tope or error
     )
     respuesta["tope_intentos"] = tope is not None
+    if estado == "esperando_decision" and valores.get("restauracion_correccion"):
+        respuesta["correccion_descartada"] = True
+    if estado == "error":
+        if correcciones.en_restauracion(snap):
+            respuesta["correccion_descartable"] = correcciones.punto(snap)
+        else:
+            try:
+                correcciones.plan(snap, caso_dir)
+            except correcciones.NoDescartable:
+                pass
+            except Exception:
+                log.warning("No se pudo comprobar si se puede descartar la corrección de %s", caso_dir.name, exc_info=True)
+            else:
+                respuesta["correccion_descartable"] = correcciones.punto(snap)
     return respuesta
 
 
@@ -367,7 +382,7 @@ def revisar(caso_dir: str | Path, roles: dict[str, str] | None = None, auto: dic
 
 
 @resumen_caso.tras_transicion
-def iniciar(caso_dir: str | Path, descartar: bool = False) -> dict:
+def iniciar(caso_dir: str | Path, descartar: bool = False, confirmar_sin_texto: list[str] | None = None) -> dict:
     caso_dir = Path(caso_dir).resolve()
     try:
         # Se calcula antes y, si hay trabajo huérfano, no se llama a _hilo_vigente: con un hilo vacío lo borra y se lleva
@@ -390,6 +405,8 @@ def iniciar(caso_dir: str | Path, descartar: bool = False) -> dict:
             )
         if perdido and not descartar:
             return _rechazo_descarte(caso_dir, perdido, "iniciar")
+        if aviso := ingest.aviso_sin_texto(ing, confirmar_sin_texto):
+            return _respuesta("revision", caso_dir, ok=False, resumen=_resumen_ingesta(caso_dir, ing), error=aviso)
         cfg = cfgmod.cargar(caso_dir)
         cliente = llm.cliente_para(cfg)
         respaldo = None
@@ -482,17 +499,27 @@ def decidir(caso_dir: str | Path, decision: dict) -> dict:
                     return _respuesta(actual, caso_dir, ok=False, error=str(e))
                 if pendientes:
                     return _respuesta(actual, caso_dir, ok=False, error=estado_apoderados.mensaje_bloqueo(pendientes))
-            (caso_dir / "decision.json").write_text(
-                json.dumps(decision, ensure_ascii=False, indent=2), encoding="utf-8"
-            )
+            enviada = json.dumps(decision, ensure_ascii=False, indent=2).encode("utf-8")
             previo = salidas.trabajo(caso_dir) / "previo.docx"
-            if not decision.get("previo_sha256") and previo.exists():
-                decision = {**decision, "previo_sha256": hashlib.sha256(previo.read_bytes()).hexdigest()}
+            huella_previo = correcciones.huella(previo)
+            if not decision.get("previo_sha256") and huella_previo:
+                decision = {**decision, "previo_sha256": huella_previo}
             n_antes = len(antes.values.get("decisiones") or [])
-            actualizacion = ed.consolidar(valores, capa) if _decision_valida(decision) else {}
+            valida = _decision_valida(decision)
+            actualizacion = ed.consolidar(valores, capa) if valida else {}
             if actualizacion:
                 for pieza, e in capa["piezas"].items():
                     ed.registrar(caso_dir, "consolidar", pieza, e["ia"], e["texto"])
+            if valida and decision["accion"] in correcciones.ACCIONES:
+                actualizacion["decision_previa_correccion"] = {
+                    "anterior": correcciones.leer_archivo(caso_dir),
+                    "enviada": enviada,
+                    "previo_sha256": huella_previo,
+                    "ediciones_sha256": correcciones.huella(caso_dir / ed.ARCHIVO),
+                    "decisiones": valores.get("decisiones") or [],
+                    "estado": {campo: valores.get(campo) for campo in correcciones.BORRADOR},
+                }
+            (caso_dir / "decision.json").write_bytes(enviada)
             g.invoke(
                 Command(update=actualizacion, resume=decision) if actualizacion else Command(resume=decision),
                 hilo,
@@ -505,7 +532,9 @@ def decidir(caso_dir: str | Path, decision: dict) -> dict:
         return _fallo(caso_dir, e)
 
 
-def _fallos_consecutivos(nodo: str, bitacora: list[dict], caso_dir: Path, cfg: Config | None = None) -> list[dict]:
+def _fallos_consecutivos(
+    nodo: str, bitacora: list[dict], caso_dir: Path, cfg: Config | None = None, *, desde: int = 0
+) -> list[dict]:
     """Fallos del nodo posteriores a su último éxito que cuentan para el tope de reintentos.
 
     No cuentan los que ``fallos.sin_coste`` identifica como no cobrables ni,
@@ -516,7 +545,7 @@ def _fallos_consecutivos(nodo: str, bitacora: list[dict], caso_dir: Path, cfg: C
     ultima = max((b.get("fecha") or "" for b in exitos), default="")
     registros = [
         f
-        for f in fallos.leer(caso_dir)
+        for f in fallos.leer(caso_dir)[desde:]
         if f.get("nodo") == nodo
         and (f["exitos"] == len(exitos) if "exitos" in f else (f.get("fecha") or "") > ultima)
         and not fallos.sin_coste(f)
@@ -552,7 +581,9 @@ def _mensaje_tope(snap: Any, cfg: Config, caso_dir: Path) -> str | None:
     if not snap.next:
         return None
     nodo = snap.next[0]
-    seguidos = _fallos_consecutivos(nodo, snap.values.get("bitacora") or [], caso_dir, cfg)
+    seguidos = _fallos_consecutivos(
+        nodo, snap.values.get("bitacora") or [], caso_dir, cfg, desde=snap.values.get("fallos_anteriores_al_descarte", 0)
+    )
     if len(seguidos) < cfg.max_intentos:
         return None
     return (
@@ -564,6 +595,30 @@ def _mensaje_tope(snap: Any, cfg: Config, caso_dir: Path) -> str | None:
     )
 
 
+def _completar_descarte(g: Any, hilo: dict, cfg: Config, caso_dir: Path) -> dict:
+    snap = g.get_state(hilo)
+    if not correcciones.en_restauracion(snap) or snap.values.get("caso_dir") != str(caso_dir):
+        raise correcciones.NoDescartable("No se puede completar la restauración en este punto del historial.")
+    g.invoke(None, hilo, durability="sync")
+    return _leer_estado(g, hilo, cfg, caso_dir)
+
+
+@resumen_caso.tras_transicion
+def descartar_correccion(caso_dir: str | Path, punto: str) -> dict:
+    caso_dir = Path(caso_dir).resolve()
+    if not (caso_dir / "hilo.sqlite").is_file():
+        raise correcciones.NoDescartable("No hay una corrección fallida que se pueda descartar.")
+    cfg = cfgmod.cargar(caso_dir)
+    with _grafo(caso_dir, cfg) as (g, hilo):
+        snap = g.get_state(hilo)
+        if not punto or punto != correcciones.punto(snap):
+            raise correcciones.NoDescartable("El estado del caso cambió. Recargue Proceso antes de descartar la corrección.")
+        if not correcciones.en_restauracion(snap):
+            actualizacion = correcciones.plan(snap, caso_dir)
+            g.update_state(hilo, {**actualizacion, "caso_dir": str(caso_dir)}, as_node="decision")
+        return _completar_descarte(g, hilo, cfg, caso_dir)
+
+
 @resumen_caso.tras_transicion
 def continuar(caso_dir: str | Path, forzar: bool = False) -> dict:
     caso_dir = Path(caso_dir).resolve()
@@ -571,14 +626,15 @@ def continuar(caso_dir: str | Path, forzar: bool = False) -> dict:
         if not (caso_dir / "hilo.sqlite").exists():
             return _respuesta("sin_iniciar", caso_dir, ok=False, error="El caso no tiene un hilo; use nuevo.")
         cfg = cfgmod.cargar(caso_dir)
+        with _grafo(caso_dir, cfg) as (g, hilo):
+            if correcciones.en_restauracion(g.get_state(hilo)):
+                return _completar_descarte(g, hilo, cfg, caso_dir)
         with _grafo(caso_dir, cfg, llm.cliente_para(cfg)) as (g, hilo):
             snap = g.get_state(hilo)
             actual, _, _ = _clasificar(snap)
             if actual == "error" and not forzar:
-                tope = _mensaje_tope(snap, cfg, caso_dir)
-                if tope:
-                    respuesta = _respuesta("error", caso_dir, ok=False, resumen=_resumen(dict(snap.values)), error=tope)
-                    respuesta["tope_intentos"] = True
+                respuesta = _leer_estado(g, hilo, cfg, caso_dir)
+                if respuesta["tope_intentos"]:
                     return respuesta
             if actual == "error":
                 g.invoke(None, hilo, durability="sync")

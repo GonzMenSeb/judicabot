@@ -6,6 +6,8 @@ export interface EstadoCaso {
   job_activo: string | null;
   resumen?: { decision?: { accion?: string } | null } | null;
   tope_intentos?: boolean;
+  correccion_descartable?: string;
+  correccion_descartada?: boolean;
   proveedor_llm?: ProveedorCaso | null;
 }
 

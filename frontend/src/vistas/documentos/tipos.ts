@@ -57,6 +57,7 @@ export interface ResumenIngesta {
   n_documentos: number;
   documentos: DocResumen[];
   faltantes: string[];
+  obligatorios_sin_texto?: string[];
   esperados_faltantes: string[];
   alertas: string[];
   docs_ajenos: string[];

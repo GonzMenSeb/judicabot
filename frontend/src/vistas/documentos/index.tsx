@@ -20,7 +20,7 @@ import { Progreso } from "./Progreso";
 import { DIAS_MAXIMO, conRepartoEditado, cuerpoTermino, errorTermino, terminoEditado, valoresTermino } from "./termino";
 import type { EdicionTermino } from "./termino";
 import type { CampoTermino } from "./FormTermino";
-import { cambiosAuto, cuerpoRevision, hayCambios, sinConfirmar } from "./revision";
+import { cambiosAuto, cuerpoRevision, hayCambios, obligatoriosSinTexto, sinConfirmar } from "./revision";
 import type { CambiosRoles, EdicionAuto } from "./revision";
 import { OBLIGATORIOS, etiquetaRol, ingestaDe, salidasPrevias } from "./tipos";
 import type { ClaveAuto, DatosAuto, DocResumen, EstadoCaso, JobEstado, ResumenIngesta, RolDoc } from "./tipos";
@@ -76,6 +76,7 @@ function VistaDocumentos({ caso }: { caso: string }) {
   const nuevaSenal = useRef(cancelable()).current;
   const iniciandoAhora = useRef(false);
   const descarteConfirmado = useRef(false);
+  const sinTextoConfirmados = useRef<CambiosRoles>({});
   const base = `/api/casos/${encodeURIComponent(caso)}`;
 
   useTitulo(`Documentos · ${info?.nombre ?? caso}`);
@@ -123,6 +124,8 @@ function VistaDocumentos({ caso }: { caso: string }) {
   const cuerpo = cuerpoRevision(cambios, autoBase, edicion);
   const nRoles = Object.keys(cambios).length;
   const porConfirmar = ingesta ? sinConfirmar(ingesta.documentos, cambios) : [];
+  const sinTexto = ingesta ? obligatoriosSinTexto(ingesta) : [];
+  const sinTextoAlIniciar = ingesta && nRoles ? obligatoriosSinTexto(ingesta, cambios) : sinTexto;
   const nAuto = Object.keys(cambiosAuto(autoBase, edicion)).length;
   // Mientras el término es el propuesto, "Recibido el" sigue a la fecha de reparto que se está editando.
   const terminoVista = termino && conRepartoEditado(termino, edicion.fecha_reparto);
@@ -264,19 +267,29 @@ function VistaDocumentos({ caso }: { caso: string }) {
       setIniciando(true);
       const guardado = await guardarRevision(true);
       if (!guardado) return;
+      const revision = ingestaDe(guardado);
       if (guardado.estado !== "revision") {
-        const faltan = (ingestaDe(guardado)?.faltantes ?? []).map(etiquetaRol).join(", ");
+        const faltan = (revision?.faltantes ?? []).map(etiquetaRol).join(", ");
         setAviso({ tipo: "alerta", texto: `Faltan piezas obligatorias${faltan ? `: ${faltan}` : ""}. Corrija los roles para iniciar la redacción.` });
         return;
       }
+      const ilegibles = revision ? obligatoriosSinTexto(revision) : [];
+      if (ilegibles.some((d) => sinTextoConfirmados.current[d.doc_id] !== d.rol)) {
+        setConfirmandoRevisar(true);
+        return;
+      }
       const cuerpoRun: RunCuerpo = { cmd: "iniciar", ...(descarteConfirmado.current ? { descartar: true } : {}) };
+      if (ilegibles.length) cuerpoRun.confirmar_sin_texto = ilegibles.map((d) => d.doc_id);
       descarteConfirmado.current = false;
       const { job_id } = await api.post<JobInicio>(`${base}/run`, cuerpoRun);
       casoActual.value = caso;
       jobActual.value = job_id;
       navegar(hrefEtapa(caso, "proceso"));
     } catch (error) {
-      if (!pedirDescarte(error, "iniciar")) avisarError(error, "No se pudo iniciar la redacción.");
+      if (error instanceof ErrorApi && error.estado === 422 && (error.detalle as { codigo?: string })?.codigo === "obligatorios_sin_texto") {
+        setAviso({ tipo: "alerta", texto: error.message });
+        void cargar();
+      } else if (!pedirDescarte(error, "iniciar")) avisarError(error, "No se pudo iniciar la redacción.");
     } finally {
       if (!reentrada) descarteConfirmado.current = false;
       iniciandoAhora.current = false;
@@ -286,7 +299,8 @@ function VistaDocumentos({ caso }: { caso: string }) {
 
   const solicitarInicio = () => {
     if (iniciandoAhora.current) return;
-    if (porConfirmar.length) setConfirmandoRevisar(true);
+    sinTextoConfirmados.current = {};
+    if (porConfirmar.length || sinTextoAlIniciar.length) setConfirmandoRevisar(true);
     else void iniciar();
   };
 
@@ -480,19 +494,27 @@ function VistaDocumentos({ caso }: { caso: string }) {
       {!editable && !trabajo && !estado.historial_perdido && <Aviso>La redacción ya inició; la clasificación de los documentos no se puede cambiar.</Aviso>}
       <div class="docs-avisos">
         <Aviso
-          tipo={faltantes.length ? "alerta" : "ok"}
-          titulo={faltantes.length ? "Faltan piezas obligatorias" : "Están las piezas obligatorias"}
+          tipo={faltantes.length || sinTexto.length ? "alerta" : "ok"}
+          titulo={faltantes.length ? "Faltan piezas obligatorias" : sinTexto.length ? "Hay piezas obligatorias sin texto legible" : "Están las piezas obligatorias"}
         >
           <span class="docs-piezas">
-            {OBLIGATORIOS.map((rol) => (
-              <span key={rol}>
-                <span aria-hidden="true">{faltantes.includes(rol) ? "✗" : "✓"}</span>
-                <span class="solo-lectura">{faltantes.includes(rol) ? "Falta: " : "Está: "}</span> {etiquetaRol(rol)}
-              </span>
-            ))}
+            {OBLIGATORIOS.map((rol) => {
+              const falta = faltantes.includes(rol);
+              const ilegibles = sinTexto.filter((d) => d.rol === rol);
+              return (
+                <span key={rol}>
+                  <span aria-hidden="true">{falta ? "✗" : ilegibles.length ? "⚠" : "✓"}</span>
+                  {!ilegibles.length && <span class="solo-lectura">{falta ? "Falta: " : "Está: "}</span>} {etiquetaRol(rol)}
+                  {ilegibles.length > 0 && <span class="docs-sin-texto"> ({ilegibles.map((d) => d.nombre).join(", ")} sin texto legible)</span>}
+                </span>
+              );
+            })}
           </span>
           {faltantes.length > 0 && editable && (
             <span class="docs-nota">Si algún documento está mal clasificado, corrija su rol.</span>
+          )}
+          {sinTexto.length > 0 && (
+            <span class="docs-nota">El modelo no podrá leer estas piezas. Al iniciar la redacción se le pedirá confirmar que continúa de todos modos.</span>
           )}
         </Aviso>
         {esperados.length > 0 && (
@@ -513,7 +535,7 @@ function VistaDocumentos({ caso }: { caso: string }) {
           <FilaDoc
             key={doc.doc_id}
             doc={doc}
-            rol={(cambios[doc.doc_id] as RolDoc | undefined) ?? doc.rol}
+            rol={cambios[doc.doc_id] ?? doc.rol}
             tocado={doc.doc_id in cambios}
             editable={editable}
             abierto={abiertos.has(doc.doc_id)}
@@ -563,8 +585,10 @@ function VistaDocumentos({ caso }: { caso: string }) {
       <DialogoRevisar
         abierto={confirmandoRevisar}
         documentos={porConfirmar}
+        sinTexto={sinTextoAlIniciar}
         onVolver={() => setConfirmandoRevisar(false)}
         onContinuar={() => {
+          sinTextoConfirmados.current = Object.fromEntries(sinTextoAlIniciar.map((d) => [d.doc_id, d.rol]));
           setConfirmandoRevisar(false);
           void iniciar();
         }}
