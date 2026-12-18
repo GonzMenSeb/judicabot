@@ -16,16 +16,25 @@ async function puertoLibre(): Promise<number> {
 process.env.E2E_RAIZ ??= mkdtempSync(join(tmpdir(), "judicabot-e2e-"));
 process.env.E2E_PUERTO_ABIERTO ??= String(await puertoLibre());
 process.env.E2E_PUERTO_COMPUERTA ??= String(await puertoLibre());
+process.env.E2E_PUERTO_JEV ??= String(await puertoLibre());
+process.env.E2E_PUERTO_JEV_APP ??= String(await puertoLibre());
 process.env.E2E_CLAVE ??= "e2e-clave-de-acceso";
 
 const raiz = process.env.E2E_RAIZ;
 const urlAbierto = `http://127.0.0.1:${process.env.E2E_PUERTO_ABIERTO}`;
 const urlCompuerta = `http://127.0.0.1:${process.env.E2E_PUERTO_COMPUERTA}`;
+const urlJev = `http://127.0.0.1:${process.env.E2E_PUERTO_JEV_APP}`;
 
-function servidor(nombre: string, puerto: string, url: string, extra: Record<string, string> = {}) {
+function servidor(
+  nombre: string,
+  puerto: string,
+  url: string,
+  extra: Record<string, string> = {},
+  arranque = "tutela2-ui",
+) {
   const casos = join(raiz, nombre, "casos");
   return {
-    command: `rm -rf "${join(raiz, nombre)}" && mkdir -p "${casos}" && exec uv run --project ../backend tutela2-ui`,
+    command: `rm -rf "${join(raiz, nombre)}" && mkdir -p "${casos}" && exec uv run --project ../backend ${arranque}`,
     url: `${url}/healthz`,
     reuseExistingServer: false,
     timeout: 90_000,
@@ -63,6 +72,11 @@ export default defineConfig({
       use: { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 }, baseURL: urlAbierto },
     },
     {
+      name: "jev",
+      testDir: "e2e/jev",
+      use: { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 }, baseURL: urlJev },
+    },
+    {
       name: "compuerta",
       testDir: "e2e/compuerta",
       use: { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 }, baseURL: urlCompuerta },
@@ -74,5 +88,12 @@ export default defineConfig({
       JUDICABOT_PASSWORD: process.env.E2E_CLAVE,
       ANTHROPIC_API_KEY: "e2e-clave-sin-uso",
     }),
+    servidor(
+      "jev",
+      process.env.E2E_PUERTO_JEV_APP,
+      urlJev,
+      { JEV_API_KEY: "e2e-clave-de-jev", NO_PROXY: "127.0.0.1,localhost", no_proxy: "127.0.0.1,localhost" },
+      "python ../backend/scripts/servidor_e2e_jev.py",
+    ),
   ],
 });

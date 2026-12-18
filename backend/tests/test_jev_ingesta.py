@@ -516,7 +516,8 @@ def test_respuestas_descartadas_de_jev_quedan_en_la_bitacora(tmp_path):
     ing = ingest.ingerir(caso, SOMBRA, jev=fake)
     assert len(fake.llamadas) == 4 and len(ing.llamadas_jev) == 4
     assert graph.estado_inicial(Path("."), SOMBRA, ing)["bitacora"] == ing.llamadas_jev
-    assert all(c["proveedor"] == "jev" and c["error"] is None for c in ing.llamadas_jev)
+    assert all(c["proveedor"] == "jev" and c["sha256_entrada"] for c in ing.llamadas_jev)
+    assert {c["error"] for c in ing.llamadas_jev} == {"Jev propuso un rol que no existe en el catálogo; se ignoró su opinión."}
     assert "Lorem" not in json.dumps(ing.llamadas_jev)
 
 
@@ -698,4 +699,56 @@ def test_reingesta_vuelve_a_registrar_las_llamadas_de_jev(caso_jev):
     assert len(ing.llamadas_jev) == 1
     api.nuevo(caso_jev.carpeta)
     ing = Ingesta.model_validate_json((caso_jev.carpeta / "caso.json").read_text(encoding="utf-8"))
-    assert len(ing.llamadas_jev) == 1 and ing.llamadas_jev[0]["proveedor"] == "jev"
+    assert len(ing.llamadas_jev) == 2 and all(c["proveedor"] == "jev" for c in ing.llamadas_jev)
+
+
+def test_volver_a_leer_conserva_las_consultas_de_la_lectura_anterior_aunque_jev_se_apague(caso_jev):
+    caso_jev.jev(choice("escrito_tutela", 0.97))
+    api.nuevo(caso_jev.carpeta)
+    antes = Ingesta.model_validate_json((caso_jev.carpeta / "caso.json").read_text(encoding="utf-8")).llamadas_jev
+    assert len(antes) == 1
+    caso_jev.configurar("apagado")
+    api.nuevo(caso_jev.carpeta)
+    ing = Ingesta.model_validate_json((caso_jev.carpeta / "caso.json").read_text(encoding="utf-8"))
+    assert ing.llamadas_jev == antes and graph.estado_inicial(Path("."), APAGADO, ing)["bitacora"] == antes
+
+
+def test_una_clave_invalida_deja_una_sola_alerta_con_la_accion(caso_jev, monkeypatch):
+    caso_jev.configurar("sombra")
+    monkeypatch.setenv("JEV_API_KEY", "clavé con espacio")
+    api.nuevo(caso_jev.carpeta)
+    ing = Ingesta.model_validate_json((caso_jev.carpeta / "caso.json").read_text(encoding="utf-8"))
+    [alerta] = [a for a in ing.alertas_lectura if "Jev" in a]
+    assert "JEV_API_KEY" in alerta and "Configuración > Inteligencia artificial" in alerta
+    assert "Jev no respondió" not in alerta and "clavé" not in alerta
+    assert ing.llamadas_jev == []
+
+
+def test_la_lectura_emite_el_evento_de_espera_y_el_de_fin(tmp_path):
+    from tutela2 import eventos
+
+    caso = carpeta_con(tmp_path, ("doc01.txt", TEXTO_SIN_RASGOS), ("doc02.txt", FALLO))
+    buffer = eventos.Buffer()
+    token = eventos.activar(buffer)
+    try:
+        ingest.ingerir(caso, SOMBRA, jev=FakeJev(choice("otro", 0.5)))
+    finally:
+        eventos.desactivar(token)
+    lista, _ = buffer.leer(0)
+    jev = [e for e in lista if (e["datos"] or {}).get("jev")]
+    assert [e["datos"]["jev"] for e in jev] == ["consultando", "listo"]
+    assert jev[0]["datos"]["documentos"] == 2 and "puede seguir sin Jev" in jev[0]["texto"]
+    assert jev[0]["datos"]["timeout_s"] == 60.0
+
+
+def test_con_jev_apagado_la_lectura_no_emite_eventos_de_jev(tmp_path):
+    from tutela2 import eventos
+
+    caso = carpeta_con(tmp_path, ("doc01.txt", FALLO))
+    buffer = eventos.Buffer()
+    token = eventos.activar(buffer)
+    try:
+        ingest.ingerir(caso, APAGADO)
+    finally:
+        eventos.desactivar(token)
+    assert not [e for e in buffer.leer(0)[0] if (e["datos"] or {}).get("jev")]

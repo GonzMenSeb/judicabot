@@ -58,6 +58,15 @@ function Confianza({ doc, rol, tocado, editable, onAceptar }: { doc: DocResumen;
       </span>
     );
   }
+  if (bajo) {
+    return (
+      <span class="docs-jev bajo" title={titulo}>
+        <span class="docs-jev-q">Jev</span> sugiere {etiquetaRol(propuesto)}, <span class="docs-pct">{pct}</span>
+        <small class="docs-origen">Por debajo del umbral: Jev no actúa y esta opinión se ignora.</small>
+        {nota}
+      </span>
+    );
+  }
   return (
     <span class="docs-jev discrepa" title={titulo}>
       <span class="docs-jev-q">Jev</span> propone {etiquetaRol(propuesto)}, <span class="docs-pct">{pct}</span>

@@ -1502,6 +1502,10 @@
             "title": "Jev Key",
             "type": "boolean"
           },
+          "jev_key_invalida": {
+            "title": "Jev Key Invalida",
+            "type": "boolean"
+          },
           "modelo": {
             "title": "Modelo",
             "type": "string"
@@ -1534,6 +1538,7 @@
           "api_key",
           "gemini_key",
           "jev_key",
+          "jev_key_invalida",
           "modelo",
           "modelos",
           "modelos_gemini",
@@ -2013,6 +2018,10 @@
             "title": "Jev Key",
             "type": "boolean"
           },
+          "jev_key_invalida": {
+            "title": "Jev Key Invalida",
+            "type": "boolean"
+          },
           "max_retries": {
             "title": "Max Retries",
             "type": "integer"
@@ -2079,6 +2088,7 @@
           "api_key",
           "gemini_key",
           "jev_key",
+          "jev_key_invalida",
           "jev",
           "effort",
           "max_tokens",
@@ -5063,6 +5073,55 @@
           }
         },
         "summary": "Eventos Job"
+      }
+    },
+    "/api/jobs/{job_id}/omitir-jev": {
+      "post": {
+        "operationId": "omitir_jev_api_jobs__job_id__omitir_jev_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "boolean"
+                  },
+                  "title": "Response Omitir Jev Api Jobs  Job Id  Omitir Jev Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Job no encontrado."
+          },
+          "409": {
+            "description": "La ejecución ya terminó."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Omitir Jev"
       }
     },
     "/api/modelo": {

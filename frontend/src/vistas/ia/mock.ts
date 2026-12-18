@@ -16,6 +16,7 @@ let preferencias: PreferenciasIa = {
   api_key: true,
   gemini_key: false,
   jev_key: false,
+  jev_key_invalida: false,
   jev: { modo: "apagado", umbral: 0.9 },
   effort: "high",
   max_tokens: 64000,
