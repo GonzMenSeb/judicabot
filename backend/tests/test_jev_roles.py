@@ -363,8 +363,30 @@ def test_llamadas_incluye_las_respuestas_descartadas():
     docs = [doc_con_texto(f"1a-{i:03d}", f"{i:03d}.pdf") for i in range(1, 4)]
     ops, alertas = segunda_opinion(docs, fake, CFG, llamadas=llamadas)
     assert ops == [] and len(alertas) == 1 and len(fake.llamadas) == 3
-    assert len(llamadas) == 3 and all(c["proveedor"] == "jev" and c["nodo"] == "roles" and c["error"] is None for c in llamadas)
+    assert len(llamadas) == 3 and all(c["proveedor"] == "jev" and c["nodo"] == "roles" for c in llamadas)
+    assert {c["error"] for c in llamadas} == {"Jev propuso un rol que no existe en el catálogo; se ignoró su opinión."}
+    assert all(c["sha256_entrada"] and c["sha256_salida"] and c["modelo_efectivo"] == "jev-fake" for c in llamadas)
     assert all(TEXTO not in json.dumps(c) for c in llamadas)
+
+
+@pytest.mark.parametrize(
+    "respuesta, motivo",
+    [
+        ({}, "Jev no respondió la pregunta sobre el rol"),
+        ({"rol": {"type": "choice", "choice": "otro", "confidence": "0.99"}}, "Jev no dio una confianza válida para el rol propuesto"),
+        ({"rol": {"type": "choice", "choice": ["otro"], "confidence": 0.9}}, "Jev propuso un rol que no existe en el catálogo"),
+    ],
+)
+def test_toda_respuesta_descartada_queda_como_llamada_sin_respuesta_utilizable(respuesta, motivo):
+    llamadas: list[dict] = []
+    ops, _ = segunda_opinion([doc_con_texto()], FakeJev(respuesta), CFG, llamadas=llamadas)
+    assert ops == [] and [c["error"] for c in llamadas] == [f"{motivo}; se ignoró su opinión."]
+
+
+def test_una_respuesta_utilizable_no_queda_con_error():
+    llamadas: list[dict] = []
+    segunda_opinion([doc_con_texto()], FakeJev(choice("memorial")), CFG, llamadas=llamadas)
+    assert [c["error"] for c in llamadas] == [None]
 
 
 def test_llamadas_incluye_las_exitosas_en_el_orden_de_los_documentos():

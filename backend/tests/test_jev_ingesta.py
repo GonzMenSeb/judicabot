@@ -516,7 +516,8 @@ def test_respuestas_descartadas_de_jev_quedan_en_la_bitacora(tmp_path):
     ing = ingest.ingerir(caso, SOMBRA, jev=fake)
     assert len(fake.llamadas) == 4 and len(ing.llamadas_jev) == 4
     assert graph.estado_inicial(Path("."), SOMBRA, ing)["bitacora"] == ing.llamadas_jev
-    assert all(c["proveedor"] == "jev" and c["error"] is None for c in ing.llamadas_jev)
+    assert all(c["proveedor"] == "jev" and c["sha256_entrada"] for c in ing.llamadas_jev)
+    assert {c["error"] for c in ing.llamadas_jev} == {"Jev propuso un rol que no existe en el catálogo; se ignoró su opinión."}
     assert "Lorem" not in json.dumps(ing.llamadas_jev)
 
 

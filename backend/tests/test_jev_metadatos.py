@@ -332,6 +332,28 @@ def test_todas_las_respuestas_invalidas_dejan_alertas_y_bitacora_pero_ningun_dat
     assert len(bitacora) == 1 and jev_md is None
 
 
+def test_la_respuesta_sin_ninguna_opinion_utilizable_queda_en_la_bitacora_con_su_motivo():
+    resp = {
+        "sentido_fallo": {"choice": "inventado", "confidence": 0.9},
+        "sentido_clausula": {"choice": "ampara", "confidence": "0.99"},
+        "rol_impugnante": {"choice": ["accionada"], "confidence": 0.9},
+    }
+    _, bitacora, _ = verificar_apertura(ingesta(), apertura(), FakeJev(resp), CFG_SOMBRA)
+    assert len(bitacora) == 1 and bitacora[0]["sha256_entrada"] and bitacora[0]["modelo_efectivo"] == "jev-fake"
+    assert bitacora[0]["error"] == (
+        "Jev propuso una opción que no existe para el sentido del fallo de primera instancia y quién impugna; "
+        "Jev no dio una confianza válida para la frase del borrador sobre la decisión de primera instancia; "
+        "se ignoró su opinión."
+    )
+    assert "None" not in bitacora[0]["error"] and "[" not in bitacora[0]["error"]
+
+
+def test_la_respuesta_con_alguna_opinion_utilizable_no_queda_con_error():
+    resp = respuestas(sentido_fallo=("ampara", 0.97), sentido_clausula=("ampara", 0.96))
+    _, bitacora, _ = verificar_apertura(ingesta(), apertura(), FakeJev(resp), CFG_SOMBRA)
+    assert len(bitacora) == 1 and bitacora[0]["error"] is None
+
+
 def test_las_respuestas_inutilizables_se_agrupan_por_causa_sin_nombres_internos():
     resp = {
         "sentido_fallo": {"choice": "inventado", "confidence": 0.9},

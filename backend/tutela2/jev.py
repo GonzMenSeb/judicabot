@@ -27,6 +27,7 @@ log = logging.getLogger("tutela2.jev")
 MAX_CHARS_ERROR = 300
 CLAVE_VALIDA = re.compile(r"[\x21-\x7e]+")
 SONDEO_S = 0.1
+MIN_ESPERA_S = 0.001
 TROZO_BYTES = 65536
 SIN_ACCION = "Puede continuar sin esa opinión."
 ACCION_TRANSITORIA = "Puede continuar sin esa opinión o intentarlo de nuevo más tarde."
@@ -92,6 +93,63 @@ class JevClient(Protocol):
 class _SinRedireccion(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
+
+
+class _Abandonada(Exception):
+    pass
+
+
+class _Conexiones:
+    """Los sockets de una consulta, para cortarlos desde fuera cuando se agota el plazo o se sigue sin Jev."""
+
+    def __init__(self) -> None:
+        self._cerrojo = threading.Lock()
+        self._sockets: list[socket.socket] = []
+        self._cortada = False
+
+    def anotar(self, conexion: socket.socket) -> None:
+        with self._cerrojo:
+            if not self._cortada:
+                self._sockets.append(conexion)
+                return
+        self._cortar(conexion)
+        raise _Abandonada()
+
+    def cortar(self) -> None:
+        with self._cerrojo:
+            self._cortada = True
+            sockets, self._sockets = self._sockets, []
+        for conexion in sockets:
+            self._cortar(conexion)
+
+    @staticmethod
+    def _cortar(conexion: socket.socket) -> None:
+        try:
+            conexion.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+
+
+def _abridor(conexiones: _Conexiones) -> urllib.request.OpenerDirector:
+    class Http(http.client.HTTPConnection):
+        def connect(self) -> None:
+            super().connect()
+            conexiones.anotar(self.sock)
+
+    class Https(http.client.HTTPSConnection):
+        def connect(self) -> None:
+            super().connect()
+            conexiones.anotar(self.sock)
+
+    class ManejadorHttp(urllib.request.HTTPHandler):
+        def http_open(self, req: urllib.request.Request) -> Any:
+            return self.do_open(Http, req)
+
+    class ManejadorHttps(urllib.request.HTTPSHandler):
+        def https_open(self, req: urllib.request.Request) -> Any:
+            return self.do_open(Https, req)
+
+    return urllib.request.build_opener(_SinRedireccion, ManejadorHttp, ManejadorHttps)
 
 
 def clave_valida(clave: str) -> bool:
@@ -216,7 +274,6 @@ class HttpJev:
         self.pausa_s = pausa_s
         self.base_url = base_url.rstrip("/")
         self.omitir = omitir
-        self._opener = urllib.request.build_opener(_SinRedireccion)
 
     def _omitida(self) -> bool:
         return self.omitir is not None and self.omitir.is_set()
@@ -265,11 +322,12 @@ class HttpJev:
     def _esperar(self, req: urllib.request.Request, limite: float) -> bytes:
         abandonada = threading.Event()
         terminada = threading.Event()
+        conexiones = _Conexiones()
         salida: dict[str, Any] = {}
 
         def trabajo() -> None:
             try:
-                salida["crudo"] = self._intercambiar(req, abandonada)
+                salida["crudo"] = self._intercambiar(req, abandonada, conexiones, limite)
             except BaseException as e:
                 salida["error"] = e
             finally:
@@ -279,9 +337,11 @@ class HttpJev:
         while not terminada.wait(SONDEO_S):
             if self._omitida():
                 abandonada.set()
+                conexiones.cortar()
                 raise ErrorJev(MENSAJE_OMITIDA, enviada=True, reintentable=False, causa="omitida")
             if time.monotonic() >= limite:
                 abandonada.set()
+                conexiones.cortar()
                 raise ErrorJev(
                     f"Jev no respondió en {self.timeout_s:g} s.", enviada=True, reintentable=False, causa="tiempo_agotado"
                 )
@@ -289,9 +349,11 @@ class HttpJev:
             raise salida["error"]
         return salida["crudo"]
 
-    def _intercambiar(self, req: urllib.request.Request, abandonada: threading.Event) -> bytes:
+    def _intercambiar(
+        self, req: urllib.request.Request, abandonada: threading.Event, conexiones: _Conexiones, limite: float
+    ) -> bytes:
         try:
-            with self._opener.open(req, timeout=self.timeout_s) as resp:
+            with _abridor(conexiones).open(req, timeout=max(limite - time.monotonic(), MIN_ESPERA_S)) as resp:
                 trozos: list[bytes] = []
                 while not abandonada.is_set():
                     trozo = resp.read1(TROZO_BYTES)
@@ -300,8 +362,13 @@ class HttpJev:
                     trozos.append(trozo)
             return b"".join(trozos)
         except urllib.error.HTTPError as e:
+            if abandonada.is_set():
+                e.close()
+                raise _Abandonada() from None
             raise _error_http(e) from None
         except (OSError, http.client.HTTPException) as e:
+            if abandonada.is_set():
+                raise _Abandonada() from None
             raise _error_conexion(e, self.timeout_s) from None
         except ValueError:
             raise ErrorJev(

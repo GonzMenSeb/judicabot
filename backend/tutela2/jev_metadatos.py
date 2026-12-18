@@ -5,7 +5,7 @@ from typing import Any
 from tutela2 import eventos, lint
 from tutela2.clasificar import texto_cabecera
 from tutela2.config import Config
-from tutela2.jev import JevClient, RespuestaJev, como_error_jev, llamadas_de_consulta
+from tutela2.jev import MAX_CHARS_ERROR, JevClient, RespuestaJev, como_error_jev, llamadas_de_consulta
 from tutela2.models import AperturaLLM, Doc, Ingesta
 
 NODO = "metadatos"
@@ -116,7 +116,7 @@ def _enumerar(nombres: list[str]) -> str:
     return nombres[0] if len(nombres) == 1 else f"{', '.join(nombres[:-1])} y {nombres[-1]}"
 
 
-def _leer_respuestas(resp: RespuestaJev, preguntas: dict) -> tuple[dict[str, tuple[str, float]], list[str]]:
+def _leer_respuestas(resp: RespuestaJev, preguntas: dict) -> tuple[dict[str, tuple[str, float]], list[str], str]:
     leidas: dict[str, tuple[str, float]] = {}
     descartes: dict[str, list[str]] = {causa: [] for causa in DESCARTES}
     for id_ in preguntas:
@@ -131,12 +131,9 @@ def _leer_respuestas(resp: RespuestaJev, preguntas: dict) -> tuple[dict[str, tup
             descartes["sin_confianza"].append(NOMBRES_PREGUNTA[id_])
         else:
             leidas[id_] = (etiqueta, float(confianza))
-    alertas = [
-        f"{lint.ALERTA}Jev {texto} {_enumerar(nombres)}; se ignora."
-        for causa, texto in DESCARTES.items()
-        if (nombres := descartes[causa])
-    ]
-    return leidas, alertas
+    frases = [f"Jev {texto} {_enumerar(nombres)}" for causa, texto in DESCARTES.items() if (nombres := descartes[causa])]
+    alertas = [f"{lint.ALERTA}{frase}; se ignora." for frase in frases]
+    return leidas, alertas, "; ".join(frases) + "; se ignoró su opinión."
 
 
 def firme(lectura: tuple[str, float] | None, umbral: float) -> bool:
@@ -171,7 +168,9 @@ def verificar_apertura(
         )
     eventos.emitir("apertura", "verifica", "Jev respondió sobre los metadatos de la apertura.", {"jev": "listo"})
     bitacora = llamadas_de_consulta(NODO, estado, preguntas, cfg.jev.modelo, resp)
-    leidas, alertas = _leer_respuestas(resp, preguntas)
+    leidas, alertas, motivo = _leer_respuestas(resp, preguntas)
+    if not leidas:
+        bitacora[-1]["error"] = motivo[:MAX_CHARS_ERROR]
     umbral = cfg.jev.umbral_confianza
 
     coincide_sentido = None

@@ -168,7 +168,10 @@ def segunda_opinion(
             error = como_error_jev(e)
             return error, llamadas_de_consulta("roles", estado, preguntas, cfg.jev.modelo, error)
         registradas = llamadas_de_consulta("roles", estado, preguntas, cfg.jev.modelo, resp)
-        return _leer(doc, registradas[-1], resp), registradas
+        opinion = _leer(doc, registradas[-1], resp)
+        if isinstance(opinion, OpinionDescartada):
+            registradas[-1]["error"] = f"Jev {DESCARTES[opinion.causa]}; se ignoró su opinión."
+        return opinion, registradas
 
     with ThreadPoolExecutor(max_workers=max(1, cfg.jev.concurrencia)) as pool:
         resultados = list(pool.map(consultar, pendientes))

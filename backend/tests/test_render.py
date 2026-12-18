@@ -16,7 +16,7 @@ from docx.table import Table
 from docx.text.paragraph import Paragraph
 
 from tutela2 import formulas, render, termino
-from tutela2.config import Config, LLMConfig
+from tutela2.config import Config, JevConfig, LLMConfig
 from tutela2.jev import ErrorJev, RespuestaJev, llamada_fallida, llamada_ia
 from tutela2.models import (
     AperturaLLM,
@@ -1429,6 +1429,25 @@ def test_declaracion_con_jev_parcial_cuenta_solo_las_consultas_fallidas(tmp_path
     plano = "\n".join(lineas(render.render_declaracion_ia(estado, Config(), tmp_path / "d.docx", hoy=HOY)))
     assert "(consultas sin respuesta utilizable: 1 de 2)" in plano
     assert "TypeSafe AI: jev-1.14.0" in plano and "jev-latest" not in plano.split("Modelos usados")[1].splitlines()[0]
+
+
+def test_declaracion_cuenta_como_sin_respuesta_utilizable_las_respuestas_que_se_descartaron(tmp_path):
+    from tutela2.jev import FakeJev
+    from tutela2.jev_roles import segunda_opinion
+    from tutela2.models import Doc, Pagina
+
+    docs = [
+        Doc(doc_id=f"1a-00{i}", ruta=f"00{i}.pdf", nombre=f"00{i}.pdf", instancia="1a", rol="otro", sha256=str(i), paginas=[Pagina(n=1, texto=f"Texto {i}")])
+        for i in range(1, 4)
+    ]
+    llamadas: list[dict] = []
+    segunda_opinion(docs, FakeJev({"rol": {"type": "choice", "choice": "inventado", "confidence": 0.99}}), Config(jev=JevConfig(modo="sombra")), llamadas=llamadas)
+    estado = construir_estado()
+    estado["bitacora"] = [*llamadas, llamada_fallida("roles", "e", {"p": {}}, "jev-latest", ErrorJev("Jev no está disponible ahora (error 502).", enviada=True))]
+    plano = "\n".join(lineas(render.render_declaracion_ia(estado, Config(), tmp_path / "d.docx", hoy=HOY)))
+    assert "(consultas sin respuesta utilizable: 4 de 4)" in plano and "Modelos usados | sin respuesta utilizable" in plano
+    assert "Falló: Jev propuso un rol que no existe en el catálogo; se ignoró su opinión." in plano
+    assert "inventado" not in plano
 
 
 def test_declaracion_sin_consultas_fallidas_no_menciona_consultas_sin_respuesta(tmp_path):

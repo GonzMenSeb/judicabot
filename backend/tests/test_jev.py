@@ -777,6 +777,65 @@ def test_seguir_sin_jev_abandona_la_consulta_en_curso(servidor_crudo, sin_espera
     assert str(e) == "Se siguió sin Jev por decisión del usuario." and e.accion == ""
 
 
+def _peticiones_vivas() -> list[threading.Thread]:
+    return [t for t in threading.enumerate() if t.name == "jev-peticion" and t.is_alive()]
+
+
+def _esperar_sin_peticiones(segundos: float = 2.0) -> bool:
+    limite = time.monotonic() + segundos
+    while _peticiones_vivas() and time.monotonic() < limite:
+        threading.Event().wait(0.02)
+    return not _peticiones_vivas()
+
+
+def test_al_agotarse_el_plazo_se_corta_la_conexion_aunque_el_error_llegue_a_goteo(servidor_crudo, sin_esperas):
+    cortada = threading.Event()
+
+    def manejar(conexion):
+        conexion.sendall(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 100000\r\n\r\n")
+        try:
+            for _ in range(400):
+                conexion.sendall(b"x")
+                threading.Event().wait(0.05)
+        except OSError:
+            cortada.set()
+
+    servidor = servidor_crudo(manejar)
+    with pytest.raises(ErrorJev) as e:
+        _crudo(servidor.url, timeout_s=0.6).preguntar("hola", PREGUNTA_EJEMPLO, "jev-latest")
+    assert e.value.causa == "tiempo_agotado" and servidor.peticiones == 1
+    assert cortada.wait(2) and _esperar_sin_peticiones()
+
+
+def test_seguir_sin_jev_corta_la_conexion_y_no_deja_la_peticion_viva(servidor_crudo, sin_esperas):
+    cortada = threading.Event()
+
+    def manejar(conexion):
+        if conexion.recv(1) == b"":
+            cortada.set()
+
+    servidor = servidor_crudo(manejar)
+    omitir = threading.Event()
+    cliente = _crudo(servidor.url, timeout_s=30, omitir=omitir)
+    hilo = threading.Thread(target=lambda: pytest.raises(ErrorJev, cliente.preguntar, "hola", PREGUNTA_EJEMPLO, "jev-latest"))
+    hilo.start()
+    while servidor.peticiones == 0:
+        threading.Event().wait(0.02)
+    assert _peticiones_vivas()
+    omitir.set()
+    hilo.join(timeout=3)
+    assert cortada.wait(2) and _esperar_sin_peticiones()
+
+
+def test_ninguna_operacion_del_socket_dura_mas_que_el_plazo_restante(servidor_crudo, sin_esperas):
+    servidor = servidor_crudo(lambda conexion: threading.Event().wait(5))
+    inicio = time.monotonic()
+    with pytest.raises(ErrorJev) as e:
+        _crudo(servidor.url, timeout_s=0.5, reintentos=3).preguntar("hola", PREGUNTA_EJEMPLO, "jev-latest")
+    assert e.value.causa == "tiempo_agotado" and servidor.peticiones == 1
+    assert _esperar_sin_peticiones(1.5) and time.monotonic() - inicio < 2.5
+
+
 def test_con_la_senal_activa_no_sale_ninguna_peticion(servidor_local):
     omitir = threading.Event()
     omitir.set()
