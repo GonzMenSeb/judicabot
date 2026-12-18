@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import zipfile
 from datetime import date
 from io import BytesIO
 
 import pytest
 from docx import Document
+from pydantic import ValidationError
 from test_doc_formato import celda
 from test_graph import DECISION, Verificador, ingesta_sintetica
 from test_render import construir_estado
@@ -14,11 +16,14 @@ from test_render import construir_estado
 from tutela2 import api, expediente, ingest, render, salidas, termino
 from tutela2 import citas as citas_real
 from tutela2.config import Config, LLMConfig
+from tutela2.documentos import auto as doc_auto
 from tutela2.models import (
     MSG_DECIDIDO_POR_PLACEHOLDER,
     MSG_DECIDIDO_POR_VACIO,
+    DatosAuto,
     Decision,
     Doc,
+    Fechas,
     Metadatos,
     Pagina,
 )
@@ -302,6 +307,88 @@ def test_pendientes_fijos_fecha_por_defecto_y_oficio():
     [sin_oficio] = expediente._pendientes_fijos(_decision(), ing, True, "2026-11-04")
     assert con_oficio == "Fecha del fallo: no se indicó; se usó la fecha de hoy (4 de noviembre de 2026)."
     assert sin_oficio == con_oficio + " El oficio a la Corte Constitucional usa la misma fecha."
+
+
+def _escribir_auto(carpeta, **datos):
+    (carpeta / "auto.json").write_text(json.dumps(datos), encoding="utf-8")
+
+
+def test_leer_auto_descarta_las_fechas_fuera_de_la_politica_y_conserva_lo_demas(tmp_path):
+    assert expediente.leer_auto(tmp_path) is None
+    _escribir_auto(tmp_path, fecha="0026-10-08", fecha_reparto="9999-12-31", firmante="Ana")
+    auto = expediente.leer_auto(tmp_path)
+    assert (auto.fecha, auto.fecha_reparto, auto.firmante) == (None, None, "Ana")
+    _escribir_auto(tmp_path, fecha="2026-10-08", fecha_reparto=" 2026-10-07 ")
+    auto = expediente.leer_auto(tmp_path)
+    assert (auto.fecha, auto.fecha_reparto) == ("2026-10-08", "2026-10-07")
+    _escribir_auto(tmp_path, fecha=20261008, fecha_reparto="xx")
+    assert expediente.leer_auto(tmp_path) == DatosAuto()
+
+
+def test_un_auto_guardado_con_fechas_absurdas_se_vuelve_a_derivar_del_acta(tmp_path):
+    md = ingesta_sintetica().metadatos
+    _escribir_auto(tmp_path, fecha="0026-10-08", fecha_reparto="0026-10-07", accionante="Otra Persona")
+    efectivo = expediente.auto_efectivo(tmp_path, md)
+    assert (efectivo.fecha, efectivo.fecha_reparto, efectivo.accionante) == ("2026-10-06", "2026-10-05", "Otra Persona")
+
+
+def test_el_auto_por_defecto_ignora_un_reparto_del_acta_fuera_de_rango():
+    md = ingesta_sintetica().metadatos.model_copy(update={"fechas": Fechas(reparto_2a="0026-10-05")})
+    auto = doc_auto.auto_por_defecto(md)
+    assert auto.fecha is None and auto.fecha_reparto is None
+
+
+def test_auto_con_cambios_suma_lo_guardado_y_conserva_las_fechas_explicitas(tmp_path):
+    md = ingesta_sintetica().metadatos
+    _escribir_auto(tmp_path, fecha="2026-10-14", firmante="Ana")
+    nuevo = expediente.auto_con_cambios(tmp_path, md, {"fecha_reparto": "2026-10-09", "cargo_firmante": "Secretaria", "otro": "x"})
+    assert (nuevo.fecha, nuevo.fecha_reparto, nuevo.firmante, nuevo.cargo_firmante) == ("2026-10-14", "2026-10-09", "Ana", "Secretaria")
+    assert expediente.auto_con_cambios(tmp_path, md, {"fecha": "2026-10-05"}).fecha == "2026-10-05"
+    assert expediente.auto_con_cambios(tmp_path, md, {"fecha": None}).fecha is None
+
+
+def test_auto_con_cambios_rechaza_cada_fecha_con_su_motivo_y_el_campo(tmp_path):
+    md = ingesta_sintetica().metadatos
+    with pytest.raises(expediente.AutoInvalido) as e:
+        expediente.auto_con_cambios(tmp_path, md, {"fecha": "0001-01-01", "fecha_reparto": "20266-10-07"})
+    assert e.value.errores == [
+        {"campo": "auto.fecha", "mensaje": "El año de la fecha del auto debe estar entre 2000 y 2100 (indicó 0001)."},
+        {"campo": "auto.fecha_reparto", "mensaje": "El año de la fecha de reparto debe estar entre 2000 y 2100 (indicó 20266)."},
+    ]
+    assert str(e.value) == " ".join(x["mensaje"] for x in e.value.errores)
+
+
+def test_auto_con_cambios_rechaza_un_auto_anterior_al_reparto_del_acta_o_al_editado(tmp_path):
+    md = ingesta_sintetica().metadatos
+    con_acta = "La fecha del auto (1 de octubre de 2026) no puede ser anterior a la fecha de reparto (5 de octubre de 2026)."
+    with pytest.raises(expediente.AutoInvalido) as e:
+        expediente.auto_con_cambios(tmp_path, md, {"fecha": "2026-10-01"})
+    assert e.value.errores == [{"campo": "auto.fecha", "mensaje": con_acta}]
+    with pytest.raises(expediente.AutoInvalido) as e:
+        expediente.auto_con_cambios(tmp_path, md, {"fecha": "2026-10-08", "fecha_reparto": "2026-10-20"})
+    assert e.value.errores[0]["mensaje"].endswith("fecha de reparto (20 de octubre de 2026).")
+    _escribir_auto(tmp_path, fecha="2026-10-08")
+    with pytest.raises(expediente.AutoInvalido):
+        expediente.auto_con_cambios(tmp_path, md, {"fecha_reparto": "2026-10-20"})
+    assert expediente.auto_con_cambios(tmp_path, md, {"fecha_reparto": "2026-10-08"}).fecha_reparto == "2026-10-08"
+    sin_acta = md.model_copy(update={"fechas": Fechas()})
+    assert expediente.auto_con_cambios(tmp_path, sin_acta, {"fecha": "2026-10-01"}).fecha == "2026-10-01"
+
+
+def test_auto_con_cambios_no_traga_los_errores_que_no_son_de_fechas(tmp_path):
+    with pytest.raises(ValidationError):
+        expediente.auto_con_cambios(tmp_path, ingesta_sintetica().metadatos, {"accionante": 7})
+
+
+def test_pendientes_fijos_anota_la_fecha_dudosa_que_eligio_el_juez():
+    ing = ingesta_sintetica()
+    decision = _decision(fecha_fallo="2026-09-30", fecha_oficio="2026-09-29")
+    assert expediente._pendientes_fijos(decision, ing, True, "2026-09-30", date(2026, 11, 4)) == [
+        "La fecha del fallo (30 de septiembre de 2026) es anterior a la fecha de reparto (5 de octubre de 2026): revise que sea correcta.",
+        "La fecha del oficio (29 de septiembre de 2026) es anterior a la fecha del fallo (30 de septiembre de 2026): revise que sea correcta.",
+    ]
+    [futura] = expediente._pendientes_fijos(_decision(fecha_fallo="2026-11-05"), ing, True, "2026-11-05", date(2026, 11, 4))
+    assert futura.startswith("La fecha del fallo (5 de noviembre de 2026) es posterior a hoy (4 de noviembre de 2026)")
 
 
 def test_pendientes_fijos_formato_solo_si_se_genera():

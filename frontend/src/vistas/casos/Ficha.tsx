@@ -1,5 +1,6 @@
 import type { CasoResumen } from "../../api/contrato";
 import { fechaRelativa, plural } from "../../estado";
+import { hoyColombiaLocal } from "../../estado/fechas";
 import { Boton, Chip, cx } from "../../ui";
 import { accionDe, descripcionAvance, hrefCaso, partesDe, tonoDe, tramosDe, varianteDe } from "./agrupar";
 import { estadoDe, infoEstado, infoProceso, procesoDe, textoPlazo, tituloPlazo, tonoPlazo, type DatoFila } from "./facetas";
@@ -38,7 +39,7 @@ const Alertas = ({ n }: { n: number }) =>
 
 /** El chip del término para fallar, en el tono de su baldosa (tonoPlazo); el título dice desde cuándo corre y la regla. */
 function Plazo({ caso }: { caso: CasoResumen }) {
-  const texto = textoPlazo(caso, new Date());
+  const texto = textoPlazo(caso, hoyColombiaLocal());
   return texto ? (
     <Chip tono={tonoPlazo(caso)} title={tituloPlazo(caso)}>
       {texto}

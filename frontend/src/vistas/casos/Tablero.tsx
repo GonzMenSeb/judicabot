@@ -194,7 +194,7 @@ export function Tablero(props: PropsTablero) {
     );
   };
 
-  const fecha = textoFecha(filtros);
+  const fecha = textoFecha(filtros, hoy);
   const nPropios = propias.filter((f) => filtros.sel[f.clave]?.length).length;
 
   return (

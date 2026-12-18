@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-import re
-from datetime import date
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, field_validator
+from pydantic_core import PydanticCustomError
 
+from tutela2 import fechas
 from tutela2.models import ResultadoDecision, SustitutivaDecision
 
 # --- casos (B1) ---
@@ -25,11 +25,6 @@ class DatosSegunda(BaseModel):
     jev_discrepa: bool | None
 
 
-_FECHA_ISO = re.compile(r"\d{4}-\d{2}-\d{2}")
-INICIO_MIN = date(2000, 1, 1)
-INICIO_MAX = date(2100, 12, 31)
-
-
 class Termino(BaseModel):
     """Término para fallar de un caso: el despacho recibió el expediente el día `inicio` y cuenta con `dias`.
 
@@ -44,15 +39,10 @@ class Termino(BaseModel):
     @field_validator("inicio")
     @classmethod
     def _inicio_valido(cls, v: str) -> str:
-        if not _FECHA_ISO.fullmatch(v):
-            raise ValueError("debe ser una fecha con formato AAAA-MM-DD")
-        try:
-            dia = date.fromisoformat(v)
-        except ValueError:
-            raise ValueError("no es una fecha real") from None
-        if not INICIO_MIN <= dia <= INICIO_MAX:
-            raise ValueError(f"debe estar entre {INICIO_MIN.isoformat()} y {INICIO_MAX.isoformat()}")
-        return dia.isoformat()
+        motivo = fechas.error_de_fecha(v, fechas.RECIBIDO)
+        if motivo is not None:
+            raise PydanticCustomError("fecha_invalida", "{motivo}", {"motivo": motivo})
+        return v
 
 
 class TerminoRespuesta(BaseModel):

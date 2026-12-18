@@ -347,20 +347,15 @@ def nuevo(caso_dir: str | Path, descartar: bool = False) -> dict:
         return _fallo(caso_dir, e)
 
 
-def _auto_con_cambios(caso_dir: Path, cambios: Any) -> DatosAuto | str:
-    """El auto guardado con los cambios aplicados, o el motivo (en español) por el que no se aceptan."""
+def _motivo_auto(cambios: Any) -> str | None:
+    """Por qué `cambios` no puede ser un conjunto de campos del auto (no es un objeto o trae claves desconocidas), o None."""
     if not isinstance(cambios, dict):
         return "Los datos del auto deben ser un objeto con sus campos."
     campos = list(DatosAuto.model_fields)
     desconocidos = sorted(k for k in cambios if k not in campos)
     if desconocidos:
         return f"Campos del auto desconocidos: {', '.join(desconocidos)}. Los válidos son: {', '.join(campos)}."
-    previo = caso_dir / "auto.json"
-    guardado = DatosAuto.model_validate_json(previo.read_text(encoding="utf-8")) if previo.exists() else DatosAuto()
-    try:
-        return DatosAuto.model_validate({**guardado.model_dump(), **cambios})
-    except ValidationError as e:
-        return f"Datos del auto no válidos: {validacion.motivos(e)}"
+    return None
 
 
 @resumen_caso.tras_transicion
@@ -381,11 +376,9 @@ def revisar(caso_dir: str | Path, roles: dict[str, str] | None = None, auto: dic
         if ing is None:
             return _respuesta("sin_iniciar", caso_dir, ok=False, error="El caso no tiene ingesta; use nuevo.")
         cfg = cfgmod.cargar(caso_dir)
-        nuevo_auto = None
-        if auto is not None:
-            nuevo_auto = _auto_con_cambios(caso_dir, auto)
-            if isinstance(nuevo_auto, str):
-                return _respuesta("revision" if ing.completo else "incompleto", caso_dir, ok=False, error=nuevo_auto)
+        guardada = ing
+        if auto is not None and (motivo_auto := _motivo_auto(auto)):
+            return _respuesta("revision" if ing.completo else "incompleto", caso_dir, ok=False, error=motivo_auto)
         if roles:
             validos = set(get_args(Rol))
             ids = {d.doc_id for d in ing.documentos}
@@ -398,6 +391,23 @@ def revisar(caso_dir: str | Path, roles: dict[str, str] | None = None, auto: dic
                     error=f"Documento o rol inválido: {', '.join(malos)}.",
                 )
             ing = ingest.reaplicar(ing, roles)
+        nuevo_auto = None
+        if auto is not None:
+            try:
+                nuevo_auto = expediente.auto_con_cambios(caso_dir, ing.metadatos, auto)
+            except expediente.AutoInvalido as e:
+                # Antes de escribir nada: unos roles que sí eran válidos tampoco se guardan con un auto rechazado.
+                respuesta = _respuesta_revision(caso_dir, guardada)
+                respuesta.update(ok=False, error=str(e), errores=e.errores)
+                return respuesta
+            except ValidationError as e:
+                return _respuesta(
+                    "revision" if ing.completo else "incompleto",
+                    caso_dir,
+                    ok=False,
+                    error=f"Datos del auto no válidos: {validacion.motivos(e)}",
+                )
+        if roles:
             (caso_dir / "caso.json").write_text(ing.model_dump_json(indent=2), encoding="utf-8")
         if nuevo_auto is not None:
             _generar_previos(caso_dir, ing, cfg, nuevo_auto)

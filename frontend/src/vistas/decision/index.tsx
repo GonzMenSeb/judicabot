@@ -53,6 +53,7 @@ function mensajeDe(e: unknown): string {
   return e instanceof Error && e.message ? e.message : "No se pudo completar la operación.";
 }
 
+const CAMPOS_DE_FECHA: ReadonlySet<string> = new Set(["fecha_fallo", "fecha_oficio"]);
 const EN_CURSO = "Ya hay una ejecución en curso para este caso.";
 const RECHAZADA = "Su decisión no se aplicó: corrija los campos marcados y vuelva a enviarla.";
 const esBloqueoApoderados = (mensaje: string) => mensaje.startsWith("Hay apoderados no verificados");
@@ -225,7 +226,8 @@ function Editor({ caso, payload, proveedor, config, bloqueado, base }: PropsEdit
     () => combinar(hallazgosLocales(f), [...(vista.pendiente ? [] : (vista.datos?.faltantes ?? [])), ...rechazados]),
     [f, vista.pendiente, vista.datos, rechazados],
   );
-  const err = (campo: string) => (mostrar ? hallazgos.find((h) => h.campo === campo)?.mensaje : undefined);
+  // Una fecha mal escrita es un dato errado, no un faltante: se marca en cuanto se escribe, sin esperar a enviar.
+  const err = (campo: string) => (mostrar || CAMPOS_DE_FECHA.has(campo) ? hallazgos.find((h) => h.campo === campo)?.mensaje : undefined);
   const vistaLista = vista.datos && !vista.pendiente && !vista.error ? vista.datos : null;
   const avisos = useMemo(() => combinar(advertenciasLocales(f), vistaLista?.advertencias ?? []), [f, vistaLista]);
 

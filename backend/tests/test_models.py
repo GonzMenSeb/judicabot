@@ -1,8 +1,10 @@
 import json
+from datetime import date
 
 import pytest
 from anthropic.lib._parse._transform import to_json_output_format
 from pydantic import ValidationError
+from test_graph import ingesta_sintetica
 
 from tutela2.config import Config
 from tutela2.llm import esquema_gemini
@@ -19,6 +21,7 @@ from tutela2.models import (
     Doc,
     Estado,
     EvidenciaDoc,
+    Fechas,
     Identificacion,
     Ingesta,
     MencionLLM,
@@ -103,9 +106,63 @@ def test_orden_numerales_indice_fuera_de_rango():
 
 
 def test_fechas_iso():
-    assert any("2026-13-01" in e for e in _decision(fecha_fallo="2026-13-01").errores())
-    assert any("fecha_oficio" in e for e in _decision(fecha_oficio="xx").errores())
+    assert "La fecha del fallo no es válida." in _decision(fecha_fallo="2026-13-01").errores()
+    assert "La fecha del fallo no es válida." in _decision(fecha_fallo="٢٠٢٦-١١-١٧").errores()
+    assert "La fecha del oficio no es válida." in _decision(fecha_oficio="２０２６-１１-１７").errores()
+    assert "La fecha del oficio no es válida." in _decision(fecha_oficio="xx").errores()
     assert _decision(fecha_fallo="2026-10-21", fecha_oficio="2026-10-22").errores() == []
+
+
+def test_fechas_con_el_anio_fuera_de_2000_a_2100_son_errores_de_cada_campo():
+    d = _decision(fecha_fallo="0026-11-17", fecha_oficio="20266-01-01")
+    assert d.errores_de_fechas() == [
+        ("fecha_fallo", "El año de la fecha del fallo debe estar entre 2000 y 2100 (indicó 0026)."),
+        ("fecha_oficio", "El año de la fecha del oficio debe estar entre 2000 y 2100 (indicó 20266)."),
+    ]
+    assert [m for _, m in d.errores_de_fechas()] == d.errores()[-2:]
+    assert _decision(fecha_fallo="9999-12-31").errores_de_fechas()[0][0] == "fecha_fallo"
+    assert _decision().errores_de_fechas() == [] and _decision(fecha_fallo="2000-01-01", fecha_oficio="2100-12-31").errores() == []
+
+
+HOY = date(2026, 11, 4)
+
+
+def _avisos(md=None, hoy=HOY, **cambios):
+    return _decision(**cambios).advertencias_de_fechas(md or ingesta_sintetica().metadatos, hoy)
+
+
+def test_fecha_del_fallo_anterior_al_reparto_o_al_fallo_de_primera_instancia_se_avisa_sin_bloquear():
+    [(campo, mensaje)] = _avisos(fecha_fallo="2026-09-30")
+    assert campo == "fecha_fallo"
+    assert mensaje == "La fecha del fallo (30 de septiembre de 2026) es anterior a la fecha de reparto (5 de octubre de 2026): revise que sea correcta."
+    assert _decision(fecha_fallo="2026-09-30").errores() == []
+    sin_reparto = ingesta_sintetica().metadatos.model_copy(update={"fechas": Fechas(fallo_a_quo="2026-09-21")})
+    [(_, mensaje)] = _avisos(sin_reparto, fecha_fallo="2026-09-20")
+    assert mensaje == "La fecha del fallo (20 de septiembre de 2026) es anterior al fallo de primera instancia (21 de septiembre de 2026): revise que sea correcta."
+    assert _avisos(sin_reparto, fecha_fallo="2026-09-21") == []
+
+
+def test_fecha_del_fallo_posterior_a_hoy_se_avisa_y_la_fecha_valida_no_avisa():
+    [(campo, mensaje)] = _avisos(fecha_fallo="2026-11-05")
+    assert campo == "fecha_fallo"
+    assert mensaje == "La fecha del fallo (5 de noviembre de 2026) es posterior a hoy (4 de noviembre de 2026): revise que sea correcta."
+    assert _avisos(fecha_fallo="2026-11-04") == [] and _avisos(fecha_fallo="2026-10-05") == [] and _avisos() == []
+    assert _avisos(hoy=None, fecha_fallo="2062-11-05") == []
+
+
+def test_fecha_del_oficio_anterior_al_fallo_o_a_hoy_se_avisa():
+    [(campo, mensaje)] = _avisos(fecha_fallo="2026-10-20", fecha_oficio="2026-10-19")
+    assert campo == "fecha_oficio"
+    assert mensaje == "La fecha del oficio (19 de octubre de 2026) es anterior a la fecha del fallo (20 de octubre de 2026): revise que sea correcta."
+    [(campo, mensaje)] = _avisos(fecha_oficio="2026-11-03")
+    assert campo == "fecha_oficio" and "anterior a la fecha del fallo (4 de noviembre de 2026)" in mensaje
+    assert _avisos(fecha_fallo="2026-10-20", fecha_oficio="2026-10-20") == [] and _avisos(fecha_oficio="2026-11-05") == []
+
+
+def test_las_advertencias_de_fechas_solo_valen_al_decidir_y_ignoran_fechas_invalidas():
+    rehacer = Decision(accion="rehacer_apertura", instruccion="x", fecha_fallo="2020-01-01")
+    assert rehacer.advertencias_de_fechas(ingesta_sintetica().metadatos, HOY) == []
+    assert _avisos(fecha_fallo="0026-11-17", fecha_oficio="xx") == []
 
 
 def test_numeral_libre_vacio():

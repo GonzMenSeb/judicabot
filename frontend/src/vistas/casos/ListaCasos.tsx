@@ -5,7 +5,7 @@ import { api, ErrorApi, esCasoNoEncontrado } from "../../api";
 import type { CasoEliminado, CasoRestaurado, CasoResumen } from "../../api/contrato";
 import { mostrarToast, plural, pluralizar, versionCasos } from "../../estado";
 import { consulta, reemplazarConsulta, ruta } from "../../rutas";
-import { Boton, cx, Dialogo, Vacio } from "../../ui";
+import { Aviso, Boton, cx, Dialogo, Vacio } from "../../ui";
 import { estadoDe, generales, infoProceso, PROCESOS, procesoDe, propiasVisibles, type TipoProceso } from "./facetas";
 import { hrefCaso } from "./agrupar";
 import { Ficha, FichaCompacta } from "./Ficha";
@@ -20,6 +20,7 @@ import {
   deshacer,
   elegirEstado,
   elegirProceso,
+  fechasDescartadas,
   inicial,
   limpiar,
   ORDENES,
@@ -216,6 +217,8 @@ function Lista({ casos, proceso, id, alEliminar }: PropsLista) {
   const defaults = useMemo(() => inicial(proceso), [proceso]);
   const leer = (q: string) => deserializar(q, { defaults, casos });
   const [filtros, setFiltros] = useState(() => leer(consulta.peek()));
+  /** Fechas de la URL que no se pudieron aplicar (año fuera de 2000–2100…): se avisan y la URL se corrige a lo aplicado. */
+  const [descartadas, setDescartadas] = useState(() => fechasDescartadas(consulta.peek()));
   const [guardado, setGuardado] = useState<Filtros | null>(null);
   const [limite, setLimite] = useState(PAGINA);
   const [compacta, setCompacta] = useState(leerCompacta);
@@ -232,10 +235,23 @@ function Lista({ casos, proceso, id, alEliminar }: PropsLista) {
   useEffect(() => {
     if (externa === escrita.current || ruta.peek().vista !== vista.current) return;
     escrita.current = externa;
-    setFiltros(leer(externa));
+    const leidos = leer(externa);
+    const fuera = fechasDescartadas(externa);
+    setFiltros(leidos);
+    setDescartadas(fuera);
     setGuardado(null);
     setLimite(PAGINA);
+    if (fuera.length) {
+      escrita.current = serializar(leidos, defaults);
+      reemplazarConsulta(escrita.current);
+    }
   }, [externa]);
+
+  useEffect(() => {
+    if (!descartadas.length || ruta.peek().vista !== vista.current) return;
+    escrita.current = serializar(filtros, defaults);
+    reemplazarConsulta(escrita.current);
+  }, []);
 
   useEffect(() => {
     if (!enfocar.current) return;
@@ -258,6 +274,7 @@ function Lista({ casos, proceso, id, alEliminar }: PropsLista) {
     if (ruta.peek().vista === vista.current) reemplazarConsulta(escrita.current);
   };
   const cambiar = (f: Filtros) => {
+    if (f.fecha !== filtros.fecha || f.desde !== filtros.desde || f.hasta !== filtros.hasta) setDescartadas([]);
     escribir(f);
     setGuardado(null);
     setLimite(PAGINA);
@@ -280,7 +297,7 @@ function Lista({ casos, proceso, id, alEliminar }: PropsLista) {
   const todas = [...facetas, ...propias];
   const preds = predicados(filtros, hoy);
   const visibles = casos.filter((c) => pasa(c, preds));
-  const aplicados = activos(filtros, defaults, todas);
+  const aplicados = activos(filtros, defaults, todas, hoy);
   const ordenados = ordenarPor(visibles, filtros.orden);
   const grupos = agruparPor(ordenados, filtros.agrupar, limite);
   const agrupado = filtros.agrupar !== "ninguno";
@@ -376,6 +393,24 @@ function Lista({ casos, proceso, id, alEliminar }: PropsLista) {
         estadoCambiado={aplicados.some((a) => a.clave === "estado")}
         cambiar={cambiar}
       />
+      {descartadas.length > 0 && (
+        <Aviso
+          tipo="alerta"
+          class="aviso-fechas"
+          titulo="No se aplicó una fecha de «Trabajado»"
+          acciones={
+            <button type="button" class="enlace" onClick={() => setDescartadas([])}>
+              Cerrar
+            </button>
+          }
+        >
+          {descartadas.map((d) => (
+            <p key={d.lado}>
+              {d.motivo} El enlace traía «{d.valor.slice(0, 24)}».
+            </p>
+          ))}
+        </Aviso>
+      )}
       <div class="resultados">
         <p class="lista-cuenta" ref={cuenta}>
           <span role="status">

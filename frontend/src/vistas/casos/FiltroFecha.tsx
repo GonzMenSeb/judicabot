@@ -1,8 +1,9 @@
-import { useState } from "preact/hooks";
+import { useId, useState } from "preact/hooks";
 import type { CasoResumen } from "../../api/contrato";
 import { diaIso, estadoServidor, fechaCorta, plural } from "../../estado";
+import { FECHA_MIN } from "../../estado/fechas";
 import { cx } from "../../ui";
-import { actividad, conteoFechas, elegirDia, elegirPreset, FECHAS, fijarRango, pasa, rangoDe, type Filtros, type Predicado } from "./filtros";
+import { actividad, conteoFechas, elegirDia, elegirPreset, errorDeRango, FECHAS, fijarRango, pasa, rangoDe, type Filtros, type Predicado } from "./filtros";
 
 export interface PropsFiltroFecha {
   filtros: Filtros;
@@ -12,6 +13,8 @@ export interface PropsFiltroFecha {
   hoy: Date;
   cambiar: (f: Filtros) => void;
 }
+
+type Lado = "desde" | "hasta";
 
 const nombreDia = new Intl.DateTimeFormat("es-CO", { weekday: "long", day: "numeric", month: "long" });
 
@@ -23,6 +26,9 @@ const fechaDe = (iso: string) => {
 /** Contenido del desplegable «Trabajado»: presets con conteo, histograma de 30 días y Desde/Hasta. */
 export function FiltroFecha({ filtros, casos, preds, hoy, cambiar }: PropsFiltroFecha) {
   const [primerDia, setPrimerDia] = useState<string | null>(null);
+  /** Lo tecleado en Desde/Hasta que no es una fecha válida: se ve y se explica, pero no se aplica ni llega a la URL. */
+  const [borrador, setBorrador] = useState<Partial<Record<Lado, string>>>({});
+  const id = useId();
   const conteos = conteoFechas(casos, preds, hoy);
   const dias = actividad(
     casos.filter((c) => pasa(c, preds, "fecha")),
@@ -38,7 +44,42 @@ export function FiltroFecha({ filtros, casos, preds, hoy, cambiar }: PropsFiltro
   const festivos = new Set(estadoServidor.value?.festivos ?? []);
   const fijar = (f: Filtros) => {
     setPrimerDia(null);
+    setBorrador({});
     cambiar(f);
+  };
+  const escribir = (lado: Lado, valor: string) => {
+    if (valor !== "" && errorDeRango(valor, lado)) {
+      setBorrador((b) => ({ ...b, [lado]: valor }));
+      return;
+    }
+    setBorrador((b) => ({ ...b, [lado]: undefined }));
+    setPrimerDia(null);
+    cambiar(lado === "desde" ? fijarRango(filtros, valor, hasta) : fijarRango(filtros, desde, valor));
+  };
+  const campo = (lado: Lado, etiqueta: string, aplicado: string) => {
+    const valor = borrador[lado] ?? aplicado;
+    const error = borrador[lado] === undefined ? null : errorDeRango(valor, lado);
+    return (
+      <div class="rango-campo">
+        <label>
+          {etiqueta}
+          <input
+            type="date"
+            value={valor}
+            min={FECHA_MIN}
+            max={hoyIso}
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? `${id}-${lado}` : undefined}
+            onChange={(e) => escribir(lado, e.currentTarget.value)}
+          />
+        </label>
+        {error && (
+          <p class="rango-error" id={`${id}-${lado}`}>
+            {error} No se aplicó.
+          </p>
+        )}
+      </div>
+    );
   };
 
   return (
@@ -90,14 +131,8 @@ export function FiltroFecha({ filtros, casos, preds, hoy, cambiar }: PropsFiltro
         <p class="histo-pie">{pendiente ? "Ahora toque el último día del rango." : "Toque un día, o dos para un rango. Rayado: fin de semana o festivo."}</p>
       </div>
       <div class="rango">
-        <label>
-          Desde
-          <input type="date" value={desde} max={hoyIso} onChange={(e) => fijar(fijarRango(filtros, e.currentTarget.value, hasta))} />
-        </label>
-        <label>
-          Hasta
-          <input type="date" value={hasta} max={hoyIso} onChange={(e) => fijar(fijarRango(filtros, desde, e.currentTarget.value))} />
-        </label>
+        {campo("desde", "Desde", desde)}
+        {campo("hasta", "Hasta", hasta)}
       </div>
     </>
   );

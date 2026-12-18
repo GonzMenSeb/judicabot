@@ -261,7 +261,8 @@ def test_una_fecha_del_auto_invalida_se_explica_en_espanol_por_campo(caso, tmp_p
     ruta = _archivo(tmp_path, "auto.json", json.dumps({"fecha": "mañana"}))
     codigo, resultado, _ = _ejecutada(capsys, "revisar", "--caso", str(caso), "--auto", str(ruta))
     assert codigo == 1 and resultado["ok"] is False and resultado["estado"] == "revision"
-    assert resultado["error"] == "Datos del auto no válidos: fecha: no es una fecha ISO válida: 'mañana'"
+    assert resultado["error"] == "La fecha del auto no es válida."
+    assert resultado["errores"] == [{"campo": "auto.fecha", "mensaje": "La fecha del auto no es válida."}]
     assert "pydantic" not in resultado["error"] and "validation error" not in resultado["error"]
     assert not (caso / "auto.json").exists()
 
