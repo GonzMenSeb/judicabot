@@ -747,3 +747,6 @@ class Estado(TypedDict, total=False):
     jev_metadatos: Optional[dict[str, Any]]
     apoderados: Optional[dict[str, Any]]
     ediciones_humanas: list[str]
+    decision_previa_correccion: Optional[dict[str, Any]]
+    restauracion_correccion: Optional[dict[str, Any]]
+    fallos_anteriores_al_descarte: int

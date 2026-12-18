@@ -68,6 +68,12 @@ def main(argv: list[str] | None = None) -> int:
         help="Solo para continuar: reintenta aunque la IA haya fallado varias veces seguidas (puede volver a cobrar el expediente)",
     )
     parser.add_argument(
+        "--confirmar-sin-texto",
+        nargs="+",
+        metavar="ID",
+        help="Solo para iniciar: acepta redactar sin el texto de las piezas obligatorias indicadas por su doc_id",
+    )
+    parser.add_argument(
         "--descartar",
         action="store_true",
         help=(
@@ -96,8 +102,12 @@ def main(argv: list[str] | None = None) -> int:
             resultado = api.revisar(args.caso, _json(args.roles), _json(args.auto))
         elif args.comando == "continuar":
             resultado = api.continuar(args.caso, forzar=args.forzar)
-        elif args.comando in ("nuevo", "iniciar"):
-            resultado = getattr(api, args.comando)(args.caso, descartar=args.descartar)
+        elif args.comando == "iniciar":
+            resultado = api.iniciar(args.caso, descartar=args.descartar, confirmar_sin_texto=args.confirmar_sin_texto)
+            if not resultado["ok"] and (ids := resultado["resumen"].get("obligatorios_sin_texto")):
+                resultado["error"] += f" Para continuar, use --confirmar-sin-texto {' '.join(ids)}."
+        elif args.comando == "nuevo":
+            resultado = api.nuevo(args.caso, descartar=args.descartar)
         else:
             resultado = getattr(api, args.comando)(args.caso)
 

@@ -159,7 +159,7 @@ export function Seguimiento(props: PropsSeguimiento) {
 
   const elegir = (id: EtapaProceso) => setFijada(id === activa ? null : id);
 
-  const errorFin = fin?.estado === "error" || (fin !== null && final?.estado === "error");
+  const errorFin = !final?.correccion_descartada && (fin?.estado === "error" || (fin !== null && final?.estado === "error"));
   const modelo = estadoServidor.value?.modelo;
   const estadoVisible = estados[visible];
   const sinEventos = eventos.length === 0;
@@ -196,6 +196,7 @@ export function Seguimiento(props: PropsSeguimiento) {
           }
           cmd={completo.cmd}
           tope={Boolean(final?.tope_intentos)}
+          correccion={final?.correccion_descartable}
           proveedor={final?.proveedor_llm ?? null}
           alNuevoJob={completo.alNuevoJob}
           alReintentar={completo.alReintentar}

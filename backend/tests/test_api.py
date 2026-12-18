@@ -5,16 +5,30 @@ import sqlite3
 from datetime import datetime
 
 import pytest
+from langgraph.types import Command
 from test_graph import AUTO, DECISION, FALLO_DOCX, Verificador, ingesta_sintetica
 
-from tutela2 import api, cli, decision_vista, descarte, fallos, graph, ingest, llm, termino
+from tutela2 import (
+    api,
+    cli,
+    correcciones,
+    decision_vista,
+    descarte,
+    ediciones,
+    fallos,
+    graph,
+    ingest,
+    llm,
+    registro_apoderados,
+    termino,
+)
 from tutela2 import citas as citas_real
 from tutela2 import config as cfgmod
 from tutela2.config import Config, JevConfig, LLMConfig
 from tutela2.jev import FakeJev
 from tutela2.letras import fecha_larga
 from tutela2.llm import ErrorLLM
-from tutela2.models import Ingesta
+from tutela2.models import Identificacion, Ingesta
 
 
 @pytest.fixture(autouse=True)
@@ -522,6 +536,160 @@ def test_cli_reanuda_una_correccion_atascada_sin_descartar_el_borrador(caso, mon
     assert (caso / "decision.json").read_bytes() == guardada
     assert (caso / "caso.json").read_bytes() == ingesta
     assert api.decidir(caso, DECISION)["estado"] == "terminado"
+
+
+@pytest.mark.parametrize("accion", ["rehacer_apertura", "rehacer_consideraciones"])
+def test_descartar_recupera_borrador_ediciones_y_decision_anterior_sin_ia(caso, monkeypatch, accion):
+    assert api.nuevo(caso)["ok"] and api.iniciar(caso)["ok"]
+    decision = caso / "decision.json"
+    assert api.decidir(caso, {"accion": "rehacer_consideraciones", "instruccion": "Primera corrección."})["ok"]
+    decision_previa = decision.read_bytes()
+    anterior = api.estado(caso)
+    pieza = "apertura.antecedentes_hechos"
+    parrafo = anterior["resumen"]["apertura"]["antecedentes_hechos"].split("\n\n")[0]
+    editado = api.editar_pieza(caso, pieza, 0, parrafo, "Párrafo editado por la persona.")
+    previo = caso / "salidas" / "trabajo" / "previo.docx"
+    archivos = {p: p.read_bytes() for p in (previo, caso / ediciones.ARCHIVO, caso / "caso.json")}
+
+    cliente = _Contador()
+    monkeypatch.setattr(llm, "cliente_para", lambda cfg: cliente)
+    correccion = {"accion": accion, "instruccion": "Corrección que falla."}
+    assert not api.decidir(caso, correccion)["ok"]
+    for _ in range(2):
+        assert not api.continuar(caso)["ok"]
+    detenido = api.continuar(caso)
+    assert detenido["tope_intentos"] and cliente.llamadas == 3
+    ruta_fallos = caso / fallos.ARCHIVO
+    log_fallos = ruta_fallos.read_bytes()
+    ruta_ediciones = caso / ediciones.LOG
+    log_ediciones = ruta_ediciones.read_bytes()
+
+    def prohibido(cfg):
+        pytest.fail("No se debe crear un cliente para descartar una corrección")
+
+    monkeypatch.setattr(llm, "cliente_para", prohibido)
+    punto = detenido["correccion_descartable"]
+    restaurado = api.descartar_correccion(caso, punto)
+    assert restaurado["ok"] and restaurado["estado"] == "esperando_decision"
+    assert not restaurado["tope_intentos"]
+    for campo in ("apertura", "consideraciones", "citas", "decision", "bitacora"):
+        assert restaurado["resumen"][campo] == anterior["resumen"][campo]
+    assert restaurado["payload"] == anterior["payload"]
+    assert api.ediciones(caso) == editado
+    assert {p: p.read_bytes() for p in archivos} == archivos
+    assert decision.read_bytes() == decision_previa
+    assert ruta_fallos.read_bytes() == log_fallos
+    assert ruta_ediciones.read_bytes() == log_ediciones
+    with api._grafo(caso, cfgmod.cargar(caso)) as (g, hilo):
+        fallido = g.get_state({**hilo, "configurable": {**hilo["configurable"], "checkpoint_id": punto}})
+        assert fallido.values["decisiones"][-1]["instruccion"] == correccion["instruccion"]
+    with pytest.raises(correcciones.NoDescartable, match="estado del caso cambió"):
+        api.descartar_correccion(caso, punto)
+
+    monkeypatch.setattr(llm, "cliente_para", lambda cfg: cliente)
+    assert not api.decidir(caso, correccion)["ok"]
+    assert not api.estado(caso)["tope_intentos"]
+    assert not api.continuar(caso)["ok"]
+    assert cliente.llamadas == 5
+    monkeypatch.setattr(llm, "cliente_para", lambda cfg: llm.FakeClient())
+    assert api.continuar(caso, forzar=True)["estado"] == "esperando_decision"
+    assert "correccion_descartable" not in api.estado(caso)
+    assert api.decidir(caso, DECISION)["estado"] == "terminado"
+
+
+def test_descartar_tras_redaccion_parcial_conserva_llamadas_y_reanuda_el_descarte_local(caso, monkeypatch):
+    assert api.nuevo(caso)["ok"]
+    anterior = api.iniciar(caso)
+    fake = llm.FakeClient()
+    llamar = fake.estructurado
+
+    def estructurado(nodo, *args):
+        if nodo == "consideraciones":
+            raise ErrorLLM("Interrupción sintética después de corregir la apertura.")
+        return llamar(nodo, *args)
+
+    monkeypatch.setattr(fake, "estructurado", estructurado)
+    monkeypatch.setattr(llm, "cliente_para", lambda cfg: fake)
+    assert not api.decidir(caso, {"accion": "rehacer_apertura", "instruccion": "Revisar la apertura."})["ok"]
+    detenido = api.estado(caso)
+    assert len(detenido["resumen"]["bitacora"]) > len(anterior["resumen"]["bitacora"])
+    original = correcciones.restaurar_archivo
+
+    def interrumpir(state):
+        original(state)
+        raise OSError("Interrupción sintética después de restaurar decision.json.")
+
+    monkeypatch.setattr(correcciones, "restaurar_archivo", interrumpir)
+    with pytest.raises(OSError, match="sintética"):
+        api.descartar_correccion(caso, detenido["correccion_descartable"])
+    assert not (caso / "decision.json").exists()
+    assert api.estado(caso)["estado"] == "error"
+
+    monkeypatch.setattr(correcciones, "restaurar_archivo", original)
+    monkeypatch.setattr(llm, "cliente_para", lambda cfg: pytest.fail("La restauración pendiente es local"))
+    restaurado = api.continuar(caso)
+    assert restaurado["estado"] == "esperando_decision" and restaurado["correccion_descartada"]
+    assert restaurado["resumen"]["bitacora"] == detenido["resumen"]["bitacora"]
+    assert restaurado["resumen"]["citas"] == anterior["resumen"]["citas"]
+
+
+@pytest.mark.parametrize("cambio", ["decision", "ediciones", "apoderados"])
+def test_no_descarta_si_cambiaron_archivos_que_la_restauracion_no_puede_reconciliar(caso, monkeypatch, cambio):
+    assert api.nuevo(caso)["ok"] and api.iniciar(caso)["ok"]
+    monkeypatch.setattr(llm, "cliente_para", lambda cfg: _Contador())
+    assert not api.decidir(caso, {"accion": "rehacer_apertura", "instruccion": "Revisar apertura."})["ok"]
+    punto = api.estado(caso)["correccion_descartable"]
+    if cambio == "apoderados":
+        registro_apoderados.espejar(caso, Identificacion(alertas=["Identificación distinta."]))
+        ruta = registro_apoderados.ruta(caso)
+    else:
+        ruta = caso / ("decision.json" if cambio == "decision" else ediciones.ARCHIVO)
+        ruta.write_text('{"ajeno_a_la_correccion": true}', encoding="utf-8")
+    bytes_antes = ruta.read_bytes()
+    assert "correccion_descartable" not in api.estado(caso)
+    with pytest.raises(correcciones.NoDescartable):
+        api.descartar_correccion(caso, punto)
+    assert ruta.read_bytes() == bytes_antes and api.estado(caso)["estado"] == "error"
+
+
+@pytest.mark.parametrize("tenia_correccion", [False, True])
+def test_no_descarta_una_correccion_pedida_antes_de_guardar_el_estado_anterior(caso, tenia_correccion):
+    assert api.nuevo(caso)["ok"] and api.iniciar(caso)["ok"]
+    correccion = {"accion": "rehacer_consideraciones", "instruccion": "Corrección antigua."}
+    if tenia_correccion:
+        assert api.decidir(caso, correccion)["ok"]
+    ruta = caso / "decision.json"
+    enviada = json.dumps(correccion).encode()
+    ruta.write_bytes(enviada)
+    previo = caso / "salidas" / "trabajo" / "previo.docx"
+    with api._grafo(caso, cfgmod.cargar(caso), _Contador()) as (g, hilo):
+        with pytest.raises(ErrorLLM):
+            g.invoke(
+                Command(
+                    update={"decision_previa_correccion": None},
+                    resume={**correccion, "previo_sha256": correcciones.huella(previo)},
+                ),
+                hilo, durability="sync",
+            )
+        punto = correcciones.punto(g.get_state(hilo))
+    assert "correccion_descartable" not in api.estado(caso)
+    with pytest.raises(correcciones.NoDescartable, match="antes de que se guardara"):
+        api.descartar_correccion(caso, punto)
+    assert ruta.read_bytes() == enviada and api.estado(caso)["estado"] == "error"
+
+
+@pytest.mark.parametrize("final", [False, True])
+def test_descartar_no_rebobina_la_redaccion_ordinaria(caso, monkeypatch, final):
+    assert api.nuevo(caso)["ok"]
+    if final:
+        assert api.iniciar(caso)["ok"]
+    monkeypatch.setattr(llm, "cliente_para", lambda cfg: _Contador())
+    assert not (api.decidir(caso, DECISION) if final else api.iniciar(caso))["ok"]
+    assert "correccion_descartable" not in api.estado(caso)
+    with api._grafo(caso, cfgmod.cargar(caso)) as (g, hilo):
+        punto = correcciones.punto(g.get_state(hilo))
+    with pytest.raises(correcciones.NoDescartable, match="No hay una corrección fallida"):
+        api.descartar_correccion(caso, punto)
 
 
 class _SinCoste:

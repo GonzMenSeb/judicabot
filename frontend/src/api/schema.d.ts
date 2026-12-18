@@ -202,6 +202,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/casos/{caso_id}/descartar-correccion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Descartar Correccion */
+        post: operations["descartar_correccion_api_casos__caso_id__descartar_correccion_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/casos/{caso_id}/ediciones": {
         parameters: {
             query?: never;
@@ -1031,6 +1048,11 @@ export interface components {
             /** Numerales */
             numerales: components["schemas"]["NumeralVista"][];
         };
+        /** DescartarCorreccionBody */
+        DescartarCorreccionBody: {
+            /** Punto */
+            punto: string;
+        };
         /** Despacho */
         Despacho: {
             /**
@@ -1605,6 +1627,11 @@ export interface components {
              * @enum {string}
              */
             cmd: "nuevo" | "iniciar" | "decidir" | "continuar";
+            /**
+             * Confirmar Sin Texto
+             * @description Al iniciar, doc_id de las piezas obligatorias que se acepta no poder leer.
+             */
+            confirmar_sin_texto?: string[];
             /** Decision */
             decision?: {
                 [key: string]: unknown;
@@ -2400,6 +2427,50 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    descartar_correccion_api_casos__caso_id__descartar_correccion_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                caso_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DescartarCorreccionBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: boolean;
+                    };
+                };
+            };
+            /** @description Hay una ejecución en curso o ya no se puede descartar esa corrección. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
             };
         };
     };

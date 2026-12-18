@@ -20,6 +20,7 @@ from fastapi.testclient import TestClient
 from tutela2 import config as cfgmod
 from tutela2 import server, termino
 from tutela2.config import Config, LLMConfig
+from tutela2.correcciones import NoDescartable
 from tutela2.rutas_ajustes_apoderados import CMD_IDENTIFICAR
 
 
@@ -118,6 +119,29 @@ def caso(cliente) -> str:
 )
 def test_sanear_ruta_valida(nombre, esperado):
     assert server.sanear_ruta(nombre) == esperado
+
+
+def test_descartar_correccion_respeta_el_job_activo_y_el_punto_confirmado(cliente, caso, api, monkeypatch):
+    def descartar(caso_dir, punto):
+        api.llamadas.append(("descartar_correccion", Path(caso_dir), punto))
+        if punto != "actual":
+            raise NoDescartable("El estado del caso cambió.")
+        return _envelope("esperando_decision")
+
+    monkeypatch.setattr(api.modulo, "descartar_correccion", descartar, raising=False)
+    url = f"/api/casos/{caso}/descartar-correccion"
+    api.soltar.clear()
+    job = cliente.post(f"/api/casos/{caso}/run", json={"cmd": "nuevo"}).json()["job_id"]
+    try:
+        r = cliente.post(url, json={"punto": "actual"})
+        assert r.status_code == 409 and "en curso" in r.json()["detail"]
+        assert all(llamada[0] != "descartar_correccion" for llamada in api.llamadas)
+    finally:
+        api.soltar.set()
+    _esperar(cliente, job)
+    r = cliente.post(url, json={"punto": "anterior"})
+    assert r.status_code == 409 and "cambió" in r.json()["detail"]
+    assert cliente.post(url, json={"punto": "actual"}).json() == {"ok": True}
 
 
 @pytest.mark.parametrize(
