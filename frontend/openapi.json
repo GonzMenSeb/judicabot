@@ -1092,6 +1092,21 @@
         "title": "DecisionVistaRespuesta",
         "type": "object"
       },
+      "DescartarCorreccionBody": {
+        "properties": {
+          "punto": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Punto",
+            "type": "string"
+          }
+        },
+        "required": [
+          "punto"
+        ],
+        "title": "DescartarCorreccionBody",
+        "type": "object"
+      },
       "Despacho": {
         "properties": {
           "cargo_escribiente": {
@@ -3781,6 +3796,62 @@
           }
         },
         "summary": "Vista Decision"
+      }
+    },
+    "/api/casos/{caso_id}/descartar-correccion": {
+      "post": {
+        "operationId": "descartar_correccion_api_casos__caso_id__descartar_correccion_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "caso_id",
+            "required": true,
+            "schema": {
+              "title": "Caso Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DescartarCorreccionBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "boolean"
+                  },
+                  "title": "Response Descartar Correccion Api Casos  Caso Id  Descartar Correccion Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "description": "Hay una ejecución en curso o ya no se puede descartar esa corrección."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Descartar Correccion"
       }
     },
     "/api/casos/{caso_id}/ediciones": {

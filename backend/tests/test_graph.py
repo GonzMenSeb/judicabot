@@ -262,6 +262,8 @@ def test_topologia_exacta(cfg, tmp_path):
         ("decision", "apertura"),
         ("decision", "consideraciones"),
         ("decision", "caso_concreto"),
+        ("decision", "restaurar_decision"),
+        ("restaurar_decision", "decision"),
         ("caso_concreto", "validar_caso"),
         ("validar_caso", "caso_concreto"),
         ("validar_caso", "ensamblar"),

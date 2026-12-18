@@ -96,6 +96,10 @@ class RevisionBody(BaseModel):
     auto: dict[str, Any] | None = None
 
 
+class DescartarCorreccionBody(BaseModel):
+    punto: str = Field(min_length=1, max_length=128)
+
+
 class ApiKeyBody(BaseModel):
     key: str
 
@@ -477,8 +481,35 @@ def estado_caso(caso_id: str) -> dict[str, Any]:
         # Un grafo a medias no es un error ni un fallo terminado; lo demás (resumen, salidas, ingesta) se conserva.
         resultado.update(estado="corriendo", ok=True, error=None, payload=None)
         resultado.pop("tope_intentos", None)
+        resultado.pop("correccion_descartable", None)
+        resultado.pop("correccion_descartada", None)
     resultado["proveedor_llm"] = proveedor_del_caso(caso_dir)
     return resultado
+
+
+@app.post(
+    "/api/casos/{caso_id}/descartar-correccion",
+    responses={409: {"description": "Hay una ejecución en curso o ya no se puede descartar esa corrección."}},
+)
+def descartar_correccion(caso_id: str, body: DescartarCorreccionBody) -> dict[str, bool]:
+    from tutela2.correcciones import NoDescartable
+
+    caso_dir = _dir_caso(caso_id)
+    with _LOCK:
+        if not caso_dir.is_dir():
+            raise HTTPException(404, "Caso no encontrado.")
+        if any(j["caso"] == caso_id and j["estado"] == "corriendo" for j in JOBS.values()):
+            raise HTTPException(409, "Ya hay una ejecución en curso para este caso.")
+        try:
+            resultado = _api().descartar_correccion(caso_dir, body.punto)
+        except NoDescartable as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except Exception as exc:
+            log.exception("No se pudo descartar la corrección de %s", caso_id)
+            raise HTTPException(500, "No se pudo completar el descarte. Recargue Proceso para consultar el estado.") from exc
+        if not resultado["ok"]:
+            raise HTTPException(500, resultado["error"])
+    return {"ok": True}
 
 
 def _bloqueo_apoderados(caso_dir: Path) -> str | None:
