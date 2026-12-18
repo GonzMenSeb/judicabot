@@ -266,7 +266,11 @@ def _ejecutar(job: dict[str, Any], fn: Callable[[], dict[str, Any]]) -> None:
 
 
 def _comando(
-    cmd: str, caso_dir: Path, decision: dict[str, Any] | None, forzar: bool = False, descartar: bool = False,
+    cmd: str,
+    caso_dir: Path,
+    decision: dict[str, Any] | None,
+    forzar: bool = False,
+    descartar: bool = False,
     confirmar_sin_texto: list[str] | None = None,
 ) -> dict[str, Any]:
     from tutela2 import preferencias
@@ -562,9 +566,10 @@ def ejecutar(caso_id: str, body: RunBody) -> dict[str, str]:
         for viejo in [i for i, j in JOBS.items() if j["estado"] != "corriendo"][:-50]:
             del JOBS[viejo]
             eventos.olvidar(viejo)
+    extra = {"confirmar_sin_texto": body.confirmar_sin_texto} if body.confirmar_sin_texto else {}
     threading.Thread(
         target=_ejecutar,
-        args=(job, lambda: _comando(body.cmd, caso_dir, body.decision, body.forzar, body.descartar, body.confirmar_sin_texto)),
+        args=(job, lambda: _comando(body.cmd, caso_dir, body.decision, body.forzar, body.descartar, **extra)),
         daemon=True,
     ).start()
     return {"job_id": job["id"]}
