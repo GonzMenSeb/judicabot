@@ -46,10 +46,11 @@ def _p(texto: str) -> re.Pattern[str]:
     return re.compile(texto, re.IGNORECASE)
 
 
-# Única tabla de familias del error del proveedor; ``llm._sin_coste`` la consulta por ``clave`` y
+# Única tabla de familias del error del proveedor; ``llm._error_proveedor`` la consulta por ``clave`` y
 # ``sin_coste(registro)`` por el texto. El orden importa: gana la primera que casa.
 FAMILIAS: tuple[Familia, ...] = (
     Familia("clave_ausente", True, re.compile(r"^(No hay credenciales para el proveedor|Falta la clave de la API)")),
+    Familia("conexion_indeterminada", False, re.compile(r"^Error del proveedor \(APIConnectionError\)")),
     Familia("saldo", True, _p(r"credit balance is too low")),
     Familia("clave_gemini", True, _p(r"API key not valid")),
     Familia(
@@ -72,7 +73,7 @@ FAMILIAS: tuple[Familia, ...] = (
             r"^Error del proveedor \((OverloadedError|InternalServerError|ServiceUnavailableError|DeadlineExceededError|ServerError)\)"
         ),
     ),
-    Familia("conexion", True, re.compile(r"^Error del proveedor \((APIConnectionError|ConnectError)\)")),
+    Familia("conexion", True, re.compile(r"^Error del proveedor \(ConnectError\)")),
     Familia(
         "tiempo_agotado",
         False,
@@ -104,8 +105,10 @@ def familia_de_texto(error: object) -> Familia | None:
 
 
 def sin_coste(registro: dict) -> bool:
-    """Si el fallo no cuenta para el tope: la marca del registro y, en las líneas viejas, su texto."""
+    """Usa la marca guardada salvo en el envoltorio de conexión, que antes se marcaba sin conocer la causa."""
+    encontrada = familia_de_texto(registro.get("error"))
+    if encontrada is not None and encontrada.clave == "conexion_indeterminada":
+        return False
     if "sin_coste" in registro:
         return bool(registro["sin_coste"])
-    encontrada = familia_de_texto(registro.get("error"))
     return encontrada is not None and encontrada.sin_coste

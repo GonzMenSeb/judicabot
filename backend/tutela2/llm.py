@@ -87,7 +87,9 @@ def _familia_del_error(e: BaseException) -> str | None:
 
     if isinstance(e, anthropic.APITimeoutError) or isinstance(e, httpx.TimeoutException):
         return "tiempo_agotado"
-    if isinstance(e, (anthropic.APIConnectionError, httpx.ConnectError)):
+    if isinstance(e, anthropic.APIConnectionError):
+        return "conexion" if isinstance(e.__cause__, httpx.ConnectError) else "conexion_indeterminada"
+    if isinstance(e, httpx.ConnectError):
         return "conexion"
     estado = getattr(e, "status_code", None)
     if estado is None:
@@ -110,9 +112,11 @@ def _familia_del_error(e: BaseException) -> str | None:
     return None
 
 
-def _sin_coste(e: BaseException) -> bool:
+def _error_proveedor(e: BaseException, *, hubo_respuesta: bool = False) -> ErrorLLM:
     familia = _familia_del_error(e)
-    return familia is not None and fallos.familia(familia).sin_coste
+    tipo = "ConnectError" if familia == "conexion" else type(e).__name__
+    sin_coste = not hubo_respuesta and familia is not None and fallos.familia(familia).sin_coste
+    return ErrorLLM(f"Error del proveedor ({tipo}): {e}", sin_coste=sin_coste)
 
 
 class ErrorLLMDegenerado(ErrorLLM):
@@ -223,9 +227,9 @@ class AnthropicClient:
         except TypeError as e:
             if "authentication" not in str(e):
                 raise
-            raise ErrorLLM(MENSAJE_SIN_CLAVE["anthropic"], sin_coste=True) from e
+            raise ErrorLLM(MENSAJE_SIN_CLAVE["anthropic"], sin_coste=not previos) from e
         except (anthropic.AnthropicError, httpx.HTTPError) as e:
-            raise ErrorLLM(f"Error del proveedor ({type(e).__name__}): {e}", sin_coste=_sin_coste(e)) from e
+            raise _error_proveedor(e, hubo_respuesta=bool(previos)) from e
         if resp.stop_reason == "refusal":
             raise ErrorLLM("El modelo rechazó la solicitud (stop_reason=refusal).")
         if resp.stop_reason == "max_tokens":
@@ -398,7 +402,7 @@ class GeminiClient:
                 _consumir_gemini,
             )
         except (errors.APIError, errors.UnknownApiResponseError, httpx.HTTPError) as e:
-            raise ErrorLLM(f"Error del proveedor ({type(e).__name__}): {e}", sin_coste=_sin_coste(e)) from e
+            raise _error_proveedor(e) from e
         if resp.bloqueo:
             raise ErrorLLM(f"Gemini bloqueó la solicitud (block_reason={_nombre(resp.bloqueo)}).")
         if resp.fin == types.FinishReason.MAX_TOKENS:

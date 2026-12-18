@@ -462,7 +462,7 @@ def decidir(caso_dir: str | Path, decision: dict) -> dict:
             if actual != "esperando_decision":
                 mensaje = f"No hay una decisión pendiente (estado: {actual})."
                 if actual == "error":
-                    mensaje += ' Si ya envió la decisión, quedó guardada: use "Continuar ejecución" en la pestaña Ejecutar.'
+                    mensaje += " Reanude la ejecución desde Proceso (o con `tutela2 continuar`), sin volver a enviar la decisión."
                 return _respuesta(actual, caso_dir, ok=False, error=mensaje)
             valores = dict(antes.values)
             capa, _ = _sincronizar(caso_dir, cfg, valores)
@@ -508,7 +508,7 @@ def decidir(caso_dir: str | Path, decision: dict) -> dict:
 def _fallos_consecutivos(nodo: str, bitacora: list[dict], caso_dir: Path, cfg: Config | None = None) -> list[dict]:
     """Fallos del nodo posteriores a su último éxito que cuentan para el tope de reintentos.
 
-    No cuentan los que no costaron nada (``fallos.sin_coste``: clave ausente, 401/403/429, 5xx, sin conexión) ni,
+    No cuentan los que ``fallos.sin_coste`` identifica como no cobrables ni,
     si se da ``cfg``, los de otro proveedor, modelo o ``max_tokens`` (cambiar la causa reinicia la cuenta). Una
     línea sin esos campos, escrita por una versión anterior, cuenta como coincidente.
     """
@@ -557,8 +557,8 @@ def _mensaje_tope(snap: Any, cfg: Config, caso_dir: Path) -> str | None:
         return None
     return (
         f"La llamada a la IA falló {len(seguidos)} veces seguidas en {_ETAPAS.get(nodo, nodo)} "
-        f"(último error: {seguidos[-1].get('error', 'desconocido')}). Para no volver a enviar y cobrar el "
-        "expediente sin necesidad, «Continuar» ya no la repite. Revise la clave y el modelo en Inteligencia "
+        f"(último error: {seguidos[-1].get('error', 'desconocido')}). Para evitar otro envío que podría generar "
+        "un cobro, «Continuar» ya no la repite. Revise la clave y el modelo en Inteligencia "
         "artificial y, cuando haya corregido la causa, use «Reintentar de todos modos» "
         "(en la línea de comandos, `continuar --forzar`)."
     )

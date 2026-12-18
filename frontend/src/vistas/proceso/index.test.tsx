@@ -486,6 +486,17 @@ describe("sin ejecución activa", () => {
       await waitFor(() => expect(ultima().url).toBe("/api/jobs/j2/eventos"));
     });
 
+    it("usa el tope guardado aunque la vista recuerde una ejecución anterior", async () => {
+      conTope();
+      casoActual.value = "c1";
+      jobActual.value = "j1";
+      render(<Proceso caso="c1" />);
+      expect(await screen.findByRole("button", { name: "Reintentar de todos modos" })).toBeTruthy();
+      expect(servidor.llamadas).not.toContain("/api/jobs/j1");
+      expect(FuenteSimulada.instancias).toHaveLength(0);
+      expect(servidor.runs).toEqual([]);
+    });
+
     it("«Cancelar» cierra la confirmación sin lanzar nada", async () => {
       conTope();
       render(<Proceso caso="c1" />);

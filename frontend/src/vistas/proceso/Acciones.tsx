@@ -121,7 +121,7 @@ export function BloqueError({ caso, mensaje, cmd, tope = false, proveedor = null
         }
       >
         <p>
-          La IA ya falló varias veces seguidas en este paso. Un nuevo intento vuelve a enviar el expediente al proveedor y puede volver a
+          La IA ya falló varias veces seguidas en este paso. Un nuevo intento puede volver a enviar el expediente al proveedor y puede volver a
           cobrarse. Hágalo solo si ya corrigió la causa (por ejemplo, la clave o el modelo en Inteligencia artificial) o si el proveedor ya
           se recuperó.
         </p>
