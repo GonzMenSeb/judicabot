@@ -67,6 +67,33 @@ def _tocar(ruta: Path, horas: int = 1) -> None:
     os.utime(ruta, (futuro, futuro))
 
 
+class RelojGrueso:
+    """Reloj simulado y archivos con el mtime redondeado al tick, como los del núcleo: dos escrituras del mismo tick comparten mtime."""
+
+    TICK_NS = 10_000_000
+
+    def __init__(self, monkeypatch):
+        self.ahora = time.time_ns() + 3600 * 10**9
+        self.esperas: list[float] = []
+        monkeypatch.setattr(resumen_caso, "time_ns", lambda: self.ahora)
+        monkeypatch.setattr(resumen_caso, "sleep", lambda segundos: self.dormir(segundos))
+
+    def dormir(self, segundos: float) -> None:
+        self.esperas.append(segundos)
+        self.ahora += round(segundos * 1e9)
+
+    def escribir(self, ruta: Path, texto: str) -> int:
+        ruta.write_text(texto, encoding="utf-8")
+        mtime = self.ahora - self.ahora % self.TICK_NS
+        os.utime(ruta, ns=(mtime, mtime))
+        return mtime
+
+
+@pytest.fixture
+def reloj(monkeypatch) -> RelojGrueso:
+    return RelojGrueso(monkeypatch)
+
+
 def _fijar_termino(caso: Path, inicio: str = "2026-11-10", dias: int = 5, unidad: str = "habiles", horas: int = 1) -> None:
     termino.guardar_termino(caso, Termino(inicio=inicio, dias=dias, unidad=unidad))
     _tocar(caso / ".datos_caso.json", horas)
@@ -309,6 +336,69 @@ def test_cambio_de_mtime_invalida_el_cache(caso, llamadas_estado, archivo):
     os.utime(ruta, (futuro, futuro))
     resumen_caso.leer(caso)
     assert llamadas_estado["n"] == antes + 1
+
+
+@pytest.mark.parametrize(
+    "antes, despues",
+    [
+        (None, {"inicio": "2026-11-10", "dias": 5, "unidad": "habiles"}),
+        ({"inicio": "2026-11-10", "dias": 5, "unidad": "habiles"}, {"inicio": "2026-11-10", "dias": 6, "unidad": "habiles"}),
+        ({"inicio": "2026-11-10", "dias": 5, "unidad": "habiles"}, {"inicio": "2026-11-11", "dias": 5, "unidad": "habiles"}),
+    ],
+    ids=["de_nulo_a_fijado", "mismo_tamano_otros_dias", "mismo_tamano_otro_inicio"],
+)
+def test_una_reescritura_del_mismo_tick_no_deja_el_resumen_con_el_termino_viejo(caso, reloj, antes, despues):
+    api.nuevo(caso)
+    reloj.escribir(caso / ".datos_caso.json", json.dumps({"termino": antes}))
+    previo = resumen_caso.actualizar(caso)["termino"]
+    reloj.escribir(caso / ".datos_caso.json", json.dumps({"termino": despues}))
+    assert resumen_caso.leer(caso)["termino"] == despues != previo
+
+
+def test_el_resumen_se_firma_cuando_el_tick_de_cada_archivo_ya_termino(caso, reloj):
+    api.nuevo(caso)
+    escrito = reloj.escribir(caso / "auto.json", json.dumps({"fecha_reparto": "2026-10-07"}))
+    assert reloj.esperas == []
+    resumen_caso.actualizar(caso)
+    assert len(reloj.esperas) == 1 and reloj.esperas[0] <= 2 * resumen_caso.VENTANA_NS / 1e9
+    assert reloj.ahora >= escrito + resumen_caso.VENTANA_NS
+    assert escrito in _cache(caso)["firma"]
+
+
+def test_firmar_no_espera_con_archivos_viejos_ni_fechados_en_el_futuro(caso, reloj):
+    api.nuevo(caso)
+    (caso / "decision.json").write_bytes(b"")
+    _tocar(caso / "decision.json", 5)
+    os.utime(caso / "config.json", ns=(reloj.ahora - 10**9, reloj.ahora - 10**9))
+    resumen_caso.actualizar(caso)
+    resumen_caso.actualizar(caso)
+    assert reloj.esperas == []
+
+
+def test_un_cache_vigente_se_lee_sin_esperar_aunque_los_archivos_sean_recientes(caso, reloj, llamadas_estado):
+    api.nuevo(caso)
+    reloj.escribir(caso / "auto.json", json.dumps({"fecha_reparto": "2026-10-07"}))
+    resumen_caso.actualizar(caso)
+    esperas, estado = len(reloj.esperas), llamadas_estado["n"]
+    reloj.ahora += resumen_caso.VENTANA_NS // 2
+    for _ in range(3):
+        resumen_caso.leer(caso)
+    assert (len(reloj.esperas), llamadas_estado["n"]) == (esperas, estado)
+
+
+def test_la_espera_por_un_escritor_que_no_para_tiene_tope(caso, reloj):
+    api.nuevo(caso)
+    destino = caso / "hilo.sqlite-wal"
+    reloj.escribir(destino, "x")
+    dormir = reloj.dormir
+
+    def dormir_y_escribir(segundos: float) -> None:
+        dormir(segundos)
+        reloj.escribir(destino, "x")
+
+    reloj.dormir = dormir_y_escribir
+    resumen_caso.actualizar(caso)
+    assert len(reloj.esperas) == resumen_caso.INTENTOS_ASENTAR
 
 
 def test_el_termino_efectivo_sale_del_acta_y_lo_reemplazan_auto_json_y_lo_guardado(caso, llamadas_estado):
