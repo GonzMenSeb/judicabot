@@ -46,6 +46,7 @@ UMBRAL_PASAJE_CERCANO = 0.5
 MAX_PALABRAS_PASAJE = 150
 MIN_TOKENS_ORACION_CERCANA = 5
 PREFIJO_REGLA = "Regla de las citas:"
+PRIMER_ANIO_DE_CUATRO_CIFRAS = 1000
 
 NOMBRES_FEMENINOS = {
     "gloria", "diana", "clara", "maria", "cristina", "natalia", "paola",
@@ -106,7 +107,8 @@ def clave_dataset(tipo: str, numero: int, anio: int) -> str:
 
 
 def sentencias_en_texto(texto: str) -> set[str]:
-    return {_clave(*_partes(m)) for m in RE_SENTENCIA.finditer(texto)}
+    partes = (_partes(m) for m in RE_SENTENCIA.finditer(texto))
+    return {_clave(*p) for p in partes if p[3] >= PRIMER_ANIO_DE_CUATRO_CIFRAS}
 
 
 def url_relatoria(tipo: str, numero: int, anio: int) -> str:
@@ -820,11 +822,8 @@ def _tiene_polaridad(res: Agregados) -> bool:
     return bool(omitidas) or any(t in POLARIDAD for c in corridas for t in c)
 
 
-def motivo_agregados(cita: str, texto: str) -> str | None:
-    literal, plano, grupos, cortes = _analizar_cita(_limpiar_cita(cita))
-    if not literal or _grupo_fallido(cita, texto) is not None:
-        return None
-    corridas, omitidas = _corridas_agregadas(literal, plano, grupos, cortes, texto)
+def _frase_de_agregados(res: Agregados) -> str | None:
+    corridas, omitidas = res
     motivos = []
     if corridas:
         palabras = ", ".join(f"«{' '.join(c)}»" for c in corridas)
@@ -833,6 +832,13 @@ def motivo_agregados(cita: str, texto: str) -> str | None:
         palabras = ", ".join(f"«{t}»" for t in dict.fromkeys(omitidas))
         motivos.append(f"La cita omite {palabras}, que sí está en la fuente.")
     return " ".join(motivos) or None
+
+
+def motivo_agregados(cita: str, texto: str) -> str | None:
+    literal, plano, grupos, cortes = _analizar_cita(_limpiar_cita(cita))
+    if not literal or _grupo_fallido(cita, texto) is not None:
+        return None
+    return _frase_de_agregados(_corridas_agregadas(literal, plano, grupos, cortes, texto))
 
 
 def _puntaje_ngramas(literal: list[str], plano: list[str], texto: str, n: int) -> float:
@@ -847,19 +853,35 @@ def puntaje_ngramas(cita: str, texto: str, n: int = 6) -> float:
     return _puntaje_ngramas(literal, plano, texto, n) if literal else 0.0
 
 
-def cobertura(cita: str, texto: str, n: int = 6) -> float | None:
+class MedidaCobertura(NamedTuple):
+    valor: float
+    ngramas: float
+    causa: Literal["parentesis", "polaridad"] | None = None
+    detalle: str | None = None
+
+
+def medir_cobertura(cita: str, texto: str, n: int = 6) -> MedidaCobertura | None:
+    """`valor` es la cobertura que decide el estado: 0.0 cuando la cita pierde un paréntesis de la fuente o invierte la
+    polaridad (`causa` y `detalle` dicen cuál). `ngramas` es la parte de la cita que coincide literalmente con la fuente
+    en todo caso."""
     literal, plano, grupos, cortes = _analizar_cita(_limpiar_cita(cita))
     if not literal:
         return None
-    if _grupo_fallido(cita, texto) is not None:
-        return 0.0
-    puntaje = _puntaje_ngramas(literal, plano, texto, n)
-    if puntaje == 0.0:
-        return puntaje
+    ngramas = _puntaje_ngramas(literal, plano, texto, n)
+    grupo = _grupo_fallido(cita, texto)
+    if grupo is not None:
+        return MedidaCobertura(0.0, ngramas, "parentesis", f"El paréntesis «{grupo}» no aparece en ese punto de la fuente.")
+    if ngramas == 0.0:
+        return MedidaCobertura(0.0, 0.0)
     res = _corridas_agregadas(literal, plano, grupos, cortes, texto)
     if _tiene_polaridad(res):
-        return 0.0
-    return min(puntaje, TOPE_AGREGADOS) if res[0] else puntaje
+        return MedidaCobertura(0.0, ngramas, "polaridad", _frase_de_agregados(res))
+    return MedidaCobertura(min(ngramas, TOPE_AGREGADOS) if res[0] else ngramas, ngramas)
+
+
+def cobertura(cita: str, texto: str, n: int = 6) -> float | None:
+    medida = medir_cobertura(cita, texto, n)
+    return None if medida is None else medida.valor
 
 
 def contar_palabras(cita: str) -> int:
@@ -1139,7 +1161,7 @@ _ETIQUETA_ESTADO = {"ok": "verificada", "alerta": "para revisar", "rechazada": "
 
 def _verificar(c: CitaPropuesta, cfg: Config, dataset: dict[str, dict], pagina) -> CitaVerificada:
     cv = _aplicar_reglas_de_texto(_contrastar(c, cfg, dataset, pagina), cfg)
-    if cv.estado != "ok" and cv.pagina_ok and _necesita_pasaje(cv, cfg):
+    if cv.estado != "ok" and cv.pagina_ok and (cv._cobertura_anulada or _necesita_pasaje(cv, cfg)):
         _agregar_pasaje_cercano(cv, cfg, pagina(cv.url).texto)
     return cv
 
@@ -1338,11 +1360,13 @@ def _contrastar(c: CitaPropuesta, cfg: Config, dataset: dict[str, dict], pagina)
         return cv
     cv.pagina_ok = True
 
-    cob = cobertura(c.texto_citado, texto, cfg.ngram)
-    if cob is None:
+    medida = medir_cobertura(c.texto_citado, texto, cfg.ngram)
+    if medida is None:
         cv.motivos.append("La cita no tiene texto que se pueda verificar.")
         return cv
-    cv.cobertura = round(cob, 4)
+    cob = medida.valor
+    cv._cobertura_anulada = medida.causa is not None
+    cv.cobertura = round(medida.ngramas if medida.causa else cob, 4)
     notas = notas_ausentes(c.texto_citado, texto, cv.sentencia_norm) if cob >= cfg.cobertura_alerta else []
     if cob >= cfg.cobertura_ok and not notas:
         cv.estado = "ok"
@@ -1358,17 +1382,18 @@ def _contrastar(c: CitaPropuesta, cfg: Config, dataset: dict[str, dict], pagina)
                 cv.motivos.append(agregados)
         cv.motivos.extend(f"La nota «{n}» no aparece en la fuente; verifíquela." for n in notas)
     else:
-        cv.motivos.append(
-            f"Solo el {cob:.0%} del texto citado aparece literalmente en la sentencia {cv.sentencia_norm}; "
-            "el pasaje no se localizó."
-        )
-        detalle = None
-        if cob == 0.0:
-            detalle = motivo_parentesis(c.texto_citado, texto)
-            if detalle is None and puntaje_ngramas(c.texto_citado, texto, cfg.ngram) >= cfg.cobertura_alerta:
-                detalle = motivo_agregados(c.texto_citado, texto)
-        if detalle:
-            cv.motivos.append(detalle)
+        if medida.causa and medida.ngramas >= cfg.cobertura_alerta:
+            cv.motivos.append(
+                f"El {medida.ngramas:.0%} del texto citado aparece literalmente en la sentencia {cv.sentencia_norm}, pero la "
+                "cita se rechaza por la diferencia que se indica a continuación."
+            )
+        else:
+            cv.motivos.append(
+                f"Solo el {medida.ngramas:.0%} del texto citado aparece literalmente en la sentencia {cv.sentencia_norm}; "
+                "el pasaje no se localizó."
+            )
+        if medida.detalle and (medida.causa == "parentesis" or medida.ngramas >= cfg.cobertura_alerta):
+            cv.motivos.append(medida.detalle)
     if cv.estado != "rechazada":
         _ubicar_en_seccion(cv, c.texto_citado, texto, cfg)
     return cv

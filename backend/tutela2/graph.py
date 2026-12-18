@@ -320,9 +320,7 @@ def nodo_validar_apertura(state: Estado, cfg: Config, jev: JevClient | None = No
     mensajes += _verificar_metadatos(ap, ing)
     alertas_jev, llamadas_jev, metadatos_jev = verificar_apertura(ing, ap, jev, cfg)
     mensajes += alertas_jev
-    mensajes += lint.duplicados(
-        [p for texto in prosa.values() for p in texto.split("\n\n") if p.strip()], cfg.jaccard_duplicados
-    )
+    mensajes += lint.duplicados_apertura(ap, cfg.jaccard_duplicados)
 
     ids = [r.id for r in ap.reparos]
     if not ids:
@@ -505,9 +503,7 @@ def nodo_verificar_consideraciones(state: Estado, cfg: Config) -> dict:
         mensajes += lint.residuos(texto)
         mensajes += lint.jurisprudencia_sin_cita(texto, f"consideraciones, {campo}")
     mensajes += lint.extension("\n\n".join(textos.values()), cfg.rango_palabras["consideraciones"], "consideraciones")
-    mensajes += lint.duplicados(
-        [p for texto in textos.values() for p in texto.split("\n\n") if p.strip()], cfg.jaccard_duplicados
-    )
+    mensajes += lint.duplicados_consideraciones(cons, cfg.jaccard_duplicados)
     mensajes += lint.cobertura_reparos([b.reparo_ids for b in cons.bloques], ap.reparos)
     if len(cons.bloques) > cfg.max_bloques_tematicos:
         mensajes.append(
@@ -734,7 +730,7 @@ def nodo_validar_caso(state: Estado, cfg: Config) -> dict:
         mensajes += lint.lint_prosa(texto, f"caso concreto, {campo}", permitir_listas=cfg.permitir_listas_caso)
         mensajes += lint.datos_ajenos(texto, ing)
         mensajes += lint.residuos(texto)
-    mensajes += lint.subconjunto_citas(caso, verificadas)
+    mensajes += lint.subconjunto_citas(caso, verificadas, ing)
     mensajes += lint.cita_verificada_en_caso(caso, verificadas, not cfg.verificar_relatoria)
     mensajes += lint.pasajes_entre_comillas(caso, ing, verificadas)
     mensajes += lint.coherencia_decision(caso, decision)

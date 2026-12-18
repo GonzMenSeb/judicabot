@@ -11,6 +11,7 @@ from pydantic import (
     BeforeValidator,
     ConfigDict,
     Field,
+    PrivateAttr,
     ValidationInfo,
     field_validator,
     model_validator,
@@ -275,6 +276,7 @@ class CitaVerificada(BaseModel):
     estado: Literal["ok", "alerta", "rechazada"] = "rechazada"
     motivos: list[str] = []
     pasaje_cercano: Optional[str] = None
+    _cobertura_anulada: bool = PrivateAttr(default=False)
 
 
 RolParte = Literal["accionante", "accionada", "vinculada", "otro"]

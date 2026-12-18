@@ -207,6 +207,30 @@ class ClienteSinReparos:
         return salida, meta
 
 
+class ClienteConEntidadesQueGuardanSilencio:
+    ENTIDADES = ["La Secretaría Seccional de Salud de Antioquia", "El Hospital Mental de Antioquia", "La Superintendencia Nacional de Salud"]
+    BASE = (
+        "{}, debidamente notificada del auto admisorio mediante correo electrónico, guardó absoluto silencio dentro del "
+        "término concedido para pronunciarse sobre los hechos y pretensiones de la acción."
+    )
+
+    def __init__(self, base: FakeClient, silencio: bool):
+        self.base, self.silencio = base, silencio
+
+    @property
+    def llamadas(self):
+        return self.base.llamadas
+
+    def estructurado(self, nodo, system, user, schema, cfg):
+        salida, meta = self.base.estructurado(nodo, system, user, schema, cfg)
+        if nodo == "apertura":
+            salida.contestaciones = [
+                *salida.contestaciones,
+                *(Contestacion(entidad=e, silencio=self.silencio, texto=self.BASE.format(e)) for e in self.ENTIDADES),
+            ]
+        return salida, meta
+
+
 class ClienteCaido:
     def __init__(self, base: FakeClient, nodo: str):
         self.base, self.nodo, self.activo = base, nodo, True
@@ -907,7 +931,40 @@ def test_datos_inventados_en_el_caso_si_se_bloquean(cfg, tmp_path):
     g.invoke(Command(resume=DECISION), h, durability="sync")
     v = g.get_state(h).values
     assert v["intentos"]["caso_concreto"] == cfg.max_intentos
-    assert any("9876543" in m and m.startswith("BLOQUEA:") for m in v["alertas"]["caso_concreto"])
+    assert any("$9.876.543" in m and m.startswith("BLOQUEA:") for m in v["alertas"]["caso_concreto"])
+
+
+def test_las_entidades_que_guardan_silencio_no_dejan_avisos_de_parrafos_casi_identicos(cfg, tmp_path):
+    g, h, _ = arrancar(cfg, tmp_path, cliente=ClienteConEntidadesQueGuardanSilencio(FakeClient(), silencio=True))
+    v = g.get_state(h).values
+    assert v["intentos"]["apertura"] == 1
+    assert not any("casi idénticos" in m for m in v["alertas"]["apertura"])
+
+
+def test_varias_contestaciones_casi_identicas_que_no_son_silencio_dejan_un_solo_aviso_que_nombra_las_entidades(cfg, tmp_path):
+    g, h, _ = arrancar(cfg, tmp_path, cliente=ClienteConEntidadesQueGuardanSilencio(FakeClient(), silencio=False))
+    avisos = [m for m in g.get_state(h).values["alertas"]["apertura"] if "casi idénticos" in m]
+    assert len(avisos) == 1 and avisos[0].startswith("ALERTA:") and "párrafo" not in avisos[0]
+    for e in ClienteConEntidadesQueGuardanSilencio.ENTIDADES:
+        assert f"contestación de {e}" in avisos[0]
+
+
+def test_un_radicado_interno_con_forma_de_sigla_no_se_bloquea_como_sentencia_sin_anio(cfg, tmp_path):
+    cliente = ClienteConEje(FakeClient(), "El radicado interno T-2026-00123 identifica el trámite administrativo.")
+    g, h, _ = arrancar(cfg, tmp_path, cliente=cliente)
+    g.invoke(Command(resume=DECISION), h, durability="sync")
+    v = g.get_state(h).values
+    assert v["intentos"]["caso_concreto"] == 1
+    assert not any("sin año" in m for m in v["alertas"]["caso_concreto"])
+
+
+def test_una_sigla_que_no_consta_en_el_expediente_ni_es_una_sentencia_verificada_sigue_bloqueando(cfg, tmp_path):
+    cliente = ClienteConEje(FakeClient(), "Según la T-300 la regla es clara.")
+    g, h, _ = arrancar(cfg, tmp_path, cliente=cliente)
+    g.invoke(Command(resume=DECISION), h, durability="sync")
+    v = g.get_state(h).values
+    assert v["intentos"]["caso_concreto"] == cfg.max_intentos
+    assert any("T-300" in m and "sin año" in m for m in v["alertas"]["caso_concreto"])
 
 
 def test_sin_reparos_solo_alerta_y_no_reintenta(cfg, tmp_path):
