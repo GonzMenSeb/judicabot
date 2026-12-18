@@ -15,7 +15,7 @@ from docx.shared import Cm, Pt
 from docx.table import Table
 from docx.text.paragraph import Paragraph
 
-from tutela2 import formulas, render
+from tutela2 import formulas, render, termino
 from tutela2.config import Config, LLMConfig
 from tutela2.jev import ErrorJev, RespuestaJev, llamada_fallida, llamada_ia
 from tutela2.models import (
@@ -1205,6 +1205,13 @@ def test_declaracion_ia_usa_fecha_del_fallo(tmp_path):
     estado["decisiones"][1]["fecha_fallo"] = "2026-10-15"
     texto = lineas(render.render_declaracion_ia(estado, Config(), tmp_path / "d.docx", hoy=HOY))
     assert "Medellín, quince (15) de octubre de dos mil veintiséis (2026)" in texto
+
+
+def test_fallo_y_declaracion_sin_fecha_usan_el_dia_de_colombia(tmp_path, estado, monkeypatch):
+    monkeypatch.setattr(termino, "hoy", lambda: date(2026, 11, 17))
+    for generar in (render.render_fallo, render.render_declaracion_ia):
+        ruta = generar(estado, Config(), tmp_path / f"{generar.__name__}.docx")
+        assert "Medellín, diecisiete (17) de noviembre de dos mil veintiséis (2026)" in lineas(ruta)
 
 
 def test_declaracion_ia_sin_fecha_ni_decision(tmp_path):

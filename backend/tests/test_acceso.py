@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-from tutela2 import acceso, server
+from tutela2 import acceso, papelera, server
 
 
 @pytest.fixture
@@ -68,11 +68,13 @@ def test_sin_contrasena_configurada_no_hay_compuerta(monkeypatch):
 def test_eliminar_y_restaurar_sin_cookie_dan_401(cliente, tmp_path, monkeypatch):
     monkeypatch.setenv("CASOS_DIR", str(tmp_path))
     (tmp_path / "caso").mkdir()
-    (tmp_path / ".papelera" / "otro@20261117T150000000000Z").mkdir(parents=True)
+    (tmp_path / "otro").mkdir()
+    entrada = papelera.mover(tmp_path, "otro")
+    restaurar = f"/api/papelera/{entrada}/restaurar"
     assert cliente.delete("/api/casos/caso").status_code == 401
-    assert cliente.post("/api/papelera/otro@20261117T150000000000Z/restaurar").status_code == 401
+    assert cliente.post(restaurar).status_code == 401
     assert (tmp_path / "caso").is_dir() and not (tmp_path / "otro").exists()
     cliente.post("/login", content="password=clave-de-prueba", headers={"content-type": "application/x-www-form-urlencoded"})
     assert cliente.delete("/api/casos/caso").status_code == 200
-    assert cliente.post("/api/papelera/otro@20261117T150000000000Z/restaurar").status_code == 200
+    assert cliente.post(restaurar).status_code == 200
     assert not (tmp_path / "caso").exists() and (tmp_path / "otro").is_dir()

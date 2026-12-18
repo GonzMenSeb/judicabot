@@ -137,13 +137,16 @@ def test_faltantes_resaltados(tmp_path):
     assert all(m == WD_COLOR_INDEX.YELLOW for m in marcas)
 
 
-def test_fecha_evaluacion_por_defecto_es_hoy(tmp_path):
+def test_fecha_evaluacion_por_defecto_es_hoy(tmp_path, monkeypatch):
     from datetime import date
 
+    from tutela2 import termino
+
+    hoy = date(2026, 12, 31)
+    monkeypatch.setattr(termino, "hoy", lambda: hoy)
     ruta = render_formato(
         metadatos(), Decision(accion="decidir"), Config(), tmp_path / "f.docx"
     )
-    hoy = date.today()
     doc = Document(str(ruta))
     assert [celda(doc, 0, c).text for c in (2, 4, 6)] == [f"{hoy.day:02d}", f"{hoy.month:02d}", str(hoy.year)]
 

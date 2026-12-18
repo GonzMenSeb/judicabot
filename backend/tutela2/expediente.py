@@ -3,14 +3,13 @@ from __future__ import annotations
 import hashlib
 import re
 import shutil
-from datetime import date
 from pathlib import Path
 
 from docx import Document
 from docx.opc.constants import RELATIONSHIP_TYPE as RT
 from docx.oxml.ns import qn
 
-from tutela2 import radicado, render, salidas
+from tutela2 import radicado, render, salidas, termino
 from tutela2.config import Config
 from tutela2.documentos import auto as doc_auto
 from tutela2.documentos import correos, formato, oficio
@@ -165,7 +164,8 @@ def generar_final(caso_dir: Path, estado: dict, cfg: Config) -> dict[str, str]:
     if decision is None:
         raise ValueError("No hay una decisión registrada: no se puede ensamblar el expediente.")
 
-    fecha_fallo = decision.fecha_fallo or date.today().isoformat()
+    hoy = termino.hoy()
+    fecha_fallo = decision.fecha_fallo or hoy.isoformat()
     generados = generar_previos(caso_dir, ing, cfg, auto_efectivo(caso_dir, md))
     origen = _acta(caso_dir, ing)
     corto = _corto(md)
@@ -176,12 +176,12 @@ def generar_final(caso_dir: Path, estado: dict, cfg: Config) -> dict[str, str]:
     carpeta = salidas.principal(caso_dir)
 
     fallo = nombres[len(generados)]
-    render.render_fallo(estado, cfg, carpeta / fallo)
+    render.render_fallo(estado, cfg, carpeta / fallo, hoy=hoy)
     generados.append((carpeta / fallo).relative_to(raiz).as_posix())
     formato_nombre = None
     if decision.generar_formato:
         formato_nombre = nombres[-1]
-        formato.render_formato(md, decision, cfg, carpeta / formato_nombre)
+        formato.render_formato(md, decision, cfg, carpeta / formato_nombre, hoy=hoy)
         generados.append((carpeta / formato_nombre).relative_to(raiz).as_posix())
 
     por_radicar = salidas.por_radicar(caso_dir)
@@ -199,7 +199,7 @@ def generar_final(caso_dir: Path, estado: dict, cfg: Config) -> dict[str, str]:
         generados.append("borradores_correo/RemisionCompulsaCopias.docx")
 
     trabajo = salidas.trabajo(caso_dir)
-    render.render_declaracion_ia(estado, cfg, trabajo / "declaracion_ia.docx")
+    render.render_declaracion_ia(estado, cfg, trabajo / "declaracion_ia.docx", hoy=hoy)
     fijos = _pendientes_fijos(decision, ing, origen is not None, fecha_fallo)
     pendientes = _calcular_pendientes(raiz, [*generados, "trabajo/declaracion_ia.docx"], fijos)
     render.render_informe(estado, cfg, trabajo / "informe_verificacion.docx", pendientes=pendientes)
