@@ -202,7 +202,11 @@ export function destinoSinFallo(caso: string, estado: EstadoCaso | null): { text
       };
     case "error":
       return {
-        texto: estado.error ? `El proceso quedó a medias: ${estado.error}` : "El proceso quedó a medias por un error.",
+        texto: estado.error
+          ? estado.error.startsWith("El proceso quedó a medias")
+            ? estado.error
+            : `El proceso quedó a medias: ${estado.error}`
+          : "El proceso quedó a medias por un error.",
         destino: { texto: "Ver el proceso", enlace: "proceso", href: `${base}/proceso` },
       };
     case "terminado":

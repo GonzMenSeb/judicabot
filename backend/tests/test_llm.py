@@ -4,6 +4,7 @@ import functools
 import itertools
 import json
 import logging
+import os
 import time
 import types
 from pathlib import Path
@@ -234,39 +235,47 @@ def test_error_400_de_fallbacks_reintenta_una_vez_sin_ellos(sdk, caplog):
 
 def test_el_reintento_ocurre_una_sola_vez(sdk):
     sdk.guion = [error_400("fallbacks no soportado"), error_400("fallbacks no soportado")]
-    with pytest.raises(ErrorLLM, match="BadRequestError"):
+    with pytest.raises(ErrorLLM) as e:
         llamar()
+    assert "BadRequestError" in e.value.detalle and e.value.familia == "solicitud"
+    assert "BadRequestError" not in str(e.value) and "Avise al administrador" in str(e.value)
     assert len(sdk.instancias[0].llamadas) == 2
 
 
 def test_otro_error_400_no_se_reintenta(sdk):
     sdk.guion = [error_400("prompt is too long")]
-    with pytest.raises(ErrorLLM, match="prompt is too long"):
+    with pytest.raises(ErrorLLM) as e:
         llamar()
+    assert "prompt is too long" in e.value.detalle and e.value.familia == "contexto"
+    assert "demasiado largo" in str(e.value) and "prompt is too long" not in str(e.value)
     assert len(sdk.instancias[0].llamadas) == 1
 
 
 @pytest.mark.parametrize(
-    "r, texto",
+    "r, familia, detalle",
     [
-        (respuesta(None, "refusal"), "rechazó"),
-        (respuesta(None, "max_tokens"), "llm.max_tokens"),
-        (respuesta(None, "end_turn"), "salida estructurada"),
-        (respuesta(None, "max_tokens", texto='{"problema_juridico": "p", "parr'), "llm.max_tokens"),
-        (respuesta(None, "refusal", texto='{"problema'), "rechazó"),
+        (respuesta(None, "refusal"), "rechazo", "stop_reason=refusal"),
+        (respuesta(None, "max_tokens"), "tokens", "stop_reason=max_tokens"),
+        (respuesta(None, "end_turn"), "respuesta_alterada", "salida estructurada"),
+        (respuesta(None, "max_tokens", texto='{"problema_juridico": "p", "parr'), "tokens", "stop_reason=max_tokens"),
+        (respuesta(None, "refusal", texto='{"problema'), "rechazo", "stop_reason=refusal"),
     ],
 )
-def test_respuestas_inutilizables_levantan_error_llm(sdk, r, texto):
+def test_respuestas_inutilizables_levantan_error_llm(sdk, r, familia, detalle):
     sdk.guion = [r]
-    with pytest.raises(ErrorLLM, match=texto):
+    with pytest.raises(ErrorLLM) as e:
         llamar()
+    assert e.value.familia == familia and detalle in e.value.detalle
+    assert detalle not in str(e.value) and "llm.max_tokens" not in str(e.value)
 
 
 def test_fallos_de_red_o_de_servicio_son_error_llm(sdk):
     peticion = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
     sdk.guion = [anthropic.APIConnectionError(request=peticion)]
-    with pytest.raises(ErrorLLM, match="APIConnectionError"):
+    with pytest.raises(ErrorLLM) as e:
         llamar()
+    assert e.value.familia == "conexion_indeterminada" and "APIConnectionError" in e.value.detalle
+    assert "APIConnectionError" not in str(e.value) and "Anthropic" in str(e.value)
 
 
 def cuerpo_sse(texto: str, stop: str = "end_turn", modelo: str = "claude-efectivo") -> bytes:
@@ -385,8 +394,9 @@ def test_sdk_real_haiku_y_sonnet_rechazan_levanta_error_con_ambos_modelos():
         return sse("", "refusal")
 
     cfg = Config(llm=LLMConfig(modelo="claude-haiku-5-5"))
-    with pytest.raises(ErrorLLM, match="claude-haiku-5-5 y claude-sonnet-5-5"):
+    with pytest.raises(ErrorLLM) as e:
         AnthropicClient(sdk_real(manejador)).estructurado("apertura", "s", "u", CasoConcretoLLM, cfg)
+    assert e.value.familia == "rechazo" and "claude-haiku-5-5 y claude-sonnet-5-5" in e.value.detalle
     assert n == 2
 
 
@@ -415,9 +425,10 @@ def test_sdk_real_haiku_no_repite_con_sonnet_si_este_no_esta_permitido(monkeypat
         return sse("", "refusal", "claude-haiku-5-5")
 
     cfg = Config(llm=LLMConfig(modelo="claude-haiku-5-5"))
-    with pytest.raises(ErrorLLM, match="El modelo rechazó la solicitud") as e:
+    with pytest.raises(ErrorLLM) as e:
         AnthropicClient(sdk_real(manejador)).estructurado("apertura", "s", "u", CasoConcretoLLM, cfg)
-    assert "claude-sonnet-5-5" not in str(e.value)
+    assert e.value.familia == "rechazo" and "El modelo rechazó la solicitud" in e.value.detalle
+    assert "claude-sonnet-5-5" not in str(e.value) and "claude-sonnet-5-5" not in e.value.detalle
     assert [json.loads(p.content)["model"] for p in peticiones] == ["claude-haiku-5-5"]
 
 
@@ -429,8 +440,9 @@ def test_sdk_real_haiku_sin_fallbacks_activados_no_repite_el_rechazo():
         return sse("", "refusal")
 
     cfg = Config(llm=LLMConfig(modelo="claude-haiku-5-5", fallbacks_default=False))
-    with pytest.raises(ErrorLLM, match="refusal"):
+    with pytest.raises(ErrorLLM) as e:
         AnthropicClient(sdk_real(manejador)).estructurado("apertura", "s", "u", CasoConcretoLLM, cfg)
+    assert e.value.familia == "rechazo" and "refusal" in e.value.detalle
     assert len(peticiones) == 1
 
 
@@ -465,8 +477,10 @@ def test_sdk_real_los_reintentos_del_sdk_se_acotan_con_max_retries():
 def test_sdk_real_respuesta_truncada_con_texto_dice_max_tokens():
     cfg = Config(llm=LLMConfig(fallbacks_default=False))
     cliente = AnthropicClient(sdk_real(lambda p: sse('{"problema_juridico": "p", "parr', "max_tokens")))
-    with pytest.raises(ErrorLLM, match="llm.max_tokens"):
+    with pytest.raises(ErrorLLM) as e:
         cliente.estructurado("apertura", "s", "u", CasoConcretoLLM, cfg)
+    assert e.value.familia == "tokens" and "límite de tokens (64000)" in e.value.detalle
+    assert "llm.max_tokens" not in str(e.value) and "Máximo de tokens de salida" not in str(e.value)
 
 
 def test_sdk_real_enum_con_otra_capitalizacion_no_tumba_la_apertura():
@@ -484,8 +498,9 @@ def test_sdk_real_enum_con_otra_capitalizacion_no_tumba_la_apertura():
 
 def test_error_de_esquema_detalla_los_campos(sdk):
     sdk.guion = [respuesta(None, texto='{"problema_juridico": "p", "parrafos": 3, "conclusion": "c"}')]
-    with pytest.raises(ErrorLLM, match="parrafos"):
+    with pytest.raises(ErrorLLM) as e:
         llamar()
+    assert e.value.familia == "esquema" and "parrafos" in e.value.detalle and "parrafos" not in str(e.value)
 
 
 def test_tokens_de_la_bitacora_suman_las_iteraciones_del_fallback(sdk):
@@ -830,7 +845,8 @@ PREFIJO_LAZO = (
     '{"problema_juridico":' + json.dumps(prompt_default("caso_concreto")[:500]) + ',"parrafos":[],"conclusion":"'
 )
 MENSAJE_DOS_LAZOS = (
-    "El modelo entró en un lazo de repetición en dos intentos consecutivos; use 'continuar' para reintentar."
+    "El modelo entró en un lazo de repetición en dos intentos seguidos y se abortó la respuesta. "
+    "Pulse «Continuar» para reintentar."
 )
 
 
@@ -1015,7 +1031,7 @@ def test_dos_lazos_consecutivos_levantan_error_llm_y_no_hay_tercer_intento(sdk, 
     with caplog.at_level(logging.WARNING, logger="tutela2"):
         with pytest.raises(ErrorLLM) as e:
             llamar()
-    assert type(e.value) is ErrorLLM and str(e.value) == MENSAJE_DOS_LAZOS
+    assert type(e.value) is ErrorLLM and str(e.value) == MENSAJE_DOS_LAZOS and e.value.familia == "repeticion"
     espia = sdk.instancias[0]
     assert len(espia.llamadas) == 2 and all(f.cerrado for f in espia.flujos)
     assert all(0 < f.consumido - len(PREFIJO_LAZO) < 2000 for f in espia.flujos)
@@ -1048,8 +1064,9 @@ def test_una_llamada_abortada_no_devuelve_uso_y_no_suma_tokens_ni_borra_los_prev
 def test_lazo_y_error_del_proveedor_en_el_reintento_se_reportan_como_error_llm(sdk):
     peticion = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
     sdk.guion = [lazo(), anthropic.APIConnectionError(request=peticion)]
-    with pytest.raises(ErrorLLM, match="APIConnectionError"):
+    with pytest.raises(ErrorLLM) as e:
         llamar()
+    assert e.value.familia == "conexion_indeterminada" and "APIConnectionError" in e.value.detalle
 
 
 def evento_sse(tipo: str, datos: dict) -> bytes:
@@ -1227,3 +1244,187 @@ def test_el_prompt_de_apertura_pide_nombrar_al_abogado_sin_sus_numeros():
     texto = prompt_default("apertura")
     assert '"mediante apoderado judicial, el doctor Nombre Apellido, ..."' in texto
     assert "sin su cédula ni su tarjeta profesional" in texto
+
+
+# --- Errores del proveedor: familia, guía en español y detalle técnico aparte ---
+
+
+def _con_cfg(**llm_kwargs) -> Config:
+    return Config(llm=LLMConfig(fallbacks_default=False, max_retries=0, **llm_kwargs))
+
+
+def _error_sdk(manejador, **llm_kwargs) -> ErrorLLM:
+    with pytest.raises(ErrorLLM) as e:
+        AnthropicClient(sdk_real(manejador)).estructurado("apertura", "s", "u", CasoConcretoLLM, _con_cfg(**llm_kwargs))
+    return e.value
+
+
+def _sin_jerga(error: ErrorLLM) -> None:
+    texto = str(error)
+    for tecnico in ("Error code", "Error del proveedor", "Error", "Exception", "request_id", "{", "llm.", "stop_reason"):
+        assert tecnico not in texto.replace("Error en", ""), (tecnico, texto)
+
+
+@pytest.mark.parametrize(
+    ("estado", "tipo_api", "familia", "frase"),
+    [
+        (401, "authentication_error", "credenciales", "Anthropic rechazó la clave de la API"),
+        (403, "permission_error", "credenciales", "Reemplácela en Inteligencia artificial"),
+        (404, "not_found_error", "modelo", "El modelo claude-sonnet-5-5 no está disponible"),
+        (429, "rate_limit_error", "limite", "Anthropic limitó las peticiones"),
+        (500, "api_error", "servicio", "El servicio de Anthropic no responde o está saturado"),
+        (502, "api_error", "servicio", "Intente de nuevo en unos minutos"),
+        (529, "overloaded_error", "servicio", "El servicio de Anthropic no responde o está saturado"),
+    ],
+)
+def test_los_errores_http_del_proveedor_se_explican_en_espanol_con_la_accion(estado, tipo_api, familia, frase):
+    def manejador(peticion):
+        return httpx.Response(estado, json={"type": "error", "error": {"type": tipo_api, "message": "texto en inglés"}})
+
+    e = _error_sdk(manejador)
+    assert e.familia == familia and frase in str(e)
+    assert "texto en inglés" not in str(e) and "texto en inglés" in e.detalle
+    _sin_jerga(e)
+
+
+def test_el_saldo_agotado_dice_que_hay_que_recargar():
+    def manejador(peticion):
+        mensaje = "Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing."
+        return httpx.Response(400, json={"type": "error", "error": {"type": "invalid_request_error", "message": mensaje}})
+
+    e = _error_sdk(manejador)
+    assert e.familia == "saldo" and e.sin_coste is True
+    assert "no tiene saldo" in str(e) and "Recargue crédito" in str(e) and "Plans & Billing" not in str(e)
+
+
+def test_un_proxy_que_responde_502_en_html_se_explica_como_servicio_no_disponible():
+    def manejador(peticion):
+        return httpx.Response(502, headers={"content-type": "text/html"}, content=b"<html><h1>502 Bad Gateway</h1>nginx</html>")
+
+    e = _error_sdk(manejador)
+    assert e.familia == "servicio" and "502 Bad Gateway" in e.detalle and "nginx" not in str(e)
+
+
+@pytest.mark.parametrize(
+    "respuesta_http",
+    [
+        httpx.Response(200, headers={"content-type": "text/html"}, content="Este sitio ha sido bloqueado por la política de la red.".encode()),
+        httpx.Response(200, headers={"content-type": "application/json"}, content=b'{"hello":"world"}'),
+        httpx.Response(200, headers={"content-type": "text/event-stream"}, content=b""),
+    ],
+    ids=["html200", "json200", "vacia"],
+)
+def test_una_respuesta_alterada_por_un_proxy_no_llega_como_assertion_error(respuesta_http):
+    e = _error_sdk(lambda peticion: respuesta_http)
+    assert e.familia == "respuesta_alterada" and e.sin_coste is False
+    assert "llegó vacía o alterada" in str(e) and "proxy" in str(e)
+    assert "AssertionError" not in str(e) and e.detalle
+    assert not isinstance(e.__cause__, ErrorLLM) and e.__cause__ is not None
+
+
+def test_un_evento_sse_con_json_roto_es_una_respuesta_alterada_y_no_un_json_decode_error():
+    cuerpo = b'event: message_start\ndata: {"type": "message_start", "message": {\n\n'
+    e = _error_sdk(lambda p: httpx.Response(200, headers={"content-type": "text/event-stream"}, content=cuerpo))
+    assert e.familia == "respuesta_alterada" and "JSONDecodeError" in e.detalle and "JSON" not in str(e)
+
+
+def test_un_flujo_cortado_sin_stop_reason_es_una_conexion_interrumpida_y_no_un_fallo_de_esquema():
+    parcial = cuerpo_sse('{"problema_juridico": "p', "end_turn").split(b"event: content_block_stop")[0]
+    e = _error_sdk(lambda p: httpx.Response(200, headers={"content-type": "text/event-stream"}, content=parcial))
+    assert e.familia == "corte" and e.sin_coste is False
+    assert "se interrumpió antes de terminar la respuesta" in str(e) and "esquema" not in str(e)
+    assert "sin stop_reason" in e.detalle
+
+
+@pytest.mark.parametrize(
+    ("tipo_api", "familia"),
+    [("overloaded_error", "servicio"), ("rate_limit_error", "limite"), ("api_error", "servicio")],
+)
+def test_un_error_enviado_a_mitad_del_flujo_se_clasifica_por_su_tipo_y_se_cuenta_como_posible_cobro(tipo_api, familia):
+    evento = {"type": "error", "error": {"type": tipo_api, "message": "Overloaded"}}
+    cuerpo = f"event: error\ndata: {json.dumps(evento)}\n\n".encode()
+    e = _error_sdk(lambda p: httpx.Response(200, headers={"content-type": "text/event-stream"}, content=cuerpo))
+    assert e.familia == familia and "APIStatusError" in e.detalle and "APIStatusError" not in str(e)
+    assert e.sin_coste is False
+
+
+def test_un_texto_que_no_es_json_se_toma_por_respuesta_alterada_y_uno_con_otra_forma_por_esquema(sdk):
+    sdk.guion = [respuesta(None, texto="Este sitio ha sido bloqueado por la política de la red.")]
+    with pytest.raises(ErrorLLM) as e:
+        llamar()
+    assert e.value.familia == "respuesta_alterada" and "Invalid JSON" in e.value.detalle
+    sdk.guion = [respuesta(None, texto='{"hola": 1}')]
+    with pytest.raises(ErrorLLM) as e:
+        llamar()
+    assert e.value.familia == "esquema" and "no tiene el formato esperado" in str(e.value)
+
+
+def test_la_ventana_de_contexto_agotada_se_nombra_como_expediente_demasiado_largo(sdk):
+    sdk.guion = [respuesta(None, "model_context_window_exceeded", texto="")]
+    with pytest.raises(ErrorLLM) as e:
+        llamar()
+    assert e.value.familia == "contexto" and "demasiado largo" in str(e.value)
+
+
+@pytest.mark.parametrize(
+    ("max_tokens", "dice", "no_dice"),
+    [
+        (30000, "Suba «Máximo de tokens de salida» (Inteligencia artificial > Opciones avanzadas)", "ya está"),
+        (64000, "Baje el esfuerzo de razonamiento en Inteligencia artificial", "Suba"),
+    ],
+)
+def test_el_corte_por_tokens_solo_pide_subir_el_limite_si_todavia_se_puede(sdk, max_tokens, dice, no_dice):
+    sdk.guion = [respuesta(None, "max_tokens", texto="")]
+    with pytest.raises(ErrorLLM) as e:
+        llamar(Config(llm=LLMConfig(max_tokens=max_tokens)))
+    mensaje = str(e.value)
+    assert f"({max_tokens // 1000}.000 tokens)" in mensaje and dice in mensaje and no_dice not in mensaje
+    assert "llm.max_tokens" not in mensaje
+
+
+def test_el_detalle_tecnico_no_lleva_la_clave_del_servidor(sdk, monkeypatch):
+    clave = "sk-ant-api03-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+    monkeypatch.setenv("ANTHROPIC_API_KEY", clave)
+    sdk.guion = [error_400(f"x-api-key {clave} rechazada; Authorization: Bearer {clave}")]
+    with pytest.raises(ErrorLLM) as e:
+        llamar()
+    assert clave not in e.value.detalle and clave not in str(e.value)
+    assert "BadRequestError" in e.value.detalle
+
+
+def test_una_excepcion_ajena_al_sdk_no_se_traduce(sdk):
+    class Guarda(Exception):
+        pass
+
+    sdk.guion = [Guarda("aborto de gasto")]
+    with pytest.raises(Guarda):
+        llamar()
+
+
+def test_cliente_para_rechaza_una_clave_con_caracteres_no_validos_antes_de_llamar(sdk, monkeypatch):
+    for clave in ("sk-ant-a b", "sk-ant-a\nb", "sk-ant-é", "“sk-ant-xxx”"):
+        monkeypatch.setenv("ANTHROPIC_API_KEY", clave)
+        with pytest.raises(ErrorLLM) as e:
+            cliente_para(Config())
+        assert e.value.familia == "clave_invalida" and e.value.sin_coste is True
+        assert "ANTHROPIC_API_KEY" in str(e.value) and "Inteligencia artificial" in str(e.value)
+        assert clave.strip() not in str(e.value)
+    assert sdk.instancias == []
+
+
+def test_cliente_para_normaliza_la_clave_del_entorno_con_espacios_o_salto_de_linea(sdk, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "  sk-ant-prueba\n")
+    assert isinstance(cliente_para(Config()), AnthropicClient)
+    assert os.environ["ANTHROPIC_API_KEY"] == "sk-ant-prueba"
+
+
+@pytest.mark.parametrize("tokens", [1, 10, 3999])
+def test_cliente_para_no_deja_pagar_con_un_tope_de_salida_que_siempre_cortaria(sdk, monkeypatch, tokens):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-prueba")
+    with pytest.raises(ErrorLLM) as e:
+        cliente_para(Config(llm=LLMConfig(max_tokens=tokens)))
+    assert e.value.sin_coste is True and f"({tokens:,})".replace(",", ".") in str(e.value)
+    assert "4.000" in str(e.value) and "Opciones avanzadas" in str(e.value)
+    assert sdk.instancias == []
+    assert isinstance(cliente_para(Config(llm=LLMConfig(max_tokens=4000))), AnthropicClient)
+    assert isinstance(cliente_para(Config(llm=LLMConfig(proveedor="fake", max_tokens=1))), FakeClient)

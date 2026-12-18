@@ -28,7 +28,7 @@ from starlette.types import Receive, Scope, Send
 
 from tutela2 import acceso
 from tutela2 import config as cfgmod
-from tutela2 import festivos, termino
+from tutela2 import fallos, festivos, termino
 from tutela2.config import Config
 from tutela2.estaticos import SIN_GZIP, CabecerasEstaticas
 from tutela2 import jev
@@ -261,8 +261,9 @@ def _ejecutar(job: dict[str, Any], fn: Callable[[], dict[str, Any]]) -> None:
             estado, error = "error", resultado.get("error") or "La operación falló."
         log.info("Fin de %s: %s", job["cmd"], estado)
     except Exception as exc:
-        log.exception("Falló %s: %s", job["cmd"], exc)
-        estado, error = "error", str(exc) or type(exc).__name__
+        detalle = fallos.depurar(str(exc))
+        log.exception("Falló %s: %s", job["cmd"], detalle)
+        estado, error = "error", detalle or type(exc).__name__
     finally:
         jev.cerrar_omision(job["id"], token_omision)
         eventos.desactivar(token_eventos)
@@ -391,6 +392,11 @@ def proveedor_del_caso(caso_dir: Path) -> str | None:
     return preferencias.superponer(cfg, preferencias_efectivas()).llm.proveedor
 
 
+def _clave_lista(variable: str) -> bool:
+    clave = os.environ.get(variable, "").strip()
+    return bool(clave) and clave_valida(clave)
+
+
 def _festivos_cercanos() -> list[str]:
     anio = termino.hoy().year
     return sorted(dia.isoformat() for a in (anio - 1, anio, anio + 1) for dia in festivos.festivos(a))
@@ -404,8 +410,8 @@ def estado_servidor() -> dict[str, Any]:
     jev_key, jev_key_invalida = jev.estado_clave()
     return {
         "proveedor": preferencias.proveedor_activo(efectivas),
-        "api_key": bool(os.environ.get("ANTHROPIC_API_KEY")),
-        "gemini_key": bool(os.environ.get("GEMINI_API_KEY", "").strip()),
+        "api_key": _clave_lista("ANTHROPIC_API_KEY"),
+        "gemini_key": _clave_lista("GEMINI_API_KEY"),
         "jev_key": jev_key,
         "jev_key_invalida": jev_key_invalida,
         "modelo": preferencias.modelo_activo(efectivas),
@@ -426,11 +432,20 @@ def elegir_modelo(body: ModeloBody) -> dict[str, str]:
     return {"modelo": body.modelo}
 
 
+PREFIJO_CLAVE_ANTHROPIC = "sk-ant-"
+
+
 @app.post("/api/api-key")
 def guardar_api_key(body: ApiKeyBody) -> dict[str, bool]:
     key = body.key.strip()
     if not key:
-        raise HTTPException(422, "La API key no puede estar vacía.")
+        raise HTTPException(422, "La clave de Anthropic no puede estar vacía.")
+    if not clave_valida(key):
+        raise HTTPException(422, "La clave de Anthropic solo admite caracteres ASCII visibles, sin espacios ni saltos de línea.")
+    if not key.startswith(PREFIJO_CLAVE_ANTHROPIC) and not os.environ.get("ANTHROPIC_BASE_URL", "").strip():
+        raise HTTPException(
+            422, f"La clave de Anthropic debe empezar por «{PREFIJO_CLAVE_ANTHROPIC}». Copie la clave completa desde la consola de Anthropic."
+        )
     os.environ["ANTHROPIC_API_KEY"] = key
     return {"api_key": True}
 

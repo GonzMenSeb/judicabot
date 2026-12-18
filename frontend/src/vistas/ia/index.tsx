@@ -8,15 +8,18 @@ import type { TipoClave } from "./DialogoClave";
 import {
   aCuerpo,
   aFormulario,
+  avisoTokens,
   CAMPOS_AVANZADOS,
   ESFUERZOS,
   igual,
   leerErrorServidor,
   MAX_REINTENTOS,
   MAX_TOKENS,
+  MIN_TOKENS,
   NIVELES_GEMINI,
   nivelAjustado,
   nivelesDe,
+  separaMiles,
   validar,
 } from "./formulario";
 import type { CampoForm, ErroresForm, Formulario } from "./formulario";
@@ -405,17 +408,23 @@ export default function InteligenciaArtificial() {
                 <label for={idTokens}>Máximo de tokens de salida</label>
                 <input
                   id={idTokens}
-                  type="number"
+                  type="text"
                   inputMode="numeric"
-                  min={1}
-                  max={MAX_TOKENS}
-                  step={1}
+                  autocomplete="off"
                   value={form.maxTokens}
                   aria-describedby={describe(idTokens, errores.max_tokens)}
                   aria-invalid={errores.max_tokens ? "true" : undefined}
                   onInput={(ev) => editar({ maxTokens: ev.currentTarget.value }, ["max_tokens"])}
                 />
-                <small id={`${idTokens}-d`}>Entre 1 y 64.000. Súbalo si una respuesta se corta.</small>
+                <small id={`${idTokens}-d`}>
+                  Entre {separaMiles(MIN_TOKENS)} y {separaMiles(MAX_TOKENS)}; puede escribirlo con o sin punto de miles (32.000 o 32000). Súbalo
+                  si una respuesta se corta.
+                </small>
+                {!errores.max_tokens && avisoTokens(form.maxTokens) && (
+                  <small class="ia-aviso-campo" role="status">
+                    {avisoTokens(form.maxTokens)}
+                  </small>
+                )}
                 <MensajeError id={`${idTokens}-e`} texto={errores.max_tokens} />
               </div>
               <div class="campo">

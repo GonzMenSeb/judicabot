@@ -2543,7 +2543,7 @@
             "anyOf": [
               {
                 "maximum": 64000.0,
-                "minimum": 1.0,
+                "minimum": 4000.0,
                 "type": "integer"
               },
               {
