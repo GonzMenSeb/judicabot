@@ -19,7 +19,7 @@ from docx.oxml.ns import qn
 from docx.shared import Cm, Pt
 from pydantic import BaseModel, ValidationError
 
-from tutela2 import fallos, formato_b, formulas, normas, prompts, vista
+from tutela2 import fallos, formato_b, formulas, normas, prompts, termino, vista
 from tutela2.apoderados import es_particula, plegar, tokens_nombre
 from tutela2.config import Config
 from tutela2.ediciones import parrafos
@@ -1135,7 +1135,7 @@ def render_fallo(estado: dict, cfg: Config | dict, ruta: Path, hoy: date | None 
         raise ValueError("No hay una decisión humana registrada: no se puede generar el fallo.")
     d = _Docx(cfg, c.citas_por_id, "Fallo de tutela de segunda instancia", fallo=True)
     with d.reg.como("encabezado"):
-        _encabezado(d, c, fecha=c.decision.fecha_fallo or (hoy or date.today()).isoformat(), con_decision=True)
+        _encabezado(d, c, fecha=c.decision.fecha_fallo or (hoy or termino.hoy()).isoformat(), con_decision=True)
     _secciones_i_a_v(d, c)
     _caso_concreto(d, c)
     if c.decision.compulsa:
@@ -1663,7 +1663,7 @@ def render_declaracion_ia(estado: dict, cfg: Config | dict, ruta: Path, hoy: dat
     d.parrafo(cfg.despacho.nombre, alinear="c", negrita=True)
     d.parrafo("DECLARACIÓN DE USO DE INTELIGENCIA ARTIFICIAL GENERATIVA", alinear="c", negrita=True)
     d.parrafo(f"Radicado: {_o(c.md.cui_2a or c.md.cui_1a, 'radicado')}", alinear="i")
-    fecha = (c.decision.fecha_fallo if c.decision else None) or (hoy or date.today()).isoformat()
+    fecha = (c.decision.fecha_fallo if c.decision else None) or (hoy or termino.hoy()).isoformat()
     d.parrafo(f"{cfg.despacho.ciudad}, {fecha_larga(fecha)}", alinear="i")
 
     d.titulo("FUNDAMENTO")
@@ -1762,7 +1762,7 @@ def render_requerimiento(ing: Ingesta | dict, cfg: Config | dict, ruta: Path, ho
     cfg = _como(Config, cfg)
     ing = _como(Ingesta, ing)
     md = ing.metadatos
-    hoy = hoy or date.today()
+    hoy = hoy or termino.hoy()
     cui = _o(md.cui_1a or md.cui_2a, "radicado")
     d = _Docx(cfg, titulo="Requerimiento de documentos")
     d.parrafo(f"{cfg.despacho.ciudad}, {fecha_larga(hoy.isoformat())}", alinear="i")
