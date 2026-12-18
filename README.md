@@ -293,7 +293,7 @@ uv run pytest -m aceptacion    # sobre los casos reales
 
 Para 53001 y 12001 la prueba de punta a punta también genera la comparación visual (primera página, primera página con cita y última, generado a la izquierda y referencia a la derecha) y la deja en `referencia/comparacion_visual/<caso>/` para revisión humana; requiere `soffice`, `pdftoppm` y `pdftotext`. Para un par cualquiera: `uv run python scripts/comparar_visual.py <fallo.docx> <referencia.pdf> <carpeta_salida>`.
 
-Las pruebas de aceptación leen `referencia/casos` en la raíz del repo; esa carpeta contiene expedientes reales, no se versiona y, si no existe, las pruebas se omiten. Son lentas y usan OCR. Otras pruebas se omiten si no está `TUTELA2_DATOS` (carpeta con `datos/cc_sentencias.csv` y `relatoria/*.htm`). Ninguna prueba necesita red; las de `scripts/prueba_real.py` (`tests/test_prueba_real.py`) usan un SDK falso y no gastan tokens.
+Las pruebas de aceptación leen `referencia/casos` en la raíz del repo; esa carpeta contiene expedientes reales, no se versiona y, si no existe, las pruebas se omiten. Son lentas y usan OCR. Otras pruebas se omiten si no está `TUTELA2_DATOS` (carpeta con `datos/cc_sentencias.csv` y `relatoria/*.htm`). Ninguna prueba necesita red ni una caché previa: `tests/conftest.py` hace fallar toda prueba que intente una conexión no local (aunque el código trague el error) y las que corren el caso sintético piden la fixture `dataset_sintetico`, que siembra un dataset de la Corte sintético (`tests/corte_sintetica.py`) en una caché temporal vía `TUTELA2_CACHE_DIR`, de modo que pasan con `HOME` vacío y sin red. Las de `scripts/prueba_real.py` (`tests/test_prueba_real.py`) usan un SDK falso y no gastan tokens.
 
 ## Probar con el modelo real sin datos personales
 
