@@ -1,6 +1,8 @@
 import { ErrorApi } from "../../api/cliente";
 import type { Effort, ModoJev, PreferenciasIa, PreferenciasIaCuerpo, Proveedor, RazonamientoGemini } from "../../api/contrato";
 
+export const MIN_TOKENS = 4000;
+export const RECOMENDADO_TOKENS = 16000;
 export const MAX_TOKENS = 64000;
 export const MAX_REINTENTOS = 5;
 
@@ -64,6 +66,23 @@ export function aFormulario(p: PreferenciasIa): Formulario {
 
 const entero = (texto: string): number | null => (/^\d+$/.test(texto.trim()) ? Number(texto.trim()) : null);
 
+const AGRUPADO = /^\d{1,3}(?:([.,\s\u00a0\u202f])\d{3}(?:\1\d{3})*)$/;
+
+export function enteroConMiles(texto: string): number | null {
+  const t = texto.trim();
+  if (/^\d+$/.test(t)) return Number(t);
+  return AGRUPADO.test(t) ? Number(t.replace(/\D/g, "")) : null;
+}
+
+export const separaMiles = (n: number): string => n.toLocaleString("es-CO", { useGrouping: true }).replace(/[\s\u00a0\u202f,]/g, ".");
+
+export function avisoTokens(texto: string): string | null {
+  const n = enteroConMiles(texto);
+  return n !== null && n >= MIN_TOKENS && n < RECOMENDADO_TOKENS
+    ? `Con menos de ${separaMiles(RECOMENDADO_TOKENS)} tokens es probable que el borrador se corte.`
+    : null;
+}
+
 export const nivelesDe = (p: PreferenciasIa, modelo: string): RazonamientoGemini[] => p.razonamientos_gemini[modelo] ?? [];
 
 export function nivelAjustado(p: PreferenciasIa, modelo: string, nivel: RazonamientoGemini): RazonamientoGemini {
@@ -80,7 +99,7 @@ export function aCuerpo(f: Formulario, p: PreferenciasIa): PreferenciasIaCuerpo 
     ...(editaAnthropic(p) ? { modelo: f.modelo, effort: f.effort } : {}),
     ...(editaGemini(p) ? { gemini: { modelo: f.modeloGemini, razonamiento: f.razonamiento } } : {}),
     jev: { modo: f.modo, umbral: Math.round(f.umbral) / 100 },
-    max_tokens: entero(f.maxTokens) ?? 0,
+    max_tokens: enteroConMiles(f.maxTokens) ?? 0,
     max_retries: entero(f.maxRetries) ?? 0,
   };
 }
@@ -93,8 +112,11 @@ export function validar(f: Formulario, p: PreferenciasIa): ErroresForm {
     else if (!nivelesDe(p, f.modeloGemini).includes(f.razonamiento)) errores.razonamiento = "Elija un nivel que admita el modelo.";
   }
   if (!Number.isFinite(f.umbral) || f.umbral < 0 || f.umbral > 100) errores.umbral = "Debe estar entre 0 % y 100 %.";
-  const tokens = entero(f.maxTokens);
-  if (tokens === null || tokens < 1 || tokens > MAX_TOKENS) errores.max_tokens = "Escriba un número entero entre 1 y 64.000.";
+  const tokens = enteroConMiles(f.maxTokens);
+  if (tokens === null) errores.max_tokens = `Escriba solo dígitos, sin decimales ni letras, por ejemplo ${MAX_TOKENS / 2}.`;
+  else if (tokens < MIN_TOKENS || tokens > MAX_TOKENS) {
+    errores.max_tokens = `Escriba un valor entre ${separaMiles(MIN_TOKENS)} y ${separaMiles(MAX_TOKENS)} tokens, por ejemplo ${MAX_TOKENS / 2}.`;
+  }
   const reintentos = entero(f.maxRetries);
   if (reintentos === null || reintentos > MAX_REINTENTOS) errores.max_retries = `Escriba un número entero entre 0 y ${MAX_REINTENTOS}.`;
   return errores;
@@ -109,7 +131,7 @@ export function igual(a: Formulario, b: Formulario): boolean {
     a.razonamiento === b.razonamiento &&
     a.modo === b.modo &&
     a.umbral === b.umbral &&
-    a.maxTokens.trim() === b.maxTokens.trim() &&
+    (enteroConMiles(a.maxTokens) ?? a.maxTokens.trim()) === (enteroConMiles(b.maxTokens) ?? b.maxTokens.trim()) &&
     a.maxRetries.trim() === b.maxRetries.trim()
   );
 }

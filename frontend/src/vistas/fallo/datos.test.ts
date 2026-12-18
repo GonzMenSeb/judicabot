@@ -141,4 +141,10 @@ describe("destino cuando no hay fallo", () => {
     expect(destinoSinFallo("c", estado({ job_activo: "j1" })).destino.href).toBe("#/segunda/c/proceso");
     expect(destinoSinFallo("c", null).destino.href).toBe("#/segunda");
   });
+
+  it("no repite el encabezado cuando el error del servidor ya empieza por «El proceso quedó a medias»", () => {
+    const propio = "El proceso quedó a medias en la apertura. Intente de nuevo en unos minutos con «Continuar».";
+    expect(destinoSinFallo("c", estado({ estado: "error", error: propio })).texto).toBe(propio);
+    expect(destinoSinFallo("c", estado({ estado: "error", error: "Falló" })).texto).toBe("El proceso quedó a medias: Falló");
+  });
 });

@@ -448,8 +448,9 @@ def test_error_sin_repr_de_excepcion(caso, monkeypatch):
     api.nuevo(caso)
     api.iniciar(caso)
     r = api.estado(caso)
-    assert r["estado"] == "error" and "(No hay credenciales.)" in r["error"]
+    assert r["estado"] == "error" and "No hay credenciales." in r["error"]
     assert "ErrorLLM" not in r["error"] and "'No hay" not in r["error"]
+    assert "en la apertura" in r["error"] and "en apertura" not in r["error"] and "«Continuar»" in r["error"]
 
 
 def test_modelo_fuera_de_la_lista_permitida_no_arranca_el_grafo(caso, monkeypatch):
@@ -498,7 +499,8 @@ def test_continuar_respeta_el_tope_y_forzar_reintenta(caso, monkeypatch):
     r = api.continuar(caso)
     assert cliente.llamadas == 3
     assert r["ok"] is False and r["tope_intentos"] is True
-    assert "rechazó la solicitud" in r["error"] and "Reintentar de todos modos" in r["error"]
+    assert "último motivo: " in r["error"] and "rechazó la respuesta" in r["error"] and "Reintentar de todos modos" in r["error"]
+    assert "último error" not in r["error"] and "ErrorLLM" not in r["error"]
     assert "falló 3 veces seguidas en la apertura" in r["error"] and "Inteligencia artificial" in r["error"]
     r = api.continuar(caso, forzar=True)
     assert cliente.llamadas == 4
@@ -1014,3 +1016,81 @@ def test_resumen_sin_jev_no_trae_metadatos_de_jev(caso):
     r = api.iniciar(caso)
     assert r["ok"], r["error"]
     assert r["resumen"]["jev_metadatos"] is None
+
+
+class _Saturado:
+    def __init__(self, sin_coste: bool = True):
+        self.llamadas, self.sin_coste = 0, sin_coste
+
+    def estructurado(self, *a, **k):
+        self.llamadas += 1
+        raise ErrorLLM(
+            "El servicio de Anthropic no responde o está saturado. Intente de nuevo en unos minutos con «Continuar».",
+            familia="servicio",
+            sin_coste=self.sin_coste,
+            detalle="OverloadedError: Error code: 529 - {'type': 'error', 'error': {'type': 'overloaded_error'}}",
+        )
+
+
+def test_el_fallo_del_proveedor_guarda_familia_y_detalle_y_muestra_solo_el_mensaje(caso, monkeypatch):
+    monkeypatch.setattr(llm, "cliente_para", lambda cfg: _Saturado())
+    api.nuevo(caso)
+    api.iniciar(caso)
+    (registro,) = fallos.leer(caso)
+    assert registro["familia"] == "servicio" and registro["sin_coste"] is True
+    assert registro["error"].startswith("El servicio de Anthropic no responde")
+    assert "overloaded_error" in registro["detalle"] and "overloaded_error" not in registro["error"]
+    e = api.estado(caso)
+    assert e["estado"] == "error"
+    assert e["error"] == (
+        "El proceso quedó a medias en la apertura. El servicio de Anthropic no responde o está saturado. "
+        "Intente de nuevo en unos minutos con «Continuar»."
+    )
+    for jerga in ("OverloadedError", "ErrorLLM", "Error code", "529", "overloaded"):
+        assert jerga not in e["error"]
+
+
+def test_el_aviso_de_proceso_nombra_la_etapa_en_espanol_y_no_el_nodo_interno():
+    from types import SimpleNamespace
+
+    def snap(nodo, error=None):
+        tarea = SimpleNamespace(error=error, interrupts=[])
+        return SimpleNamespace(tasks=[tarea] if error else [], next=(nodo,), values={"x": 1})
+
+    assert api._clasificar(snap("verificar_consideraciones"))[2] == (
+        "El proceso quedó a medias en la verificación de las citas. Use «Continuar» para reanudarlo."
+    )
+    assert api._clasificar(snap("caso_concreto", ErrorLLM("Falla sintética.")))[2] == (
+        "El proceso quedó a medias en el caso concreto. Falla sintética. Use «Continuar» para reanudarlo."
+    )
+    con_guia = ErrorLLM("Reemplace la clave y pulse «Continuar».")
+    assert api._clasificar(snap("apertura", con_guia))[2] == (
+        "El proceso quedó a medias en la apertura. Reemplace la clave y pulse «Continuar»."
+    )
+
+
+def test_el_tope_de_reintentos_explica_el_motivo_sin_texto_tecnico(caso, monkeypatch):
+    monkeypatch.setattr(llm, "cliente_para", lambda cfg: _Saturado(sin_coste=False))
+    api.nuevo(caso)
+    for _ in range(3):
+        api.iniciar(caso) if not (caso / "hilo.sqlite").exists() else api.continuar(caso)
+    r = api.continuar(caso)
+    assert r["tope_intentos"] is True
+    assert "(último motivo: El servicio de Anthropic no responde o está saturado)" in r["error"]
+    assert "overloaded" not in r["error"] and "529" not in r["error"] and "Error code" not in r["error"]
+
+
+def test_el_tope_traduce_las_lineas_que_se_escribieron_antes_de_guardar_la_familia(caso, monkeypatch):
+    cliente = _Contador()
+    monkeypatch.setattr(llm, "cliente_para", lambda cfg: cliente)
+    api.nuevo(caso)
+    api.iniciar(caso)
+    ruta = caso / fallos.ARCHIVO
+    previo = fallos.leer(caso)[0]
+    antiguo = {"nodo": "apertura", "exitos": 0, "proveedor": previo["proveedor"], "modelo_pedido": previo["modelo_pedido"], "max_tokens": previo["max_tokens"],
+               "tipo_error": "ErrorLLM", "error": "Error del proveedor (APITimeoutError): Request timed out or interrupted."}
+    with ruta.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(antiguo) + "\n" + json.dumps(antiguo) + "\n")
+    r = api.continuar(caso)
+    assert r["tope_intentos"] is True and "(último motivo: Anthropic tardó más de lo permitido en responder)" in r["error"]
+    assert "APITimeoutError" not in r["error"]

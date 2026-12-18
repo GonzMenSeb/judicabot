@@ -225,7 +225,8 @@ def test_put_vacio_no_cambia_nada_ni_crea_preferencias(cliente, archivo):
         ({"jev": {"umbral": -0.1}}, "jev.umbral", "debe ser al menos 0.0."),
         ({"jev": {"umbral": "alto"}}, "jev.umbral", "debe ser un número."),
         ({"effort": "ultra"}, "effort", "debe ser uno de: low, medium, high, xhigh o max."),
-        ({"max_tokens": 0}, "max_tokens", "debe ser al menos 1."),
+        ({"max_tokens": 0}, "max_tokens", "debe ser al menos 4000."),
+        ({"max_tokens": 12}, "max_tokens", "debe ser al menos 4000."),
         ({"max_tokens": 64001}, "max_tokens", "debe ser como máximo 64000."),
         ({"max_tokens": 2.5}, "max_tokens", "debe ser un número entero, sin decimales."),
         ({"max_tokens": True}, "max_tokens", "debe ser un número entero."),
@@ -395,10 +396,15 @@ def test_variable_de_entorno_externa_no_se_pisa_sin_preferencia(caso, cfgs, monk
 
 def test_variables_de_entorno_invalidas_se_ignoran(caso, monkeypatch):
     monkeypatch.setenv("TUTELA2_EFFORT", "ultra")
-    monkeypatch.setenv("TUTELA2_MAX_TOKENS", "12")
+    monkeypatch.setenv("TUTELA2_MAX_TOKENS", "12000")
     monkeypatch.setenv("TUTELA2_JEV_UMBRAL", "alto")
     cfg = cfgmod.cargar(caso)
-    assert cfg.llm.effort == "low" and cfg.llm.max_tokens == 12 and cfg.jev.umbral_confianza == 0.5
+    assert cfg.llm.effort == "low" and cfg.llm.max_tokens == 12000 and cfg.jev.umbral_confianza == 0.5
+
+
+def test_un_tope_de_tokens_por_debajo_del_minimo_se_ignora(caso, monkeypatch):
+    monkeypatch.setenv("TUTELA2_MAX_TOKENS", "12")
+    assert cfgmod.cargar(caso).llm.max_tokens == 100
 
 
 def _resumen_llm(cfg: Config) -> tuple:
