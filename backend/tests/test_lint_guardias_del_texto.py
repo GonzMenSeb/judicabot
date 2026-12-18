@@ -276,7 +276,7 @@ def test_guardia_p3_las_entidades_que_no_son_nacionales_ni_constitucionales_sigu
 def test_guardia_p3_una_persona_natural_siempre_bloquea():
     md = Metadatos(accionante="Marta Inés Quintero Bedoya", vinculadas=["Defensoría del Pueblo"])
     msgs = lint.guardia_p3(_cons("La Defensoría del Pueblo y Marta Inés Quintero Bedoya intervienen."), md)
-    assert len(_bloquea(msgs)) == 1 and "el accionante" in msgs[0]
+    assert len(_bloquea(msgs)) == 1 and "al accionante «Marta Inés Quintero Bedoya»" in msgs[0]
 
 
 @pytest.mark.parametrize(

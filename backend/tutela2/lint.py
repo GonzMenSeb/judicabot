@@ -297,9 +297,9 @@ def guardia_p3(consideraciones: ConsideracionesLLM, metadatos: Metadatos) -> lis
     campos = [consideraciones.procedibilidad, *(b.titulo for b in bloques), *(b.texto for b in bloques)]
     texto = "\n".join(campos)
     norm = f" {normalizar_texto(texto, False)} "
-    partes = [("el accionante", metadatos.accionante)]
-    partes += [("una accionada", n) for n in metadatos.accionadas]
-    partes += [("una vinculada", n) for n in metadatos.vinculadas]
+    partes = [("al accionante", metadatos.accionante)]
+    partes += [("a una accionada", n) for n in metadatos.accionadas]
+    partes += [("a una vinculada", n) for n in metadatos.vinculadas]
     msgs: list[str] = []
     for rol, nombre in partes:
         patron = lectura.patron_de_nombre(nombre or "")
@@ -314,7 +314,7 @@ def guardia_p3(consideraciones: ConsideracionesLLM, metadatos: Metadatos) -> lis
         if menciones:
             frase = f" (en «{' '.join(menciones[0][0].split())[:MAX_CHARS_ORACION_CITADA]}»)"
         msgs.append(
-            f"{BLOQUEA}Las consideraciones mencionan a {rol} «{nombre}»{frase}; el análisis doctrinal no puede contener datos del caso."
+            f"{BLOQUEA}Las consideraciones mencionan {rol} «{nombre}»{frase}; el análisis doctrinal no puede contener datos del caso."
         )
     cuis_caso = {re.sub(r"\D", "", c) for c in (metadatos.cui_1a, metadatos.cui_2a) if c}
     for c in sorted({re.sub(r"\D", "", m) for m in _CUI.findall(texto)} & cuis_caso):
