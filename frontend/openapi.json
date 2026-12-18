@@ -2673,6 +2673,14 @@
             "title": "Cmd",
             "type": "string"
           },
+          "confirmar_sin_texto": {
+            "description": "Al iniciar, doc_id de las piezas obligatorias que se acepta no poder leer.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Confirmar Sin Texto",
+            "type": "array"
+          },
           "decision": {
             "anyOf": [
               {

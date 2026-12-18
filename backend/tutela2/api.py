@@ -89,6 +89,7 @@ def _resumen_ingesta(caso_dir: Path, ing: Ingesta) -> dict:
         "n_documentos": len(ing.documentos),
         "documentos": [_doc_resumen(ing, d) for d in ing.documentos],
         "faltantes": ing.faltantes,
+        "obligatorios_sin_texto": [d.doc_id for d in ingest.obligatorios_sin_texto(ing)],
         "esperados_faltantes": ing.esperados_faltantes,
         "alertas": ing.alertas,
         "docs_ajenos": ing.docs_ajenos,
@@ -381,7 +382,7 @@ def revisar(caso_dir: str | Path, roles: dict[str, str] | None = None, auto: dic
 
 
 @resumen_caso.tras_transicion
-def iniciar(caso_dir: str | Path, descartar: bool = False) -> dict:
+def iniciar(caso_dir: str | Path, descartar: bool = False, confirmar_sin_texto: list[str] | None = None) -> dict:
     caso_dir = Path(caso_dir).resolve()
     try:
         # Se calcula antes y, si hay trabajo huérfano, no se llama a _hilo_vigente: con un hilo vacío lo borra y se lleva
@@ -404,6 +405,8 @@ def iniciar(caso_dir: str | Path, descartar: bool = False) -> dict:
             )
         if perdido and not descartar:
             return _rechazo_descarte(caso_dir, perdido, "iniciar")
+        if aviso := ingest.aviso_sin_texto(ing, confirmar_sin_texto):
+            return _respuesta("revision", caso_dir, ok=False, resumen=_resumen_ingesta(caso_dir, ing), error=aviso)
         cfg = cfgmod.cargar(caso_dir)
         cliente = llm.cliente_para(cfg)
         respaldo = None
