@@ -33,6 +33,15 @@ def _motivo(e: OSError) -> str:
     return f"no se puede usar ({e.strerror or e})"
 
 
+def _es_del_disco(e: BaseException) -> bool:
+    """Un ``OSError`` de permisos o de solo lectura solo es del disco si nombra un archivo: sin él puede ser de un socket."""
+    if not isinstance(e, OSError):
+        return False
+    if e.errno in SIN_ESPACIO:
+        return True
+    return e.errno in SIN_PERMISO | {errno.EROFS} and e.filename is not None
+
+
 def describir(e: BaseException, ruta: str | Path | None = None) -> str | None:
     """Texto accionable en español para un fallo del disco que el operador puede corregir; ``None`` si es otra cosa."""
     if isinstance(e, ErrorAlmacenamiento):
@@ -47,7 +56,7 @@ def describir(e: BaseException, ruta: str | Path | None = None) -> str | None:
         if "readonly database" in mensaje:
             return f"El servidor no puede escribir el historial del caso{donde} ({usuario()}). Revise los permisos de la carpeta."
         return None
-    if not isinstance(e, OSError):
+    if not _es_del_disco(e):
         return None
     donde = e.filename or ruta or "el disco"
     if e.errno in SIN_PERMISO:
@@ -67,11 +76,8 @@ def codigo_http(e: BaseException) -> int | None:
     """503 si el servidor no puede escribir por permisos o configuración; 507 si no hay espacio; ``None`` si no aplica."""
     if isinstance(e, ErrorAlmacenamiento):
         return 503
-    if isinstance(e, OSError):
-        if e.errno in SIN_ESPACIO:
-            return 507
-        if e.errno in SIN_PERMISO or e.errno == errno.EROFS:
-            return 503
+    if _es_del_disco(e):
+        return 507 if e.errno in SIN_ESPACIO else 503
     return None
 
 

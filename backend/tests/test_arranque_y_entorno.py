@@ -371,7 +371,36 @@ def test_describir_deja_pasar_lo_que_no_es_del_disco():
     assert almacenamiento.describir(FileNotFoundError(errno.ENOENT, "No such file", "/x")) is None
     assert almacenamiento.codigo_http(FileNotFoundError(errno.ENOENT, "No such file", "/x")) is None
     assert almacenamiento.codigo_http(OSError(errno.ENOSPC, "x")) == 507
-    assert almacenamiento.codigo_http(PermissionError(errno.EACCES, "x")) == 503
+    assert almacenamiento.codigo_http(PermissionError(errno.EACCES, "x", "/data/casos/y")) == 503
+
+
+def test_un_error_de_permiso_sin_archivo_no_se_toma_por_un_problema_del_disco():
+    sin_archivo = PermissionError(errno.EACCES, "Permission denied")
+    assert almacenamiento.describir(sin_archivo, Path("/data/casos/x")) is None
+    assert almacenamiento.codigo_http(sin_archivo) is None
+    assert almacenamiento.codigo_http(OSError(errno.EPERM, "Operation not permitted")) is None
+    assert almacenamiento.codigo_http(ConnectionRefusedError(errno.ECONNREFUSED, "Connection refused")) is None
+    assert almacenamiento.codigo_http(OSError(errno.ENOSPC, "No space left on device")) == 507
+
+
+def test_un_fallo_de_jev_conserva_su_texto_y_no_se_confunde_con_uno_del_disco(caso, monkeypatch):
+    from tutela2.jev import ErrorJev
+
+    def falla(carpeta, cfg):
+        raise ErrorJev("Jev no respondió a tiempo.", causa="plazo")
+
+    monkeypatch.setattr(ingest, "ingerir", falla)
+    r = api.nuevo(caso)
+    assert r["ok"] is False and r["error"] == "Jev no respondió a tiempo."
+
+
+def test_un_oserror_de_red_sin_archivo_dentro_de_un_trabajo_no_se_presenta_como_del_disco(caso, monkeypatch):
+    def falla(carpeta, cfg):
+        raise PermissionError(errno.EACCES, "Permission denied")
+
+    monkeypatch.setattr(ingest, "ingerir", falla)
+    r = api.nuevo(caso)
+    assert r["ok"] is False and "permiso de acceso" not in r["error"] and "Permission denied" in r["error"]
 
 
 # --- identificadores de caso imposibles ---
