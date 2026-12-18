@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import get_args
 
-from .clasificar import EVIDENCIA_SIN_ROL, EVIDENCIA_SIN_TEXTO, texto_cabecera
+from .clasificar import EVIDENCIA_SIN_ROL, EVIDENCIA_SIN_TEXTO, MAX_EVIDENCIA, texto_cabecera
 from .config import Config
 from .jev import ErrorJev, JevClient, RespuestaJev, descripcion_error, llamada_fallida, llamada_ia
 from .models import Doc, Rol
@@ -162,9 +162,12 @@ def rellenable(doc: Doc, opinion: OpinionRol, docs: list[Doc]) -> bool:
     )
 
 
-def aplicar(docs: list[Doc], opiniones: list[OpinionRol], cfg: Config) -> list[str]:
+def aplicar(
+    docs: list[Doc], opiniones: list[OpinionRol], cfg: Config, *, ajenos: dict[str, str] | None = None
+) -> list[str]:
     if cfg.jev.modo == "apagado":
         return []
+    ajenos = ajenos or {}
     por_id = {d.doc_id: d for d in docs}
     alertas: list[str] = []
     for op in opiniones:
@@ -178,9 +181,13 @@ def aplicar(docs: list[Doc], opiniones: list[OpinionRol], cfg: Config) -> list[s
         if op.confianza < cfg.jev.umbral_confianza:
             continue
         if cfg.jev.modo == "relleno" and rellenable(doc, op, docs):
-            doc.rol, doc.rol_origen = op.rol, "jev"
-            doc.evidencia = EVIDENCIA_JEV
-        elif op.rol != doc.rol:
+            motivo = ajenos.get(doc.doc_id)
+            if motivo is None:
+                doc.rol, doc.rol_origen = op.rol, "jev"
+                doc.evidencia = EVIDENCIA_JEV
+                continue
+            doc.evidencia = f"{doc.evidencia} No se rellena: {motivo}"[:MAX_EVIDENCIA]
+        if op.rol != doc.rol:
             alertas.append(
                 f"{doc.doc_id} {doc.nombre}: Jev sugiere el rol {op.rol} (confianza {op.confianza:.2f}) "
                 f"y el documento quedó como {doc.rol}; revisar."
