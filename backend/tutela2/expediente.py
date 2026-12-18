@@ -1,21 +1,27 @@
 from __future__ import annotations
 
 import hashlib
+import json
+import logging
 import re
 import shutil
+from datetime import date
 from pathlib import Path
 
 from docx import Document
 from docx.opc.constants import RELATIONSHIP_TYPE as RT
 from docx.oxml.ns import qn
+from pydantic import ValidationError
 
-from tutela2 import radicado, render, salidas, termino
+from tutela2 import fechas, radicado, render, salidas, termino
 from tutela2.config import Config
 from tutela2.documentos import auto as doc_auto
 from tutela2.documentos import correos, formato, oficio
 from tutela2.festivos import siguiente_habil
 from tutela2.letras import _a_fecha, fecha_corta
 from tutela2.models import DatosAuto, Decision, Ingesta, Metadatos
+
+log = logging.getLogger("tutela2.expediente")
 
 _CORREO = re.compile(r"[\w.+\-]+@[\w\-]+(?:\.[\w\-]+)+")
 _REMITENTE = re.compile(r"^\s*(?:De|Desde)\s*:?(?:\s+|$)", re.IGNORECASE)
@@ -27,13 +33,69 @@ def numerados(nombres: list[str | None]) -> list[str]:
     return [f"{i:03d}{n}" for i, n in enumerate(nombres, 1) if n is not None]
 
 
+_FECHAS_DEL_AUTO = ("fecha", "fecha_reparto")
+
+
+class AutoInvalido(ValueError):
+    """Cambios al auto que no se pueden guardar; errores son {campo, mensaje} con el campo como «auto.fecha»."""
+
+    def __init__(self, errores: list[dict[str, str]]):
+        super().__init__(" ".join(e["mensaje"] for e in errores))
+        self.errores = errores
+
+
+def leer_auto(caso_dir: Path) -> DatosAuto | None:
+    """Lo guardado en auto.json, o None si no hay. Una fecha que no cumple la política (fechas.py) se descarta, como si faltara.
+
+    Los archivos anteriores a la validación pueden traer un año 0026 o 2062 que se escribió sin que nadie lo revisara:
+    el caso sigue abriendo y la fecha se vuelve a derivar del acta de reparto.
+    """
+    ruta = Path(caso_dir) / "auto.json"
+    if not ruta.exists():
+        return None
+    bruto = json.loads(ruta.read_text(encoding="utf-8"))
+    if isinstance(bruto, dict):
+        for campo in _FECHAS_DEL_AUTO:
+            valor = bruto.get(campo)
+            texto = valor.strip() if isinstance(valor, str) else valor
+            if texto not in (None, "") and fechas.error_de_fecha(texto, campo) is not None:
+                log.warning("%s: se ignora %s de auto.json (%r): no cumple la política de fechas", Path(caso_dir).name, campo, valor)
+                bruto[campo] = None
+    return DatosAuto.model_validate(bruto)
+
+
+def auto_con_cambios(caso_dir: Path, md: Metadatos, cambios: dict) -> DatosAuto:
+    """Lo guardado más `cambios`, o AutoInvalido (sin tocar nada) si una fecha no cumple la política.
+
+    La fecha del auto no puede ser anterior a la de reparto (la del auto, o si no la del acta): ambas se editan
+    en el mismo formulario, así que se rechaza en vez de avisar.
+    """
+    guardado = leer_auto(caso_dir) or DatosAuto()
+    pedido = {**guardado.model_dump(), **{k: v for k, v in cambios.items() if k in DatosAuto.model_fields}}
+    try:
+        nuevo = DatosAuto.model_validate(pedido)
+    except ValidationError as e:
+        errores = [
+            {"campo": f"auto.{x['loc'][0]}", "mensaje": x["msg"]}
+            for x in e.errors()
+            if x["type"] == "fecha_invalida" and x["loc"]
+        ]
+        if not errores:
+            raise
+        raise AutoInvalido(errores) from None
+    reparto = _a_fecha(nuevo.fecha_reparto) if nuevo.fecha_reparto else fechas.en_rango(_a_fecha(md.fechas.reparto_2a))
+    dia = _a_fecha(nuevo.fecha)
+    if reparto is not None and dia is not None and dia < reparto:
+        raise AutoInvalido([{"campo": "auto.fecha", "mensaje": fechas.msg_auto_anterior_al_reparto(dia, reparto)}])
+    return nuevo
+
+
 def auto_efectivo(caso_dir: Path, md: Metadatos, guardado: DatosAuto | None = None) -> DatosAuto:
     base = doc_auto.auto_por_defecto(md)
-    ruta = Path(caso_dir) / "auto.json"
     if guardado is None:
-        if not ruta.exists():
+        guardado = leer_auto(caso_dir)
+        if guardado is None:
             return base
-        guardado = DatosAuto.model_validate_json(ruta.read_text(encoding="utf-8"))
     efectivo = base.model_copy(update={k: v for k, v in guardado.model_dump().items() if v is not None})
     if guardado.fecha is None and guardado.fecha_reparto:
         reparto = _a_fecha(guardado.fecha_reparto)
@@ -108,7 +170,7 @@ def _faltas_en(ruta: Path) -> list[str]:
     return list(dict.fromkeys(m for texto in textos for m in _FALTA.findall(texto)))
 
 
-def _pendientes_fijos(decision: Decision, ing: Ingesta, hay_acta: bool, fecha_fallo: str) -> list[str]:
+def _pendientes_fijos(decision: Decision, ing: Ingesta, hay_acta: bool, fecha_fallo: str, hoy: date | None = None) -> list[str]:
     pendientes = []
     if not decision.fecha_fallo:
         linea = f"Fecha del fallo: no se indicó; se usó la fecha de hoy ({fecha_corta(fecha_fallo)})."
@@ -118,6 +180,7 @@ def _pendientes_fijos(decision: Decision, ing: Ingesta, hay_acta: bool, fecha_fa
     if decision.generar_formato:
         pendientes.append("Formato de calidad: se generó sin puntajes ni motivación; los completa quien evalúa.")
     pendientes += decision.advertencias()
+    pendientes += [m for _, m in decision.advertencias_de_fechas(ing.metadatos, hoy)]
     if not hay_acta or "acta_reparto_2a" in ing.esperados_faltantes:
         pendientes.append(
             "Acta de reparto de segunda instancia: no se encontró; el expediente se generó sin ella "
@@ -200,7 +263,7 @@ def generar_final(caso_dir: Path, estado: dict, cfg: Config) -> dict[str, str]:
 
     trabajo = salidas.trabajo(caso_dir)
     render.render_declaracion_ia(estado, cfg, trabajo / "declaracion_ia.docx", hoy=hoy)
-    fijos = _pendientes_fijos(decision, ing, origen is not None, fecha_fallo)
+    fijos = _pendientes_fijos(decision, ing, origen is not None, fecha_fallo, hoy)
     pendientes = _calcular_pendientes(raiz, [*generados, "trabajo/declaracion_ia.docx"], fijos)
     render.render_informe(estado, cfg, trabajo / "informe_verificacion.docx", pendientes=pendientes)
     generados += ["trabajo/informe_verificacion.docx", "trabajo/declaracion_ia.docx"]

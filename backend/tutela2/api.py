@@ -353,6 +353,7 @@ def revisar(caso_dir: str | Path, roles: dict[str, str] | None = None, auto: dic
         if ing is None:
             return _respuesta("sin_iniciar", caso_dir, ok=False, error="El caso no tiene ingesta; use nuevo.")
         cfg = cfgmod.cargar(caso_dir)
+        guardada = ing
         if roles:
             validos = set(get_args(Rol))
             ids = {d.doc_id for d in ing.documentos}
@@ -365,15 +366,20 @@ def revisar(caso_dir: str | Path, roles: dict[str, str] | None = None, auto: dic
                     error=f"Documento o rol inválido: {', '.join(malos)}.",
                 )
             ing = ingest.reaplicar(ing, roles)
-            (caso_dir / "caso.json").write_text(ing.model_dump_json(indent=2), encoding="utf-8")
         nuevo_auto = None
         if auto is not None:
-            previo = caso_dir / "auto.json"
-            guardado = DatosAuto.model_validate_json(previo.read_text(encoding="utf-8")) if previo.exists() else DatosAuto()
-            cambios = {k: v for k, v in auto.items() if k in DatosAuto.model_fields}
-            nuevo_auto = DatosAuto.model_validate({**guardado.model_dump(), **cambios})
+            try:
+                nuevo_auto = expediente.auto_con_cambios(caso_dir, ing.metadatos, auto)
+            except expediente.AutoInvalido as e:
+                # Antes de escribir nada: unos roles que sí eran válidos tampoco se guardan con un auto rechazado.
+                respuesta = _respuesta_revision(caso_dir, guardada)
+                respuesta.update(ok=False, error=str(e), errores=e.errores)
+                return respuesta
+        if roles:
+            (caso_dir / "caso.json").write_text(ing.model_dump_json(indent=2), encoding="utf-8")
+        if nuevo_auto is not None:
             _generar_previos(caso_dir, ing, cfg, nuevo_auto)
-            previo.write_text(nuevo_auto.model_dump_json(indent=2), encoding="utf-8")
+            (caso_dir / "auto.json").write_text(nuevo_auto.model_dump_json(indent=2), encoding="utf-8")
         else:
             _generar_previos(caso_dir, ing, cfg)
         return _respuesta_revision(caso_dir, ing)
