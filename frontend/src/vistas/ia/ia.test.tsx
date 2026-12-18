@@ -140,14 +140,38 @@ describe("Inteligencia artificial", () => {
     fireEvent.input(screen.getByLabelText("Reintentos por llamada"), { target: { value: "9" } });
     fireEvent.click(guardar());
 
-    expect(await screen.findByText("Escriba un número entero entre 1 y 64.000.")).toBeTruthy();
+    expect(await screen.findByText("Escriba un valor entre 4.000 y 64.000 tokens, por ejemplo 32000.")).toBeTruthy();
     expect(screen.getByText("Escriba un número entero entre 0 y 5.")).toBeTruthy();
     expect(screen.getByLabelText("Máximo de tokens de salida").getAttribute("aria-invalid")).toBe("true");
     expect(detalles.open).toBe(true);
     expect(llamadas.some((l) => l.clave === "PUT /api/ia")).toBe(false);
 
     fireEvent.input(screen.getByLabelText("Máximo de tokens de salida"), { target: { value: "32000" } });
-    expect(screen.queryByText("Escriba un número entero entre 1 y 64.000.")).toBeNull();
+    expect(screen.queryByText("Escriba un valor entre 4.000 y 64.000 tokens, por ejemplo 32000.")).toBeNull();
+  });
+
+  it("acepta el punto de miles en el máximo de tokens y envía el número entero", async () => {
+    const llamadas = await montar({
+      "PUT /api/ia": (cuerpo) => ({ cuerpo: { ...base(), ...(cuerpo as object), api_key: true, jev_key: false, modelos: base().modelos } }),
+    });
+    const campo = screen.getByLabelText("Máximo de tokens de salida");
+    expect(campo.getAttribute("type")).toBe("text");
+    fireEvent.input(campo, { target: { value: "32.000" } });
+    fireEvent.click(guardar());
+    await waitFor(() => expect(llamadas.some((l) => l.clave === "PUT /api/ia")).toBe(true));
+    const put = llamadas.find((l) => l.clave === "PUT /api/ia");
+    expect(put?.cuerpo).toMatchObject({ max_tokens: 32000 });
+    expect(screen.queryByText(/Escriba solo dígitos/)).toBeNull();
+  });
+
+  it("avisa que un máximo de tokens bajo corta el borrador, pero deja guardarlo", async () => {
+    const llamadas = await montar({
+      "PUT /api/ia": (cuerpo) => ({ cuerpo: { ...base(), ...(cuerpo as object), api_key: true, jev_key: false, modelos: base().modelos } }),
+    });
+    fireEvent.input(screen.getByLabelText("Máximo de tokens de salida"), { target: { value: "8000" } });
+    expect(screen.getByText("Con menos de 16.000 tokens es probable que el borrador se corte.")).toBeTruthy();
+    fireEvent.click(guardar());
+    await waitFor(() => expect(llamadas.some((l) => l.clave === "PUT /api/ia")).toBe(true));
   });
 
   it("muestra los errores de campo que devuelve el servidor", async () => {

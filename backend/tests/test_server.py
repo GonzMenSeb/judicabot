@@ -767,6 +767,52 @@ def test_api_key_vacia_se_rechaza(cliente, monkeypatch):
     assert "ANTHROPIC_API_KEY" not in os.environ
 
 
+@pytest.mark.parametrize(
+    "clave",
+    ["sk-ant-…", "hola mundo", "“sk-ant-SECRETO”", "sk-ant-SECRETO é", "sk-ant-SECRETO\nx", "sk-ant-SECRETO\x00x", "sk-ant-a b"],
+)
+def test_clave_de_anthropic_con_caracteres_no_validos_se_rechaza_sin_repetirla(cliente, monkeypatch, clave):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    r = cliente.post("/api/api-key", json={"key": clave})
+    assert r.status_code == 422 and "ANTHROPIC_API_KEY" not in os.environ
+    assert r.json()["detail"] == "La clave de Anthropic solo admite caracteres ASCII visibles, sin espacios ni saltos de línea."
+    assert "SECRETO" not in r.text
+    assert cliente.get("/api/estado-servidor").json()["api_key"] is False
+
+
+def test_un_sustituto_unicode_suelto_en_la_clave_ya_no_es_un_error_500(cliente, monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    r = cliente.post("/api/api-key", content='{"key": "sk-ant-SECRETO\\ud800"}', headers={"content-type": "application/json"})
+    assert r.status_code == 422 and "SECRETO" not in r.text and "ANTHROPIC_API_KEY" not in os.environ
+
+
+@pytest.mark.parametrize("clave", ["AIzaSyD-1234567890abcdef", "hola", "1234567890"])
+def test_una_clave_de_anthropic_debe_empezar_por_sk_ant(cliente, monkeypatch, clave):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_BASE_URL", raising=False)
+    r = cliente.post("/api/api-key", json={"key": clave})
+    assert r.status_code == 422 and "«sk-ant-»" in r.json()["detail"]
+    assert clave not in r.text and "ANTHROPIC_API_KEY" not in os.environ
+
+
+def test_con_una_url_base_propia_se_acepta_una_clave_de_otro_formato(cliente, monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://pasarela.interna:4000")
+    assert cliente.post("/api/api-key", json={"key": "pasarela-123"}).status_code == 200
+    assert os.environ["ANTHROPIC_API_KEY"] == "pasarela-123"
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+
+
+def test_el_indicador_de_las_claves_del_entorno_ignora_espacios_y_no_da_por_lista_una_clave_inservible(cliente, monkeypatch):
+    for variable, indicador in (("ANTHROPIC_API_KEY", "api_key"), ("GEMINI_API_KEY", "gemini_key")):
+        monkeypatch.setenv(variable, "   ")
+        assert cliente.get("/api/estado-servidor").json()[indicador] is False
+        monkeypatch.setenv(variable, "clave con espacio dentro")
+        assert cliente.get("/api/estado-servidor").json()[indicador] is False
+        monkeypatch.setenv(variable, " clave-valida \n")
+        assert cliente.get("/api/estado-servidor").json()[indicador] is True
+
+
 def test_modelo_global_se_elige_persiste_y_aplica(cliente, tmp_path, monkeypatch):
     monkeypatch.delenv("TUTELA2_MODELO", raising=False)
     estado = cliente.get("/api/estado-servidor").json()
