@@ -388,8 +388,9 @@ def test_dos_lazos_degenerados_cobran_el_peor_caso_de_cada_intento(pr, tmp_path)
     sdk = SDKFalso([FlujoLazo(None), FlujoLazo(None)])
     sdk.stream = lambda **kw: sdk.llamadas.append(kw) or sdk.guion.pop(0)
     cliente, _, presupuesto = armar(pr, tmp_path, sdk)
-    with pytest.raises(ErrorLLM, match="dos intentos consecutivos"):
+    with pytest.raises(ErrorLLM) as e:
         llamar(cliente)
+    assert e.value.familia == "repeticion" and "dos intentos consecutivos" in e.value.detalle
     assert len(sdk.llamadas) == 2
     assert presupuesto.acumulado == pytest.approx(2 * pr.peor_caso_usd(sdk.llamadas[0]), rel=1e-5)
     assert presupuesto.gasto["en_vuelo"] is None
@@ -1052,7 +1053,7 @@ def test_una_falla_de_la_captura_no_rompe_el_conteo_ni_el_flujo(pr, monkeypatch,
     sesion = sesion_en(pr, tmp_path)
     with pytest.raises(ErrorLLM) as error:
         llamar_con_diagnostico(pr, sesion, SDKFalso([respuesta(stop="max_tokens", entrada=2000, salida=64000)]))
-    assert "límite de tokens" in str(error.value)
+    assert error.value.familia == "tokens" and "límite de tokens" in error.value.detalle
     assert sesion.presupuesto.acumulado == pytest.approx((2000 * 2 + 64000 * 10) / 1e6)
     assert sesion.guardia.aborto is None
     assert "captura rota" in sesion.guardia.truncadas[0]["error_captura"]

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ErrorApi, MENSAJE_RED } from "../../api/cliente";
 import type { PreferenciasIa } from "../../api/contrato";
-import { aCuerpo, aFormulario, igual, leerErrorServidor, nivelAjustado, validar } from "./formulario";
+import { aCuerpo, aFormulario, avisoTokens, enteroConMiles, igual, leerErrorServidor, nivelAjustado, validar } from "./formulario";
 
 const prefs: PreferenciasIa = {
   proveedor: "anthropic",
@@ -38,6 +38,39 @@ describe("formulario", () => {
     expect(igual({ ...f, razonamiento: "low" }, f)).toBe(false);
   });
 
+  it("entiende el punto de miles del máximo de tokens, que es el formato que muestra la ayuda", () => {
+    for (const texto of ["32.000", "32,000", "32 000", "32\u00a0000", "64.000", "4.000", " 32.000 ", "32000"]) {
+      expect(enteroConMiles(texto), texto).toBe(Number(texto.replace(/\D/g, "")));
+    }
+    for (const texto of ["", "32.0", "32.50", "3.2000", "32.00.0", "1.000,000", "32,5", "abc", "32k", "-32000", "1e4", "٣٢٠٠٠"]) {
+      expect(enteroConMiles(texto), texto).toBeNull();
+    }
+    const f = aFormulario(prefs);
+    expect(validar({ ...f, maxTokens: "32.000" }, prefs).max_tokens).toBeUndefined();
+    expect(validar({ ...f, maxTokens: "64.000" }, prefs).max_tokens).toBeUndefined();
+    expect(aCuerpo({ ...f, maxTokens: "32.000" }, prefs).max_tokens).toBe(32000);
+    expect(igual({ ...f, maxTokens: "64.000" }, f)).toBe(true);
+    expect(igual({ ...f, maxTokens: "32.000" }, f)).toBe(false);
+  });
+
+  it("dice qué escribir cuando el valor no es un entero o está fuera de rango, sin repetir el formato rechazado", () => {
+    const f = aFormulario(prefs);
+    const sinDigitos = validar({ ...f, maxTokens: "32.5" }, prefs).max_tokens;
+    expect(sinDigitos).toBe("Escriba solo dígitos, sin decimales ni letras, por ejemplo 32000.");
+    expect(validar({ ...f, maxTokens: "12" }, prefs).max_tokens).toBe("Escriba un valor entre 4.000 y 64.000 tokens, por ejemplo 32000.");
+    expect(validar({ ...f, maxTokens: "70.000" }, prefs).max_tokens).toBe("Escriba un valor entre 4.000 y 64.000 tokens, por ejemplo 32000.");
+  });
+
+  it("avisa que un tope bajo corta el borrador sin impedir guardarlo", () => {
+    expect(avisoTokens("4000")).toBe("Con menos de 16.000 tokens es probable que el borrador se corte.");
+    expect(avisoTokens("12.000")).toContain("16.000");
+    expect(avisoTokens("16000")).toBeNull();
+    expect(avisoTokens("64000")).toBeNull();
+    expect(avisoTokens("12")).toBeNull();
+    expect(avisoTokens("abc")).toBeNull();
+    expect(validar({ ...aFormulario(prefs), maxTokens: "8000" }, prefs)).toEqual({});
+  });
+
   it("solo envía las opciones del proveedor que tiene clave y modelos", () => {
     const f = aFormulario(prefs);
     expect(aCuerpo(f, { ...prefs, gemini_key: false })).not.toHaveProperty("gemini");
@@ -66,6 +99,9 @@ describe("formulario", () => {
     expect(validar({ ...f, maxTokens: "64001" }, prefs).max_tokens).toBeTruthy();
     expect(validar({ ...f, maxTokens: "12,5" }, prefs).max_tokens).toBeTruthy();
     expect(validar({ ...f, maxTokens: "" }, prefs).max_tokens).toBeTruthy();
+    expect(validar({ ...f, maxTokens: "3999" }, prefs).max_tokens).toBeTruthy();
+    expect(validar({ ...f, maxTokens: "4000" }, prefs).max_tokens).toBeUndefined();
+    expect(validar({ ...f, maxTokens: "10" }, prefs).max_tokens).toBeTruthy();
     expect(validar({ ...f, maxRetries: "-1" }, prefs).max_retries).toBeTruthy();
     expect(validar({ ...f, maxRetries: "0" }, prefs).max_retries).toBeUndefined();
     expect(validar({ ...f, maxRetries: "6" }, prefs).max_retries).toBeTruthy();

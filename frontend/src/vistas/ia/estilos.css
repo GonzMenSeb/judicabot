@@ -38,6 +38,7 @@
 
 .ia [aria-invalid="true"] { border-color: var(--mal); }
 .ia-error { margin-top: 0.3rem; color: var(--mal); font-size: 0.86rem; }
+.campo .ia-aviso-campo { display: block; margin-top: 0.3rem; color: var(--alerta); font-size: 0.86rem; }
 
 .ia-aviso-guardar { margin-top: 2rem; }
 .ia-guardar { position: sticky; bottom: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.6rem 1rem; margin-top: 2rem; padding: 0.9rem 0; background: var(--fondo); border-top: 1px solid var(--linea); box-shadow: -0.25rem 0 var(--fondo), 0.25rem 0 var(--fondo); }
