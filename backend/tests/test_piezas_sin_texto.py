@@ -88,6 +88,33 @@ def test_otro_documento_legible_del_mismo_rol_cubre_la_pieza():
     assert sorted(_ids(ing)) == [FALLO_ID, "1a-010"]
 
 
+def test_el_texto_de_ruido_no_llega_al_modelo_y_no_cubre_la_pieza():
+    ing = ingesta_sintetica()
+    escrito = next(d for d in ing.documentos if d.doc_id == ESCRITO_ID)
+    escrito.ruido = True
+    assert _ids(ing) == [ESCRITO_ID]
+    escrito.ruido = False
+    escrito.paginas = [Pagina(n=1, texto="Certificado de existencia", ruido=True), Pagina(n=2, texto="", sin_texto=True)]
+    assert _ids(ing) == [ESCRITO_ID]
+    escrito.paginas = [Pagina(n=1, texto="Certificado de existencia", ruido=True), Pagina(n=2, texto="Hechos de la tutela.")]
+    assert _ids(ing) == []
+
+
+def test_un_certificado_forzado_como_escrito_de_tutela_pide_confirmacion(tmp_path):
+    from test_ingest import caso_sintetico, por_nombre
+
+    caso_sintetico(tmp_path)
+    ing = ingest.ingerir(tmp_path, Config(ocr=False))
+    solo = por_nombre(ing, "010SoloCertificado.txt")
+    escrito = por_nombre(ing, "002Escrito.txt")
+    assert solo.ruido and "Certificado" in solo.motivo_ruido and _ids(ing) == []
+
+    forzado = ingest.reaplicar(ing, {escrito.doc_id: "anexo", solo.doc_id: "escrito_tutela"})
+    assert forzado.faltantes == [] and _ids(forzado) == [solo.doc_id]
+    assert ingest.texto_para_llm(forzado, {"escrito_tutela"}) == ""
+    assert "Escrito de tutela (010SoloCertificado.txt)" in ingest.aviso_sin_texto(forzado, None)
+
+
 def test_documentos_ajenos_o_para_revisar_sin_texto_no_cuentan():
     ing = _ciegas(ingesta_sintetica(), FALLO_ID, IMPUGNACION_ID)
     ing.docs_ajenos, ing.docs_revisar = [FALLO_ID], [IMPUGNACION_ID]

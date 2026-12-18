@@ -42,6 +42,6 @@ export function obligatoriosSinTexto(ingesta: ResumenIngesta, cambios: CambiosRo
     if (!rol && (d.ajeno || d.revisar)) return [];
     return OBLIGATORIOS.includes(rol ?? d.rol) ? [{ ...d, rol: rol ?? d.rol }] : [];
   });
-  const legibles = new Set(cubiertos.filter((d) => d.paginas_sin_texto < d.paginas).map((d) => d.rol));
+  const legibles = new Set(cubiertos.filter((d) => !d.ruido && d.paginas_sin_texto < d.paginas).map((d) => d.rol));
   return cubiertos.filter((d) => !legibles.has(d.rol));
 }

@@ -928,6 +928,15 @@ describe("Piezas obligatorias sin texto legible", () => {
     expect(screen.getByText(/003\.pdf sin texto legible/)).toBeTruthy();
   });
 
+  it("un documento de ruido con texto, como un certificado, no cubre la pieza: el modelo no lo recibe", async () => {
+    const certificado = { ...DOCS[0]!, ruido: true };
+    base(estadoRevision(ingesta([certificado, ...DOCS.slice(1)])));
+    render(<Documentos caso="c1" />);
+
+    expect(await screen.findByText("Hay piezas obligatorias sin texto legible")).toBeTruthy();
+    expect(screen.getByText(/001\.pdf sin texto legible/)).toBeTruthy();
+  });
+
   it("documentos forzados a mano: tras guardar los roles la pieza sigue pendiente de confirmar y no dice que está", async () => {
     const d5 = doc(5, "otro", { paginas: 5, paginas_sin_texto: 5, ...SIN_JEV });
     const d6 = doc(6, "otro", { paginas: 2, paginas_sin_texto: 2, ...SIN_JEV });

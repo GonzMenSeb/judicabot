@@ -1518,11 +1518,16 @@ def obligatorios_sin_texto(ing: Ingesta) -> list[Doc]:
     """Documentos de una pieza obligatoria de la que el modelo no podrá leer ni una palabra.
 
     Una pieza cuenta como ilegible cuando ninguno de los documentos que la cubren (sin contar los ajenos ni los
-    «para revisar») tiene una sola página con texto; con otro documento legible del mismo rol la pieza se lee.
+    «para revisar») tiene una sola página con texto que llegue al modelo; los documentos y páginas de ruido
+    (certificados, duplicados) no llegan, así que no cuentan. Con otro documento legible del mismo rol la pieza se lee.
     """
     fuera = set(ing.docs_ajenos) | set(ing.docs_revisar)
     cubiertos = [d for d in ing.documentos if d.rol in ROLES_OBLIGATORIOS and d.doc_id not in fuera]
-    legibles = {d.rol for d in cubiertos if any(not p.sin_texto and p.texto.strip() for p in d.paginas)}
+    legibles = {
+        d.rol
+        for d in cubiertos
+        if not d.ruido and any(not p.ruido and not p.sin_texto and p.texto.strip() for p in d.paginas)
+    }
     return [d for d in cubiertos if d.rol not in legibles]
 
 
