@@ -1,4 +1,4 @@
-import { SERVIDOR_POR_DEFECTO } from "./puente.js";
+import { DETALLE_BLOQUEO, SERVIDOR_POR_DEFECTO } from "./puente.js";
 
 const TEXTOS = {
   conectada: (servidor) => `Conectada a ${servidor}.`,
@@ -7,7 +7,10 @@ const TEXTOS = {
   rechazada: () => "El servidor rechazó la contraseña.",
   ficha_vencida: () => "El servidor ya no acepta la ficha guardada. Vuelva a escribir la contraseña de judicabot.",
   bloqueada: () => "Demasiados intentos. Espere unos minutos.",
-  sin_permiso: () => "Falta permiso para leer la relatoría. En chrome://extensions → Detalles → Acceso al sitio, permita www.corteconstitucional.gov.co. Si el equipo no lo permite, consulte al administrador.",
+  sin_permiso: (_servidor, detalle) =>
+    detalle === DETALLE_BLOQUEO
+      ? "Chrome no deja a la extensión leer la relatoría. En chrome://extensions → Detalles → Acceso al sitio, compruebe que www.corteconstitucional.gov.co esté permitido. Si ya lo está, una política de este equipo lo bloquea: pida al administrador que permita esta extensión en ese sitio."
+      : "Falta permiso para leer la relatoría. En chrome://extensions → Detalles → Acceso al sitio, permita www.corteconstitucional.gov.co. Si el equipo no lo permite, consulte al administrador.",
   host_no_permitido: (servidor) => `Judicabot no permite la dirección ${servidor}. Verifíquela o pida al administrador que la agregue a ALLOWED_HOSTS.`,
   sin_conexion_inicial: (servidor) => `No se pudo conectar con ${servidor}. Revise la dirección y vuelva a escribir la contraseña.`,
   desconectada: (servidor) => `Sin conexión con ${servidor}; se reintenta sola.`,
@@ -21,7 +24,7 @@ const linea = document.getElementById("estado");
 
 async function mostrarEstado() {
   const { servidor, estado, detalle } = await chrome.storage.local.get(["servidor", "estado", "detalle"]);
-  const texto = TEXTOS[estado]?.(servidor || SERVIDOR_POR_DEFECTO) ?? "";
+  const texto = TEXTOS[estado]?.(servidor || SERVIDOR_POR_DEFECTO, detalle) ?? "";
   linea.textContent = estado === "desconectada" && detalle ? `${texto} (${detalle})` : texto;
 }
 

@@ -14,6 +14,7 @@ from urllib.parse import parse_qs
 from fastapi import Request
 from fastapi.requests import HTTPConnection
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 COOKIE = "judicabot_acceso"
 EXENTAS = {"/healthz"}
@@ -181,3 +182,31 @@ async def compuerta(request: Request, call_next) -> Response:
     if request.url.path.startswith("/api"):
         return JSONResponse({"detail": "No autenticado"}, status_code=401)
     return RedirectResponse("/login", status_code=303)
+
+
+class _SeguirAlApp(Response):
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        await self.app(scope, receive, send)
+
+
+class Compuerta:
+    """``compuerta`` como middleware ASGI puro. Con ``app.middleware("http")`` (``BaseHTTPMiddleware``), un cliente que
+    cierra la conexión antes de la primera respuesta de una ``FileResponse`` hacía lanzar ``RuntimeError("No response
+    returned.")``, que uvicorn registraba como «Exception in ASGI application» en cada recarga."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def seguir(_: Request) -> Response:
+            return _SeguirAlApp(self.app)
+
+        respuesta = await compuerta(Request(scope, receive), seguir)
+        await respuesta(scope, receive, send)
