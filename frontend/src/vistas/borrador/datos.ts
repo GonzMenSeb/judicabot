@@ -50,7 +50,7 @@ const ETIQUETA_NODO: Record<string, string> = {
   documentos_caso: "Documentos",
 };
 
-const mayuscula = (texto: string) => (texto ? texto.charAt(0).toUpperCase() + texto.slice(1) : texto);
+export const mayuscula = (texto: string) => (texto ? texto.charAt(0).toUpperCase() + texto.slice(1) : texto);
 const etiquetaDe = (mapa: Record<string, string>, clave: string) => mapa[clave] ?? clave;
 const limpiar = (texto: string) => texto.replace(/\s+/g, " ").trim();
 
@@ -343,6 +343,11 @@ function marcaDe(
   return null;
 }
 
+/** Identifica el texto citado: una cita que el modelo vuelve a escribir tras una corrección no hereda la marca «Revisado» de la anterior. */
+const huellaDe = (texto: string): string => [...texto].reduce((h, c) => (h * 31 + c.charCodeAt(0)) | 0, 0).toString(36);
+
+export const claveDeCita = (c: CitaVista): string => `cita-${c.id}-${c.estado}-${huellaDe(c.texto)}-${c.fuente}`;
+
 export function construirRevision(
   citas: CitaVista[],
   alertas: AlertasApi | null | undefined,
@@ -356,7 +361,7 @@ export function construirRevision(
     const motivos = dividirMotivos(cita.detalle);
     const seccion = secciones[cita.id];
     items.push({
-      clave: `cita-${cita.id}-${cita.estado}-${cita.fuente}`,
+      clave: claveDeCita(cita),
       nivel: cita.estado === "rechazada" ? "mal" : cita.estado === "revisar" ? "alerta" : "ok",
       origen: seccion ? `Cita · ${seccion}` : "Cita",
       titulo: mayuscula(cita.fuente) || cita.id,

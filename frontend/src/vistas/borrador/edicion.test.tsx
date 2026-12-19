@@ -4,12 +4,13 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bloque, ConflictoEdicion, EdicionesRespuesta, Vista } from "../../api/contrato";
 import { jobActual, toasts } from "../../estado";
-import { claveRevisados } from "./datos";
+import { claveDeCita, claveRevisados } from "./datos";
 import { Documento, type EdicionDocumento } from "./Documento";
 import Borrador from "./index";
 import { CASO_MOCK_BORRADOR, crearEdicionesMock, ESTADO_BORRADOR, VISTA_BORRADOR } from "./mock";
 
 const CASO = CASO_MOCK_BORRADOR;
+const claveDe = (id: string): string => claveDeCita(VISTA_BORRADOR.citas.find((c) => c.id === id)!);
 const BASE = `/api/casos/${CASO}`;
 const HECHOS = "apertura.antecedentes_hechos";
 const CONTESTACION = "apertura.contestaciones.0.texto";
@@ -1142,16 +1143,16 @@ describe("Revisados al editar", () => {
     await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
     expect(within(panel()).getByRole("button", { name: "Revisado: Sentencia T-999 de 2019" }).getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByText("Quedan 6 puntos por revisar")).toBeTruthy();
-    expect(JSON.parse(localStorage.getItem(claveRevisados(CASO)) ?? "null")).toEqual(["cita-c3-rechazada-sentencia T-999 de 2019"]);
+    expect(JSON.parse(localStorage.getItem(claveRevisados(CASO)) ?? "null")).toEqual([claveDe("c3")]);
   });
 
   it("al volver a leer las alertas se descartan las claves que ya no existen", async () => {
-    localStorage.setItem(claveRevisados(CASO), JSON.stringify(["cita-c3-rechazada-sentencia T-999 de 2019", "cita-c9-verificada", "alerta-apertura-ya no existe"]));
+    localStorage.setItem(claveRevisados(CASO), JSON.stringify([claveDe("c3"), "cita-c9-verificada", "alerta-apertura-ya no existe"]));
     simularRed();
     await abrir();
     await screen.findByText("Quedan 6 puntos por revisar");
     fireEvent.click(within(panel()).getByRole("button", { name: "Revisado: Sentencia SU-508 de 2020" }));
-    expect(JSON.parse(localStorage.getItem(claveRevisados(CASO)) ?? "null").sort()).toEqual(["cita-c2-revisar-sentencia SU-508 de 2020", "cita-c3-rechazada-sentencia T-999 de 2019"]);
+    expect(JSON.parse(localStorage.getItem(claveRevisados(CASO)) ?? "null").sort()).toEqual([claveDe("c2"), claveDe("c3")]);
   });
 
   it("sin poder leer /estado no se pierden las claves de alertas al marcar una cita", async () => {
@@ -1161,7 +1162,7 @@ describe("Revisados al editar", () => {
     await abrir();
     await waitFor(() => expect(screen.getByText("No se pudieron leer las alertas del caso; se muestran solo las citas.")).toBeTruthy());
     fireEvent.click(within(panel()).getByRole("button", { name: "Revisado: Sentencia T-999 de 2019" }));
-    expect(JSON.parse(localStorage.getItem(claveRevisados(CASO)) ?? "null").sort()).toEqual([alerta, "cita-c3-rechazada-sentencia T-999 de 2019"].sort());
+    expect(JSON.parse(localStorage.getItem(claveRevisados(CASO)) ?? "null").sort()).toEqual([alerta, claveDe("c3")].sort());
   });
 
   it("si /estado llega sin resumen no se pierden las claves de alertas al marcar una cita", async () => {
@@ -1171,7 +1172,7 @@ describe("Revisados al editar", () => {
     await abrir();
     await waitFor(() => expect(screen.getByText("Quedan 2 puntos por revisar")).toBeTruthy());
     fireEvent.click(within(panel()).getByRole("button", { name: "Revisado: Sentencia T-999 de 2019" }));
-    expect(JSON.parse(localStorage.getItem(claveRevisados(CASO)) ?? "null").sort()).toEqual([alerta, "cita-c3-rechazada-sentencia T-999 de 2019"].sort());
+    expect(JSON.parse(localStorage.getItem(claveRevisados(CASO)) ?? "null").sort()).toEqual([alerta, claveDe("c3")].sort());
   });
 
   it("si /estado tarda no se pierden las claves de alertas al marcar una cita antes de que llegue", async () => {
@@ -1185,7 +1186,7 @@ describe("Revisados al editar", () => {
     soltar(ESTADO_BORRADOR);
     await screen.findByText("Los antecedentes son más largos de lo esperado");
     expect(within(panel()).getByRole("button", { name: "Revisado: Los antecedentes son más largos de lo esperado" }).getAttribute("aria-pressed")).toBe("true");
-    expect(JSON.parse(localStorage.getItem(claveRevisados(CASO)) ?? "null").sort()).toEqual([alerta, "cita-c3-rechazada-sentencia T-999 de 2019"].sort());
+    expect(JSON.parse(localStorage.getItem(claveRevisados(CASO)) ?? "null").sort()).toEqual([alerta, claveDe("c3")].sort());
   });
 });
 

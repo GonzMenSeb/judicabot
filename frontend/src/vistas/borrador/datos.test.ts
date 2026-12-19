@@ -5,6 +5,7 @@ import {
   agruparBloques,
   casoOracion,
   claveCorreccionVista,
+  claveDeCita,
   claveRevisados,
   construirIndice,
   construirRevision,
@@ -23,6 +24,8 @@ import {
 } from "./datos";
 import { APODERADOS_BORRADOR, ESTADO_BORRADOR, VISTA_BORRADOR } from "./mock";
 import type { LlamadaBitacora } from "./tipos";
+
+const claveDe = (id: string): string => claveDeCita(VISTA_BORRADOR.citas.find((c) => c.id === id)!);
 
 const md = { impugnante_rol: "accionante", impugnante: "Marta", decision_a_quo: "negó el amparo" };
 
@@ -348,14 +351,14 @@ describe("construirRevision", () => {
   it("ordena por nivel y, dentro de cada uno, citas, Jev y alertas", () => {
     const { ingesta = [], apertura = [] } = (ESTADO_BORRADOR.resumen?.alertas ?? {}) as Record<string, string[]>;
     expect(items.map((i) => [i.nivel, i.clave])).toEqual([
-      ["mal", "cita-c3-rechazada-sentencia T-999 de 2019"],
-      ["alerta", "cita-c2-revisar-sentencia SU-508 de 2020"],
+      ["mal", claveDe("c3")],
+      ["alerta", claveDe("c2")],
       ["alerta", "jev-sentido"],
       ["alerta", `alerta-apertura-${apertura[1]}`],
       ["alerta", `alerta-apertura-${apertura[2]}`],
       ["info", `alerta-ingesta-${ingesta[0]}`],
       ["info", `alerta-ingesta-${ingesta[1]}`],
-      ["ok", "cita-c1-verificada-sentencia T-760 de 2008, M.P. Manuel José Cepeda Espinosa"],
+      ["ok", claveDe("c1")],
       ["ok", "jev-rol"],
     ]);
   });
@@ -384,8 +387,10 @@ describe("construirRevision", () => {
 
   it("la clave de una cita incluye su estado", () => {
     const base: CitaVista = { id: "c9", texto: "t", fuente: "f", cobertura: 0.9, estado: "verificada", detalle: null };
-    expect(construirRevision([base], null, [], {})[0]?.clave).toBe("cita-c9-verificada-f");
-    expect(construirRevision([{ ...base, estado: "rechazada" }], null, [], {})[0]?.clave).toBe("cita-c9-rechazada-f");
+    const clave = (c: CitaVista) => construirRevision([c], null, [], {})[0]?.clave;
+    expect(clave(base)).toMatch(/^cita-c9-verificada-.+-f$/);
+    expect(clave({ ...base, estado: "rechazada" })).toMatch(/^cita-c9-rechazada-.+-f$/);
+    expect(clave({ ...base, estado: "rechazada" })).not.toBe(clave(base));
   });
 
   it("pliega la alerta de la cita rechazada y la de Jev que ya muestra su fila", () => {
@@ -395,7 +400,7 @@ describe("construirRevision", () => {
   });
 
   it("describe las citas con origen, línea y detalle", () => {
-    const c1 = items.find((i) => i.clave === "cita-c1-verificada-sentencia T-760 de 2008, M.P. Manuel José Cepeda Espinosa");
+    const c1 = items.find((i) => i.clave === claveDe("c1"));
     expect(c1).toMatchObject({
       nivel: "ok",
       origen: "Cita · V. Consideraciones",
@@ -404,15 +409,15 @@ describe("construirRevision", () => {
       marca: { tipo: "cita", id: "c1" },
       detalle: { tipo: "cita", motivos: [] },
     });
-    const c2 = items.find((i) => i.clave === "cita-c2-revisar-sentencia SU-508 de 2020");
+    const c2 = items.find((i) => i.clave === claveDe("c2"));
     expect(c2?.linea).toBe("La cobertura del fragmento citado es 71 %. Compare con la relatoría antes de firmar.");
-    expect(items.find((i) => i.clave === "cita-c3-rechazada-sentencia T-999 de 2019")?.linea).toBe("No aparece en el dataset de la Corte Constitucional.");
+    expect(items.find((i) => i.clave === claveDe("c3"))?.linea).toBe("No aparece en el dataset de la Corte Constitucional.");
   });
 
   it("cita sin motivos usa la etiqueta del estado y sin fuente usa el id", () => {
     const citas: CitaVista[] = [{ id: "z9", texto: "t", fuente: "", cobertura: null, estado: "revisar", detalle: null }];
     const [item] = construirRevision(citas, null, [], {});
-    expect(item).toMatchObject({ clave: "cita-z9-revisar-", origen: "Cita", titulo: "z9", linea: "Con alerta", nivel: "alerta" });
+    expect(item).toMatchObject({ clave: expect.stringMatching(/^cita-z9-revisar-.+-$/), origen: "Cita", titulo: "z9", linea: "Con alerta", nivel: "alerta" });
   });
 
   it("describe las filas de Jev", () => {
@@ -467,11 +472,20 @@ describe("construirRevision", () => {
       [],
       {},
     );
-    const claves = new Map(VISTA_BORRADOR.citas.map((c) => [c.id, `cita-${c.id}-${c.estado}-${c.fuente}`]));
+    const claves = new Map(VISTA_BORRADOR.citas.map((c) => [c.id, claveDeCita(c)]));
     expect(r.filter((i) => i.grupo === "apoderados").map((i) => [i.clave, i.origen, i.nivel])).toEqual([
       ["alerta-apoderados-ALERTA: Según el modelo, la Clínica actúa por medio de abogado, pero no se pudo comprobar.", "Apoderados", "alerta"],
     ]);
     expect(r.filter((i) => i.grupo === "citas").map((i) => i.clave)).toEqual([claves.get("c3"), claves.get("c2"), "alerta-apertura-ALERTA: x", claves.get("c1")]);
+  });
+
+  it("la clave de una cita depende de su texto: una cita nueva con la misma sentencia y el mismo estado no hereda el «Revisado»", () => {
+    const antes: CitaVista = { id: "c1", texto: "Pasaje que el modelo escribió antes de la corrección.", fuente: "T-200/22", cobertura: 0.7, estado: "revisar", detalle: "Solo el 70%." };
+    const clave = (c: CitaVista) => construirRevision([c], null, [], {})[0]!.clave;
+    expect(clave({ ...antes })).toBe(clave(antes));
+    expect(clave({ ...antes, texto: "Otro pasaje de la misma sentencia." })).not.toBe(clave(antes));
+    expect(clave({ ...antes, texto: antes.texto.replace("antes", "ahora") })).not.toBe(clave(antes));
+    expect(clave({ ...antes, estado: "rechazada" })).not.toBe(clave(antes));
   });
 
   it("tolera alertas ausentes", () => {
@@ -531,6 +545,18 @@ describe("revisados", () => {
     expect(leerRevisados(clave).size).toBe(0);
     guardarRevisados(clave, new Set(["cita-c1-verificada", "jev-rol"]));
     expect([...leerRevisados(clave)].sort()).toEqual(["cita-c1-verificada", "jev-rol"]);
+  });
+
+  it("tras una corrección, la cita que el modelo vuelve a escribir (misma sentencia y estado, otro texto) sale como pendiente", () => {
+    const clave = claveRevisados("c1");
+    const cita = (texto: string): CitaVista => ({ id: "c3", texto, fuente: "T-200/22", cobertura: 0.7, estado: "revisar", detalle: null });
+    const antes = construirRevision([cita("Primer pasaje.")], null, [], {});
+    guardarRevisados(clave, new Set(antes.map((i) => i.clave)), new Set(antes.map((i) => i.clave)));
+    const despues = construirRevision([cita("Segundo pasaje.")], null, [], {});
+    const vigentes = new Set(despues.map((i) => i.clave));
+    expect(leerRevisados(clave, vigentes).size).toBe(0);
+    const igual = construirRevision([cita("Primer pasaje.")], null, [], {});
+    expect([...leerRevisados(clave, new Set(igual.map((i) => i.clave)))]).toEqual(antes.map((i) => i.clave));
   });
 
   it("JSON corrupto, valor que no es arreglo de cadenas o getItem que lanza dan vacío", () => {

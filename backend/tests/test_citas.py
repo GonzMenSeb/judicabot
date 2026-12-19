@@ -692,6 +692,93 @@ def test_cargar_dataset_exige_las_columnas_usadas(cfg, monkeypatch, caplog):
     assert not ruta.exists()
 
 
+ENCABEZADO_DATASET = ",".join(COLUMNAS).encode() + b"\n"
+
+
+def _viejo(ruta: Path, dias: int = 40) -> None:
+    hace = time.time() - dias * 24 * 3600
+    os.utime(ruta, (hace, hace))
+
+
+@pytest.mark.parametrize("vacio", [ENCABEZADO_DATASET, ENCABEZADO_DATASET + b"\n\n", ENCABEZADO_DATASET + b'"Tutela","T","1","Alguien","Sala","T","","2022-01-01T00:00:00.000","s.d.","s.d."\n'])
+def test_un_dataset_sin_ninguna_sentencia_no_es_un_dataset(cfg, vacio):
+    ruta = cfg.cache_path() / "cc_sentencias.csv"
+    antes = ruta.read_bytes()
+    with pytest.raises(ValueError, match="ninguna sentencia"):
+        citas.guardar_dataset(vacio, ruta)
+    assert ruta.read_bytes() == antes and citas.dataset_vigente(cfg)
+
+
+def test_una_descarga_sin_sentencias_no_reemplaza_la_copia_buena_ni_la_deja_vigente_para_siempre(cfg, monkeypatch):
+    ruta = cfg.cache_path() / "cc_sentencias.csv"
+    antes = ruta.read_bytes()
+    _viejo(ruta)
+    _red(monkeypatch, ENCABEZADO_DATASET)
+    assert "T-200/22" in citas.cargar_dataset(cfg)
+    assert ruta.read_bytes() == antes and not citas.dataset_vigente(cfg)
+
+
+def test_una_descarga_sin_sentencias_y_sin_copia_falla_como_dataset_invalido(cfg, monkeypatch):
+    ruta = cfg.cache_path() / "cc_sentencias.csv"
+    ruta.unlink()
+    _red(monkeypatch, ENCABEZADO_DATASET)
+    with pytest.raises(citas.ErrorDataset) as e:
+        citas.cargar_dataset(cfg)
+    assert str(e.value) == citas.MENSAJE_DATASET_INVALIDO and not ruta.exists()
+
+
+@pytest.mark.parametrize("danada", [ENCABEZADO_DATASET, b"proceso,expediente_tipo\nfoo", b"\xff\xfe\x00basura", b""])
+def test_una_copia_reciente_pero_danada_no_es_vigente_y_se_vuelve_a_descargar(cfg, monkeypatch, danada):
+    ruta = cfg.cache_path() / "cc_sentencias.csv"
+    ruta.write_bytes(danada)
+    assert not citas.dataset_vigente(cfg)
+    llamadas = _red(monkeypatch, _csv_bytes())
+    assert "T-200/22" in citas.cargar_dataset(cfg)
+    assert llamadas == [cfg.dataset_csv_url] and ruta.read_bytes() == _csv_bytes() and citas.dataset_vigente(cfg)
+
+
+def test_una_copia_reciente_pero_danada_sin_red_dice_que_pulse_continuar_y_sigue_sin_ser_vigente(cfg, caplog):
+    ruta = cfg.cache_path() / "cc_sentencias.csv"
+    ruta.write_bytes(b"proceso,expediente_tipo\nfoo")
+    for _ in range(2):
+        with caplog.at_level("ERROR", logger="tutela2"), pytest.raises(citas.ErrorDataset) as e:
+            citas.cargar_dataset(cfg)
+        assert str(e.value) == citas.MENSAJE_DATASET_ILEGIBLE and not citas.dataset_vigente(cfg)
+
+
+def test_la_lectura_de_vigencia_se_renueva_cuando_cambia_la_copia(cfg):
+    ruta = cfg.cache_path() / "cc_sentencias.csv"
+    assert citas.dataset_vigente(cfg)
+    ruta.write_bytes(b"basura")
+    assert not citas.dataset_vigente(cfg)
+    ruta.write_bytes(_csv_bytes())
+    assert citas.dataset_vigente(cfg)
+
+
+def test_no_figura_con_una_copia_vencida_dice_que_la_copia_es_vieja_y_puede_no_incluir_sentencias_recientes(cfg):
+    _viejo(cfg.cache_path() / "cc_sentencias.csv", 75)
+    ds = citas.cargar_dataset(cfg)
+    (cv,) = citas.verificar_citas([_p("T-300 de 2026")], cfg, ds)
+    assert cv.estado == "rechazada" and not cv.en_dataset
+    (motivo,) = cv.motivos
+    assert motivo == (
+        "La sentencia T-300/26 no figura en el dataset oficial de la Corte Constitucional. La copia local del dataset es de "
+        "hace 75 días y no se pudo actualizar, así que puede no incluir sentencias recientes."
+    )
+
+
+def test_no_figura_con_una_copia_reciente_no_agrega_nada(cfg):
+    (cv,) = _verificar(cfg, _p("T-300 de 2026"))
+    assert cv.motivos == ["La sentencia T-300/26 no figura en el dataset oficial de la Corte Constitucional."]
+
+
+def test_una_sentencia_con_letra_en_el_numero_no_dice_que_el_identificador_no_se_pudo_interpretar(cfg):
+    (cv,) = _verificar(cfg, _p("Sentencia T-539A de 1993"))
+    assert cv.estado == "rechazada" and cv.sentencia_norm is None
+    (motivo,) = cv.motivos
+    assert "interpretar" not in motivo and "T-539A" in motivo and "letra" in motivo and "a mano" in motivo
+
+
 def test_texto_relatoria_desde_cache_cp1252(cfg):
     _poner_pagina(cfg, "T-200-22.htm", _pagina("T-200-22"))
     texto = citas.texto_relatoria(citas.url_relatoria("T", 200, 2022), cfg)
