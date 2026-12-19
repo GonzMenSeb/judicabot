@@ -480,6 +480,7 @@ TUTELA_DE_LA_PERSONA = (
     "motivo",
     [
         "por no dar respuesta de fondo a mis solicitudes",
+        "por no dar\nrespuesta de fondo a mis solicitudes",
         "por negarse a entregar el informe de la junta médica",
         "porque no contesta mis llamadas ni mis correos",
         "por no tramitar la impugnación de mi dictamen de pérdida de capacidad laboral",
@@ -504,6 +505,22 @@ def test_el_escrito_de_tutela_no_arrastra_a_la_contestacion_ni_a_la_impugnacion(
     assert rol(contestacion_con_tutela) == "contestacion"
     impugna = "Señor JUEZ TREINTA Y TRES PENAL MUNICIPAL E.S.D. Ref.: IMPUGNACIÓN del fallo de tutela. Accionante: MARIA PRUEBA. " + "texto " * 20
     assert rol(impugna) == "impugnacion"
+
+
+@pytest.mark.parametrize(
+    "presentacion",
+    [
+        "Ref: Acción de tutela 2027-00001\nMe permito dar respuesta a la acción de tutela de la referencia.",
+        "Ref: Acción de tutela 2027-00001\nPor medio del presente doy respuesta a la acción de tutela.",
+        "Ref: Respuesta a la acción de tutela 2027-00001",
+    ],
+)
+def test_respuesta_explicita_con_hechos_y_pretensiones_no_es_tutela(presentacion):
+    texto = (
+        f"Medellín, 4 de marzo de 2027\nSeñor Juez\n{presentacion}\n"
+        "HECHOS\n1. La entidad atendió la solicitud.\nPRETENSIONES\nSolicito se declare improcedente."
+    )
+    assert rol(texto) == "contestacion"
 
 
 def test_el_aviso_dice_por_que_un_escrito_parecido_a_la_tutela_no_se_acepto():
@@ -605,6 +622,43 @@ def test_correo_de_la_accionada_que_cuenta_la_impugnacion_de_otro():
     assert rol(texto) == "correo"
 
 
+@pytest.mark.parametrize("asunto,esperado", [("Contestación de tutela", "contestacion"), ("Tutela 2027-00001", "correo")])
+@pytest.mark.parametrize(
+    "cuerpo",
+    [
+        "Adjunto respuesta a la impugnación presentada por la accionante.",
+        "Presento mi respuesta a la impugnación de la accionante y solicito confirmar el fallo.",
+        "Adjunto copia del auto que concede la impugnación.",
+    ],
+)
+def test_adjuntar_o_presentar_otra_pieza_no_interpone_impugnacion(asunto, esperado, cuerpo):
+    assert rol(correo_de_escritorio(ACCIONADA_DE, asunto, cuerpo)) == esperado
+
+
+@pytest.mark.parametrize("separador", [" ", "\n"])
+@pytest.mark.parametrize(
+    "cuerpo,esperado",
+    [
+        ("Interpongo impugnación contra el fallo.", "impugnacion"),
+        ("Recibí la notificación. Presento impugnación contra el fallo.", "impugnacion"),
+        ("Presento respuesta a la impugnación de la accionante.", "notificacion"),
+        ("Acuso recibo. La accionante presentó impugnación contra el fallo.", "notificacion"),
+        ("No interpongo impugnación contra el fallo.", "notificacion"),
+    ],
+)
+def test_correo_reenviado_distingue_la_impugnacion_del_asunto_heredado(separador, cuerpo, esperado):
+    reenviado = separador.join([
+        "Se remite el mensaje de la parte.",
+        f"De: {PERSONA_DE}",
+        "Enviado: martes, 6 de abril de 2027 09:54",
+        "Para: pmpal33med@cendoj.ramajudicial.gov.co",
+        "Asunto: RE: NOTIFICACIÓN DE SENTENCIA",
+        cuerpo,
+    ])
+    texto = correo_de_escritorio(JUZGADO_DE, "RV: NOTIFICACIÓN DE SENTENCIA", reenviado)
+    assert rol(texto) == esperado
+
+
 def test_correo_del_juzgado_que_reenvia_el_pronunciamiento_de_otra_parte_no_es_impugnacion():
     reenviado = (
         "Se remite. De: " + ACCIONADA_DE + " Enviado: martes Para: pmpal33med@cendoj.ramajudicial.gov.co "
@@ -685,6 +739,28 @@ def test_impugnacion_con_verbo_y_cualquier_saludo(saludo, acto):
 def test_impugnacion_con_titulo_de_recurso_de_apelacion_tras_la_fecha():
     texto = "Medellín, 1 de octubre de 2027\nRECURSO DE APELACIÓN\nContra la sentencia del 28 de septiembre de 2027\nMARIA PRUEBA, accionante. " + "argumentos " * 30
     assert rol(texto) == "impugnacion"
+
+
+@pytest.mark.parametrize(
+    "presentacion",
+    [
+        "Ref: Impugnación del fallo de tutela\nExpongo mis argumentos contra lo decidido.",
+        "Ref: Acción de tutela\nInterpongo impugnación contra la sentencia.",
+    ],
+)
+def test_la_impugnacion_sin_esd_que_cita_el_cierre_del_fallo_sigue_siendo_de_parte(presentacion):
+    texto = (
+        "Medellín, 22 de marzo de 2027\nSeñor Juez\nJUZGADO TREINTA Y TRES PENAL MUNICIPAL\n"
+        f"{presentacion}\nLa sentencia resolvió: «Niega el amparo. Notifíquese y cúmplase»."
+    )
+    assert rol(texto) == "impugnacion"
+
+
+def test_el_auto_que_cita_el_recurso_de_la_parte_sigue_siendo_del_juzgado():
+    auto = AUTO_CONCEDE.replace(
+        "Se concede la impugnación", "El escrito decía: «Señor Juez, interpongo impugnación contra la sentencia». Se concede la impugnación"
+    )
+    assert rol(auto) == "auto_concede_impugnacion"
 
 
 def test_el_auto_del_juzgado_que_menciona_la_impugnacion_no_es_impugnacion():
