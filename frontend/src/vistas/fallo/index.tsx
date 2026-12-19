@@ -18,6 +18,7 @@ import {
   rutaFallo,
 } from "./datos";
 import type { EstadoCaso, InfoCaso, SalidasRespuesta } from "./tipos";
+import { limiteCaso } from "../avanceCaso";
 import "./estilos.css";
 
 interface SinVista {
@@ -29,7 +30,7 @@ type Carga =
   | { fase: "cargando" }
   | { fase: "no_existe" }
   | { fase: "error"; mensaje: string }
-  | { fase: "listo"; vista: Vista | null; sinVista: SinVista | null; archivos: string[]; estado: EstadoCaso | null; info: InfoCaso | null };
+  | { fase: "listo"; vista: Vista | null; sinVista: SinVista | null; archivos: string[]; estado: EstadoCaso | null; info: InfoCaso | null; limite: EtapaPaso };
 
 const VISTA_ILEGIBLE = "La vista previa del fallo tiene una forma que esta pantalla no puede dibujar.";
 
@@ -95,6 +96,7 @@ function useFallo(caso: string) {
       archivos,
       estado: estadoCaso,
       info: infoDe(resumen.ok ? resumen.valor : null, caso, estadoCaso),
+      limite: limiteCaso(resumen.ok ? resumen.valor : null, estadoCaso),
     });
   }, [caso]);
 
@@ -109,9 +111,7 @@ function useFallo(caso: string) {
   return { carga, recargar: cargar };
 }
 
-const PASO_DE: Record<string, EtapaPaso> = { documentos: "documentos", proceso: "proceso", decision: "decision" };
-
-function Cabeza({ caso, info, actual }: { caso: string; info: InfoCaso | null; actual: EtapaPaso }) {
+function Cabeza({ caso, info, limite }: { caso: string; info: InfoCaso | null; limite: EtapaPaso }) {
   const nombre = info?.nombre ?? caso;
   return (
     <>
@@ -125,7 +125,7 @@ function Cabeza({ caso, info, actual }: { caso: string; info: InfoCaso | null; a
           </div>
         )}
       </header>
-      <Pasos caso={caso} actual={actual} limite={actual === "fallo" ? "fallo" : undefined} />
+      <Pasos caso={caso} actual="fallo" limite={limite} />
     </>
   );
 }
@@ -171,7 +171,7 @@ function FalloCaso({ caso }: { caso: string }) {
     const { texto, destino } = destinoSinFallo(caso, estado);
     return (
       <div data-vista="fallo" class="fallo">
-        <Cabeza caso={caso} info={carga.info} actual={PASO_DE[destino.enlace] ?? "fallo"} />
+        <Cabeza caso={caso} info={carga.info} limite={carga.limite} />
         <Aviso
           tipo="info"
           titulo="Aún no hay fallo para este caso"
@@ -189,7 +189,7 @@ function FalloCaso({ caso }: { caso: string }) {
 
   return (
     <div data-vista="fallo" class="fallo">
-      <Cabeza caso={caso} info={carga.info} actual="fallo" />
+      <Cabeza caso={caso} info={carga.info} limite="fallo" />
       <div class="dos res">
         <div>
           {estado?.historial_perdido && (

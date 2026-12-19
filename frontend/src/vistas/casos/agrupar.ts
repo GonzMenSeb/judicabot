@@ -73,21 +73,29 @@ export const plano = (texto: string) =>
 const compacto = (texto: string) => texto.replace(/[^a-z0-9]/g, "");
 
 /**
- * ¿El caso coincide con la búsqueda? Busca en nombre, id, radicado, accionante, juzgado y accionadas,
- * sin tildes ni mayúsculas; si no aparece tal cual, compara solo letras y números ("2026-00412" = "202600412").
- * Una consulta vacía coincide con todo.
+ * ¿El caso coincide con la búsqueda? Busca en nombre, id, los dos radicados (el de segunda, que muestra la ficha, y el de
+ * primera, que es el del expediente que se tiene a mano), accionante, juzgado y accionadas, sin tildes ni mayúsculas; si
+ * no aparece tal cual, compara solo letras y números ("2026-00412" = "202600412"). Una consulta vacía coincide con todo.
  */
 export function coincideBusqueda(caso: CasoResumen, consulta: string): boolean {
   const q = plano(consulta.trim());
   if (!q) return true;
-  const texto = plano([caso.nombre, caso.id, caso.radicado, caso.accionante, caso.juzgado_a_quo, ...caso.accionadas].filter(Boolean).join(" "));
+  const texto = plano([caso.nombre, caso.id, caso.radicado, caso.radicado_1a, caso.accionante, caso.juzgado_a_quo, ...caso.accionadas].filter(Boolean).join(" "));
   if (texto.includes(q)) return true;
   const qCompacto = compacto(q);
   return qCompacto !== "" && compacto(texto).includes(qCompacto);
 }
 
+/**
+ * Las partes de la ficha: «Accionante c. Accionadas». Sin accionante se muestra solo la parte contraria («c. Accionadas»),
+ * y si el nombre del caso ya contiene al accionante, también; de esas accionadas se omiten las que el nombre ya nombra.
+ */
 export function partesDe(caso: Pick<CasoResumen, "nombre" | "accionante" | "accionadas">): string | null {
   const { accionante, accionadas } = caso;
-  if (!accionante || plano(caso.nombre).includes(plano(accionante))) return null;
+  const nombre = plano(caso.nombre);
+  if (!accionante || nombre.includes(plano(accionante))) {
+    const faltan = accionadas.filter((a) => !nombre.includes(plano(a)));
+    return faltan.length > 0 ? `c. ${faltan.join(", ")}` : null;
+  }
   return accionadas.length > 0 ? `${accionante} c. ${accionadas.join(", ")}` : accionante;
 }

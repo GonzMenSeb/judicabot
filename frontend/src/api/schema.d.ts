@@ -976,6 +976,8 @@ export interface components {
             proceso: "segunda";
             /** Radicado */
             radicado: string | null;
+            /** Radicado 1A */
+            radicado_1a: string | null;
             segunda: components["schemas"]["DatosSegunda"] | null;
             /** Siguiente Paso */
             siguiente_paso: string;

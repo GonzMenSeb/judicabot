@@ -208,8 +208,14 @@ describe("Decisión: render con datos", () => {
   it("sin ejecución en curso el error del estado sigue explicándose", async () => {
     servidor({ estado: { ok: false, estado: "error", error: MEDIAS, payload: null, salidas: [], resumen: {}, job_activo: null } });
     render(<Decision caso={CASO} />);
+    expect(await screen.findByText(/quedó a medias en apertura/)).toBeTruthy();
+    expect(screen.queryByText(/La decisión ya está guardada/)).toBeNull();
+  });
+
+  it("si falla la redacción final no pide volver a enviar la decisión guardada", async () => {
+    servidor({ estado: { ok: false, estado: "error", error: "Falló el fallo", payload: null, salidas: [], resumen: { decision: { accion: "decidir" } }, job_activo: null } });
+    render(<Decision caso={CASO} />);
     expect(await screen.findByText(/La decisión ya está guardada/)).toBeTruthy();
-    expect(screen.getByText(/quedó a medias en apertura/)).toBeTruthy();
   });
 });
 
