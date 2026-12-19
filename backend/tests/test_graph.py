@@ -1732,6 +1732,24 @@ def test_relatoria_inaccesible_no_gasta_reintentos_y_deja_las_citas_para_revisar
     assert g.get_state(h).next == ("decision",)
 
 
+def test_pagina_200_que_no_es_la_providencia_no_repite_la_llamada_y_deja_las_citas_para_revisar(
+    cfg_relatoria_real, tmp_path, monkeypatch
+):
+    (cfg_relatoria_real.cache_path() / "relatoria" / "T-200-22.htm").unlink()
+    bloqueo = b"<html><body>" + b"Su acceso ha sido bloqueado por el proxy institucional. " * 600 + b"</body></html>"
+    monkeypatch.setattr(citas_real, "_bajar_pagina", lambda url: (bloqueo, ""))
+    cliente = ClienteQueCopiaElPasajeCercano()
+    g, h, _ = arrancar(cfg_relatoria_real, tmp_path, cliente=cliente)
+    v = g.get_state(h).values
+    assert cliente.n == 1 and v["intentos"]["consideraciones"] == 1 and v["errores"] == []
+    assert [c["estado"] for c in v["citas"]] == ["alerta", "alerta"]
+    assert [c["relatoria"] for c in v["citas"]] == ["inaccesible", "inaccesible"]
+    mensajes = v["alertas"]["consideraciones"]
+    assert not [m for m in mensajes if m.startswith("BLOQUEA:") or "fue rechazada" in m]
+    assert any(m.startswith("ALERTA:") and "no es la providencia T-200/22" in m for m in mensajes)
+    assert g.get_state(h).next == ("decision",)
+
+
 def test_relatoria_aun_no_publicada_si_reintenta_porque_otra_sentencia_si_puede_verificarse(
     cfg_relatoria_real, tmp_path, monkeypatch
 ):

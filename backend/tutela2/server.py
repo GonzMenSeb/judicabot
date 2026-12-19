@@ -3,7 +3,6 @@ from __future__ import annotations
 import functools
 import importlib
 import ipaddress
-import json
 import logging
 import os
 import re
@@ -497,10 +496,7 @@ def guardar_jev_key(body: ApiKeyBody) -> dict[str, bool]:
 
 @app.get("/api/casos/{caso_id}/config")
 def leer_config(caso_id: str) -> dict[str, Any]:
-    try:
-        return cfgmod.cargar(_dir_caso(caso_id), entorno=False).model_dump()
-    except (ValidationError, json.JSONDecodeError) as exc:
-        raise HTTPException(422, f"config.json no es válido: {exc}") from exc
+    return cfgmod.cargar(_dir_caso(caso_id), entorno=False).model_dump()
 
 
 @app.put("/api/casos/{caso_id}/config")
@@ -790,6 +786,12 @@ def _respuesta_spa(ruta: str) -> FileResponse | None:
     if existe:
         return FileResponse(archivo)
     return None if Path(ruta).suffix else FileResponse(shell)
+
+
+@app.exception_handler(cfgmod.ConfigInvalida)
+async def config_invalida(request: Request, exc: cfgmod.ConfigInvalida) -> Response:
+    log.error("%s %s: %s", request.method, request.url.path, exc)
+    return JSONResponse({"detail": str(exc)}, status_code=422)
 
 
 @app.exception_handler(OSError)

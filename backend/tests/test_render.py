@@ -15,7 +15,7 @@ from docx.shared import Cm, Pt
 from docx.table import Table
 from docx.text.paragraph import Paragraph
 
-from tutela2 import formulas, render, termino
+from tutela2 import expediente, formulas, render, termino
 from tutela2.config import Config, JevConfig, LLMConfig
 from tutela2.jev import ErrorJev, RespuestaJev, llamada_fallida, llamada_ia
 from tutela2.models import (
@@ -430,7 +430,7 @@ def test_fallo_citas_y_bloques(tmp_path, gen):
     assert v < primera < vi
 
     c2 = next(i for i, linea in enumerate(texto) if linea.startswith("BLOQUE_TEXTO"))
-    assert "⟦CITA NO VERIFICADA: T-999 de 2020⟧" in texto[c2]
+    assert "⟦FALTA: cita rechazada T-999 de 2020 (La sentencia no existe en el dataset); sustitúyala por una cita que sí se verifique⟧" in texto[c2]
     assert texto[c2 + 1] == "“QUOTE_C2 fragmento literal dos.”"
 
     plano = "\n".join(texto)
@@ -473,7 +473,7 @@ def test_cita_rechazada_resaltada(tmp_path, estado):
     ruta = render_fallo(tmp_path, estado, "B")
     parrafo = next(p for p in parrafos(ruta) if p.text.startswith("BLOQUE_TEXTO"))
     marcadas = [r for r in parrafo.runs if r.font.highlight_color == WD_COLOR_INDEX.YELLOW]
-    assert [r.text for r in marcadas] == ["⟦CITA NO VERIFICADA: T-999 de 2020⟧"]
+    assert [r.text for r in marcadas] == ["⟦FALTA: cita rechazada T-999 de 2020 (La sentencia no existe en el dataset); sustitúyala por una cita que sí se verifique⟧"]
 
 
 @pytest.mark.parametrize(
@@ -517,11 +517,47 @@ def test_el_informe_lista_la_cita_sin_verificar_entre_los_pendientes(tmp_path):
     assert any("cita sin verificar contra la relatoría" in m for m in marcadores)
 
 
+def test_la_cita_rechazada_y_la_que_no_se_pudo_comprobar_no_se_confunden(tmp_path):
+    estado = construir_estado()
+    for c in estado["citas"]:
+        if c["id"] == "c1":
+            c.update(estado="alerta", relatoria="inaccesible", url="https://example.test/T-200-22.htm")
+    plano = "\n".join(lineas(render_fallo(tmp_path, estado, "B")))
+    marcadores = expediente._FALTA.findall(plano)
+    rechazada = [m for m in marcadores if "cita rechazada" in m]
+    sin_comprobar = [m for m in marcadores if "cita sin verificar contra la relatoría" in m]
+    assert len(rechazada) == 1 and "T-999 de 2020" in rechazada[0] and "sin verificar" not in rechazada[0]
+    assert sin_comprobar and all("rechazada" not in m and "T-200-22.htm" in m for m in sin_comprobar)
+    assert "CITA NO VERIFICADA" not in plano
+
+
+def test_el_informe_lista_la_cita_rechazada_entre_los_pendientes(tmp_path):
+    ruta = render_fallo(tmp_path, construir_estado(), "B")
+    marcadores = expediente._FALTA.findall("\n".join(lineas(ruta)))
+    assert any(m.startswith("⟦FALTA: cita rechazada T-999 de 2020 (") for m in marcadores)
+
+
+def test_el_marcador_de_la_cita_rechazada_acorta_un_motivo_muy_largo(tmp_path):
+    estado = construir_estado()
+    for c in estado["citas"]:
+        if c["id"] == "c3":
+            c["motivos"] = ["Un motivo   muy\nlargo. " * 40]
+    marcador = next(m for m in expediente._FALTA.findall("\n".join(lineas(render_fallo(tmp_path, estado, "B")))) if "cita rechazada" in m)
+    motivo = marcador.split(" (", 1)[1].split("); ", 1)[0]
+    assert motivo.endswith("…") and len(motivo) <= 201 and "\n" not in marcador and "  " not in marcador
+
+
 def test_cita_con_id_desconocido_se_trata_como_rechazada(tmp_path):
     estado = construir_estado()
     estado["consideraciones"]["procedibilidad"] += " Cierra con [[CITA:zz]]."
     texto = lineas(render_fallo(tmp_path, estado, "B"))
-    assert any(linea.endswith("Cierra con ⟦CITA NO VERIFICADA: zz⟧.") for linea in texto)
+    assert any(
+        linea.endswith(
+            "Cierra con ⟦FALTA: cita rechazada zz (no corresponde a ninguna cita propuesta); "
+            "sustitúyala por una cita que sí se verifique⟧."
+        )
+        for linea in texto
+    )
 
 
 def seccion_caso(texto: list[str], gen: str) -> list[str]:

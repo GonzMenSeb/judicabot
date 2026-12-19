@@ -6,7 +6,7 @@ const NOMBRE = "Caso C edición";
 const PIEZA = "apertura.antecedentes_hechos";
 const PARRAFO = 1;
 const FRASE = "El despacho corrigió a mano este párrafo de los antecedentes durante la prueba e2e de la edición in situ.";
-const MARCAS_DE_CITA = / \((?:cita con alerta|cita sin verificar|se abre en una pestaña nueva)\)/g;
+const MARCAS_DE_CITA = / \((?:cita con alerta|cita rechazada|se abre en una pestaña nueva)\)/g;
 const FICHA = /⟦[^⟧]*⟧/g;
 
 async function ediciones(page: Page, id: string): Promise<EdicionesRespuesta> {

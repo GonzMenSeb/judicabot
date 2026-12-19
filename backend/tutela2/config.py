@@ -4,15 +4,16 @@ import json
 import logging
 import os
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, StringConstraints, ValidationError, ValidationInfo, field_validator, model_validator
 
-from tutela2 import almacenamiento
+from tutela2 import almacenamiento, validacion
 from tutela2.models import limpiar_control
 
 log = logging.getLogger("tutela2")
 
+ARCHIVO = "config.json"
 NODOS_LLM = ("apertura", "apoderados", "consideraciones", "caso_concreto")
 MODELOS = ("claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-5-5")
 MODELOS_GEMINI = ("gemini-4-argon", "gemini-4-carbon", "gemini-4-hydrogen")
@@ -59,26 +60,38 @@ def niveles_admitidos(proveedor: str, modelo: str) -> tuple[str, ...] | None:
     return ESFUERZOS if proveedor == "anthropic" else None
 
 
+NombreModelo = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
+
 class LLMConfig(BaseModel):
     proveedor: Literal["anthropic", "gemini", "fake"] = "anthropic"
-    modelo: str = "claude-sonnet-5-5"
+    modelo: NombreModelo = "claude-sonnet-5-5"
     effort: Literal["low", "medium", "high", "xhigh", "max"] = "high"
-    max_tokens: int = 64000
-    timeout_s: float = 1200.0
-    max_retries: int = 1
+    max_tokens: int = Field(64000, gt=0)
+    timeout_s: float = Field(1200.0, gt=0, allow_inf_nan=False)
+    max_retries: int = Field(1, ge=0)
     fallbacks_default: bool = True
     modelo_por_nodo: dict[str, str] = {}
     effort_por_nodo: dict[str, str] = {}
 
+    @field_validator("modelo_por_nodo", "effort_por_nodo")
+    @classmethod
+    def _nodos_conocidos(cls, valor: dict[str, str]) -> dict[str, str]:
+        desconocidos = [n for n in valor if n not in NODOS_LLM]
+        if desconocidos:
+            *cabeza, cola = NODOS_LLM
+            raise ValueError(f"el nodo «{desconocidos[0]}» no existe; use {', '.join(cabeza)} o {cola}.")
+        return valor
+
 
 class JevConfig(BaseModel):
     modo: Literal["apagado", "sombra", "relleno"] = "apagado"
-    modelo: str = "jev-latest"
+    modelo: NombreModelo = "jev-latest"
     umbral_confianza: float = Field(0.9, ge=0, le=1)
     timeout_s: float = Field(60.0, gt=0, allow_inf_nan=False)
-    max_chars_cabecera: int = 1500
-    max_chars_sentido: int = 2500
-    concurrencia: int = 6
+    max_chars_cabecera: int = Field(1500, ge=0)
+    max_chars_sentido: int = Field(2500, ge=0)
+    concurrencia: int = Field(6, ge=0)
 
 
 class ApoderadosConfig(BaseModel):
@@ -139,36 +152,59 @@ class Despacho(BaseModel):
         return datos
 
 
+RANGO_PALABRAS = {
+    "antecedentes": [510, 1140],
+    "sentencia_impugnada": [165, 560],
+    "impugnacion": [155, 830],
+    "consideraciones": [600, 2050],
+    "caso_concreto": [930, 3280],
+}
+
+
 class Config(BaseModel):
     plantilla_gen: Literal["A", "B"] = "B"
     despacho: Despacho = Despacho()
     llm: LLMConfig = LLMConfig()
     jev: JevConfig = JevConfig()
     apoderados: ApoderadosConfig = ApoderadosConfig()
-    max_intentos: int = 3
+    max_intentos: int = Field(3, ge=1)
     ocr: bool = True
     verificar_relatoria: bool = True
-    cobertura_ok: float = 0.8
-    cobertura_alerta: float = 0.5
-    min_citas_ok: int = 2
-    min_palabras_cita: int = 25
-    ngram: int = 6
+    cobertura_ok: float = Field(0.8, ge=0, le=1, allow_inf_nan=False)
+    cobertura_alerta: float = Field(0.5, ge=0, le=1, allow_inf_nan=False, validate_default=True)
+    min_citas_ok: int = Field(2, ge=0)
+    min_palabras_cita: int = Field(25, ge=0)
+    ngram: int = Field(6, ge=1)
     exigir_mp: bool = True
-    max_bloques_tematicos: int = 3
+    max_bloques_tematicos: int = Field(3, ge=1)
     permitir_listas_caso: bool = False
-    jaccard_duplicados: float = 0.5
-    rango_palabras: dict[str, list[int]] = {
-        "antecedentes": [510, 1140],
-        "sentencia_impugnada": [165, 560],
-        "impugnacion": [155, 830],
-        "consideraciones": [600, 2050],
-        "caso_concreto": [930, 3280],
-    }
-    max_chars_documento: int = 120000
-    max_chars_documentos_caso: int = 300000
+    jaccard_duplicados: float = Field(0.5, ge=0, le=1, allow_inf_nan=False)
+    rango_palabras: dict[str, list[int]] = Field(default_factory=lambda: {k: list(v) for k, v in RANGO_PALABRAS.items()})
+    max_chars_documento: int = Field(120000, ge=0)
+    max_chars_documentos_caso: int = Field(300000, ge=0)
     dataset_csv_url: str = "https://www.datos.gov.co/resource/v2k4-2t8s.csv?$limit=50000"
     cache_dir: str = "~/.cache/tutela2"
     prompts_override: dict[str, str] = {}
+
+    @field_validator("cobertura_alerta")
+    @classmethod
+    def _alerta_no_supera_ok(cls, valor: float, info: ValidationInfo) -> float:
+        ok = info.data.get("cobertura_ok")
+        if ok is not None and valor > ok:
+            raise ValueError(f"no puede superar cobertura_ok ({ok}).")
+        return valor
+
+    @field_validator("rango_palabras")
+    @classmethod
+    def _rango_completo(cls, valor: dict[str, list[int]]) -> dict[str, list[int]]:
+        secciones = list(RANGO_PALABRAS)
+        *cabeza, cola = secciones
+        for nombre, rango in valor.items():
+            if nombre not in RANGO_PALABRAS:
+                raise ValueError(f"la sección «{nombre}» no existe; use {', '.join(cabeza)} o {cola}.")
+            if len(rango) != 2 or not 0 <= rango[0] <= rango[1] or rango[1] < 1:
+                raise ValueError(f"«{nombre}» debe ser [mínimo, máximo]: dos enteros con 0 ≤ mínimo ≤ máximo; recibió {rango}.")
+        return {**{k: list(v) for k, v in RANGO_PALABRAS.items()}, **valor}
 
     def modelo_para(self, nodo: str) -> str:
         modelo = self.llm.modelo_por_nodo.get(nodo)
@@ -215,6 +251,33 @@ def _avisar_consulta_invalida(valor: str) -> None:
     )
 
 
+class ConfigInvalida(ValueError):
+    """El config.json de un caso no se puede usar; el mensaje ya está en español y dice qué archivo y qué corregir."""
+
+
+def _leer_archivo(f: Path) -> Config:
+    caso = f.parent.name
+    corregir = "Pida al administrador que lo corrija o lo restaure desde una copia y vuelva a intentar."
+    try:
+        texto = f.read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError as e:
+        raise ConfigInvalida(
+            f"El config.json del caso «{caso}» no se puede leer: no está guardado en UTF-8 (parece ANSI o Latin-1). "
+            "Pida al administrador que lo guarde de nuevo como UTF-8 y vuelva a intentar."
+        ) from e
+    try:
+        datos = json.loads(texto)
+    except json.JSONDecodeError as e:
+        donde = "está vacío" if not texto.strip() else f"no es un JSON válido (línea {e.lineno}, columna {e.colno})"
+        raise ConfigInvalida(f"El config.json del caso «{caso}» no se puede leer: {donde}. {corregir}") from e
+    if not isinstance(datos, dict):
+        raise ConfigInvalida(f"El config.json del caso «{caso}» no se puede leer: debe contener un objeto JSON entre llaves. {corregir}")
+    try:
+        return Config.model_validate(datos)
+    except ValidationError as e:
+        raise ConfigInvalida(f"El config.json del caso «{caso}» no es válido: {validacion.motivos(e)} {corregir}") from e
+
+
 def cargar(caso_dir: str | Path, entorno: bool = True) -> Config:
     """La configuración del caso; con ``entorno``, con las preferencias y variables de entorno encima.
 
@@ -222,8 +285,8 @@ def cargar(caso_dir: str | Path, entorno: bool = True) -> Config:
     manda sobre el config.json del caso, que guarda el valor por defecto de cuando se escribió; con
     cualquier otro valor no vacío queda apagada (y se avisa en el registro). El proveedor falso la deja
     en ``fake``, y ``fake`` sin el proveedor falso queda apagada."""
-    f = Path(caso_dir) / "config.json"
-    cfg = Config.model_validate(json.loads(f.read_text(encoding="utf-8"))) if f.exists() else Config()
+    f = Path(caso_dir) / ARCHIVO
+    cfg = _leer_archivo(f) if f.exists() else Config()
     if entorno:
         from tutela2 import preferencias
 
@@ -246,4 +309,4 @@ def cargar(caso_dir: str | Path, entorno: bool = True) -> Config:
 
 
 def guardar(caso_dir: str | Path, cfg: Config) -> None:
-    (Path(caso_dir) / "config.json").write_text(cfg.model_dump_json(indent=2), encoding="utf-8")
+    almacenamiento.escribir_atomico(Path(caso_dir) / ARCHIVO, cfg.model_dump_json(indent=2))

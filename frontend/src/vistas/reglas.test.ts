@@ -16,7 +16,7 @@ describe("explicarBloqueo", () => {
   it("quita la regla y la regla de oro que solo le sirven al modelo", () => {
     expect(
       explicarBloqueo("BLOQUEA: La cita c2 (SU-082 de 1995) fue rechazada: el pasaje no se localizó. Regla de oro: cambia la cita, nunca la tesis."),
-    ).toBe("La cita c2 (SU-082 de 1995) no pasó la verificación: el pasaje no se localizó.");
+    ).toBe("La cita c2 (SU-082 de 1995) fue rechazada: el pasaje no se localizó.");
     const sin = explicarBloqueo(
       "BLOQUEA: Ningún párrafo del caso concreto contiene un marcador de una cita verificada. Regla: al menos un argumento debe cerrar con [[CITA:id]]; no lo transcriba.",
     );
@@ -28,10 +28,10 @@ describe("explicarBloqueo", () => {
       explicarBloqueo(
         "BLOQUEA: La cita c1 (T-200 de 2022) fue rechazada: El fragmento tiene 9 palabras; se exigen al menos 25. Regla de las citas: cada cita es un pasaje literal. Regla de oro: cambia la cita, nunca la tesis.",
       ),
-    ).toBe("La cita c1 (T-200 de 2022) no pasó la verificación: El fragmento tiene 9 palabras; se exigen al menos 25.");
+    ).toBe("La cita c1 (T-200 de 2022) fue rechazada: El fragmento tiene 9 palabras; se exigen al menos 25.");
     expect(
       explicarBloqueo("BLOQUEA: La cita c1 (T-200 de 2022) fue rechazada: es un pasaje de un salvamento de voto, no de la mayoría. Regla de oro: cambia la cita, nunca la tesis."),
-    ).toBe("La cita c1 (T-200 de 2022) no pasó la verificación: es un pasaje de un salvamento de voto, no de la mayoría.");
+    ).toBe("La cita c1 (T-200 de 2022) fue rechazada: es un pasaje de un salvamento de voto, no de la mayoría.");
   });
 
   it("si el detalle de la cita está en otro error no lo repite ni inventa un motivo", () => {
@@ -39,7 +39,7 @@ describe("explicarBloqueo", () => {
       explicarBloqueo(
         "BLOQUEA: La cita c2 (SU-082 de 1995) fue rechazada: su detalle está en la lista de citas que no cuentan del error del mínimo de citas verificadas. Regla de oro: cambia la cita, nunca la tesis.",
       ),
-    ).toBe("La cita c2 (SU-082 de 1995) no pasó la verificación.");
+    ).toBe("La cita c2 (SU-082 de 1995) fue rechazada.");
   });
 
   it("traduce los marcadores de cita a lenguaje del despacho", () => {
@@ -47,7 +47,7 @@ describe("explicarBloqueo", () => {
       "El texto remite a una cita (c9) que no está entre las verificadas.",
     );
     expect(explicarBloqueo("BLOQUEA: El marcador [[CITA:c2]] usa una cita rechazada (SU-082 de 1995).")).toBe(
-      "El texto se apoya en la cita c2 (SU-082 de 1995), que no pasó la verificación.",
+      "El texto se apoya en la cita c2 (SU-082 de 1995), que fue rechazada.",
     );
   });
 

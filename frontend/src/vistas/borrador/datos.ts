@@ -22,7 +22,7 @@ import type {
 export const ETIQUETA_ESTADO_CITA: Record<CitaVista["estado"], string> = {
   verificada: "Verificada",
   revisar: "Con alerta",
-  rechazada: "No verificada",
+  rechazada: "Rechazada",
 };
 
 const ETIQUETA_SENTIDO: Record<string, string> = {

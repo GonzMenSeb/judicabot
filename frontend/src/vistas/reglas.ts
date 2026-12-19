@@ -45,13 +45,13 @@ export function explicarBloqueo(mensaje: string): string {
   if ((m = /^La cita (\S+) \((.+?)\) fue rechazada:\s*(.*)$/s.exec(sinInstrucciones))) {
     const motivo = (m[3] ?? "").trim();
     const propio = motivo !== "" && !motivo.startsWith("su detalle está en");
-    return `La cita ${m[1]} (${m[2]}) no pasó la verificación${propio ? `: ${motivo}` : "."}`;
+    return `La cita ${m[1]} (${m[2]}) fue rechazada${propio ? `: ${motivo}` : "."}`;
   }
   if ((m = /^El marcador \[\[CITA:([^\]]+)\]\] no corresponde a ninguna cita (?:verificada|propuesta)/.exec(texto))) {
     return `El texto remite a una cita (${m[1]}) que no está entre las verificadas.`;
   }
   if ((m = /^El marcador \[\[CITA:([^\]]+)\]\] usa una cita rechazada \((.+?)\)/.exec(texto))) {
-    return `El texto se apoya en la cita ${m[1]} (${m[2]}), que no pasó la verificación.`;
+    return `El texto se apoya en la cita ${m[1]} (${m[2]}), que fue rechazada.`;
   }
   return sinInstrucciones.replace(/un marcador de una cita verificada/, "una cita de jurisprudencia verificada");
 }

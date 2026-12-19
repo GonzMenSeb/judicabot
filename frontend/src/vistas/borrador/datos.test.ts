@@ -243,7 +243,7 @@ describe("humanizarAlerta", () => {
     expect(bloquea).toMatchObject({
       nivel: "mal",
       origen: "Consideraciones · V",
-      titulo: "La cita c3 (sentencia T-999 de 2019) no pasó la verificación: no aparece.",
+      titulo: "La cita c3 (sentencia T-999 de 2019) fue rechazada: no aparece.",
       linea: expect.stringContaining("«Pedir correcciones»"),
       detalle: null,
     });

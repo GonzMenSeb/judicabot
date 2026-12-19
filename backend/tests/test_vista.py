@@ -217,9 +217,14 @@ def test_citas_con_estado_y_segmentos(tmp_path, gen):
     assert all(s["texto"] == citas["c1"]["fuente"] for s in referencias)
     assert [s for s in p1["segmentos"] if not s.get("cita_id")][1]["texto"] == " y reiterado en "
     desconocida = [s for s in bloque_con(v, "PROCEDIBILIDAD_P2")["segmentos"] if s.get("cita_id")]
-    assert desconocida == [{"texto": "⟦CITA NO VERIFICADA: zz⟧", "cita_id": "zz"}]
+    assert desconocida == [
+        {
+            "texto": "⟦FALTA: cita rechazada zz (no corresponde a ninguna cita propuesta); sustitúyala por una cita que sí se verifique⟧",
+            "cita_id": "zz",
+        }
+    ]
     rechazada = next(s for s in bloque_con(v, "BLOQUE_TEXTO")["segmentos"] if s.get("cita_id") == "c3")
-    assert rechazada["texto"] == "⟦CITA NO VERIFICADA: T-999 de 2020⟧"
+    assert rechazada["texto"] == "⟦FALTA: cita rechazada T-999 de 2020 (La sentencia no existe en el dataset); sustitúyala por una cita que sí se verifique⟧"
     citas_bloque = [b for b in bloques(v) if b["tipo"] == "cita_bloque"]
     assert [b["segmentos"][0]["cita_id"] for b in citas_bloque] == ["c1", "c2"]
     assert all(s.get("cursiva") for b in citas_bloque for s in b["segmentos"])
@@ -227,9 +232,9 @@ def test_citas_con_estado_y_segmentos(tmp_path, gen):
 
 @pytest.mark.parametrize(
     ("estado", "esperada"),
-    [("ok", "https://example.test/T-1-20.htm"), ("alerta", None), ("rechazada", None)],
+    [("ok", "https://example.test/T-1-20.htm"), ("alerta", "https://example.test/T-1-20.htm"), ("rechazada", None)],
 )
-def test_cita_vista_solo_entrega_la_url_de_las_verificadas(estado, esperada):
+def test_cita_vista_entrega_la_url_salvo_si_esta_rechazada(estado, esperada):
     cv = CitaVerificada(
         id="c", sentencia_original="T-1 de 2020", texto_citado="q", estado=estado, url="https://example.test/T-1-20.htm"
     )

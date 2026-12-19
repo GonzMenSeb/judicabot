@@ -25,8 +25,8 @@ const REDACCION: Paso[] = [
   ["verificacion", "verifica", "T-760 de 2008: encontrada en el dataset. Magistrado ponente: Manuel José Cepeda Espinosa."],
   ["verificacion", "verifica", "El fragmento citado coincide en un 98 % con la relatoría. Verificada."],
   ["verificacion", "verifica", "SU-508 de 2020: encontrada, pero el fragmento coincide solo en un 71 %. Queda con alerta."],
-  ["verificacion", "verifica", "T-999 de 2019: no aparece en el dataset. Queda sin verificar."],
-  ["verificacion", "verifica", "Informe de citas: 1 verificada, 1 con alerta, 1 sin verificar."],
+  ["verificacion", "verifica", "T-999 de 2019: no aparece en el dataset. Queda rechazada."],
+  ["verificacion", "verifica", "Informe de citas: 1 verificada, 1 para revisar, 1 rechazada."],
   ["verificacion", "razona", "Borrador listo. Me detengo antes del caso concreto."],
 ];
 
