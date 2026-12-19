@@ -305,6 +305,8 @@ export interface CitaVista {
   estado: "verificada" | "revisar" | "rechazada";
   detalle: string | null;
   url?: string | null;
+  /** La relatoría no respondió: la referencia de esta cita lleva `⟦FALTA: …⟧` en el documento. */
+  sin_relatoria?: boolean;
 }
 
 export interface Vista {

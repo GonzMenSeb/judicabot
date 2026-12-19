@@ -1096,6 +1096,8 @@ export interface components {
             fuente: string;
             /** Id */
             id: string;
+            /** Sin Relatoria */
+            sin_relatoria?: boolean;
             /** Texto */
             texto: string;
             /** Url */

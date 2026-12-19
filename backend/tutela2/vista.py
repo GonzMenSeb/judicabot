@@ -61,6 +61,7 @@ class CitaVista(BaseModel):
     estado: Literal["verificada", "revisar", "rechazada"]
     detalle: str | None
     url: str | None = None
+    sin_relatoria: bool | SkipJsonSchema[None] = _opcional()
 
 
 class EntradaIndice(BaseModel):
@@ -290,6 +291,7 @@ def ids_citados(datos: dict) -> set[str]:
 
 
 def cita_vista(cv, referencia: str) -> dict:
+    """``sin_relatoria`` solo viaja cuando es verdadero: la referencia de esa cita lleva ``⟦FALTA⟧`` en el documento."""
     return {
         "id": cv.id,
         "texto": cv.texto_citado,
@@ -298,6 +300,7 @@ def cita_vista(cv, referencia: str) -> dict:
         "estado": ESTADOS_CITA[cv.estado],
         "detalle": "; ".join(cv.motivos) or None,
         "url": cv.url if cv.estado != "rechazada" and cv.url else None,
+        **({"sin_relatoria": True} if cv.relatoria and cv.estado != "rechazada" else {}),
     }
 
 

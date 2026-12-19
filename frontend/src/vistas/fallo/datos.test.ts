@@ -134,6 +134,22 @@ describe("avisos", () => {
     ]);
   });
 
+  it("la cita con alerta que ya lleva ⟦FALTA⟧ por falta de relatoría no se anuncia como «sin marca»", () => {
+    const v = vista(
+      [{ ...cv("c1", "revisar"), fuente: "SU-082 de 1995", sin_relatoria: true, detalle: "No se pudo consultar la relatoría." }, { ...cv("c2", "revisar"), fuente: "T-200 de 2022", detalle: "Solo el 70%." }],
+      ["c1", "c2"],
+    );
+    const citas = citasDeVista(v);
+    expect(citas.map((c) => c.conMarca)).toEqual([true, undefined]);
+    const alerta = calcularAvisos({ citas, alertas: {}, archivos: [] }).revise.find((a) => a.clave === "citas-alerta");
+    expect(alerta?.texto).toContain("Hay una cita con alerta (T-200 de 2022)");
+    expect(alerta?.detalle).toEqual(["T-200 de 2022: Solo el 70%."]);
+    const soloMarcada = calcularAvisos({ citas: [{ fuente: "SU-082 de 1995", estado: "revisar", conMarca: true }], alertas: {}, archivos: [] });
+    expect(soloMarcada.revise).toEqual([]);
+    const delEstado = citasDeEstado([{ id: "c1", sentencia_original: "SU-082/95", estado: "alerta", relatoria: "inaccesible" }]);
+    expect(delEstado[0]?.conMarca).toBe(true);
+  });
+
   it("un motivo larguísimo se recorta", () => {
     const largo = "x ".repeat(400);
     const avisos = calcularAvisos({ citas: [{ fuente: "T-1", estado: "revisar", motivo: largo }], alertas: {}, archivos: [] });

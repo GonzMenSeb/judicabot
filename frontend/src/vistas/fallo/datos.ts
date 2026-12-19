@@ -127,7 +127,7 @@ export function citasDeVista(vista: Vista): CitaResumen[] {
   for (const pagina of vista.paginas)
     for (const bloque of pagina.bloques)
       for (const segmento of bloque.segmentos) if (segmento.cita_id) citadas.add(segmento.cita_id);
-  return vista.citas.filter((c) => citadas.has(c.id)).map((c) => ({ fuente: c.fuente, estado: c.estado, motivo: c.detalle ?? undefined }));
+  return vista.citas.filter((c) => citadas.has(c.id)).map((c) => ({ fuente: c.fuente, estado: c.estado, motivo: c.detalle ?? undefined, conMarca: c.sin_relatoria === true ? true : undefined }));
 }
 
 const ESTADO_CITA: Record<CitaEstado["estado"], CitaResumen["estado"]> = {
@@ -137,7 +137,7 @@ const ESTADO_CITA: Record<CitaEstado["estado"], CitaResumen["estado"]> = {
 };
 
 export function citasDeEstado(citas: readonly CitaEstado[]): CitaResumen[] {
-  return citas.map((c) => ({ fuente: c.sentencia_norm || c.sentencia_original, estado: ESTADO_CITA[c.estado], motivo: c.motivos?.join(" ") || undefined }));
+  return citas.map((c) => ({ fuente: c.sentencia_norm || c.sentencia_original, estado: ESTADO_CITA[c.estado], motivo: c.motivos?.join(" ") || undefined, conMarca: c.relatoria ? true : undefined }));
 }
 
 function lista(fuentes: string[]): string {
@@ -161,9 +161,9 @@ function resumirMotivo(motivo: string | undefined): string {
   return limpio.length > 260 ? `${limpio.slice(0, 257).trimEnd()}…` : limpio;
 }
 
-/** Las citas «con alerta» no llevan marca en el cuerpo del .docx: se anuncian aquí, con su motivo, y en los pendientes del informe. */
+/** Las citas «con alerta» que se leyeron en la relatoría no llevan marca en el cuerpo del .docx: se anuncian aquí, con su motivo, y en los pendientes del informe. */
 function avisoCitasConAlerta(citas: readonly CitaResumen[], hayInforme: boolean): AvisoFallo | null {
-  const alertas = citas.filter((c) => c.estado === "revisar");
+  const alertas = citas.filter((c) => c.estado === "revisar" && !c.conMarca);
   if (alertas.length === 0) return null;
   const una = alertas.length === 1;
   const informe = hayInforme ? ` El informe de verificación ${una ? "la lista" : "las lista"} en «Pendientes y valores por defecto».` : "";

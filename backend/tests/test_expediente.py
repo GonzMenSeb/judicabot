@@ -325,6 +325,26 @@ def test_la_cita_con_alerta_lleva_su_motivo_sin_el_pasaje_cercano_y_con_la_url()
     )
 
 
+def test_una_cita_con_alerta_por_falta_de_relatoria_no_se_anuncia_como_sin_marca_porque_ya_la_lleva(tmp_path):
+    estado = construir_estado()
+    estado["citas"][1].update(relatoria="inaccesible", pagina_ok=False, cobertura=None, url="https://example.test/SU082-95.htm")
+    expediente.generar_final(tmp_path, estado, Config())
+
+    assert not [p for p in _seccion_pendientes_del_informe(tmp_path) if p.startswith("Cita con alerta")]
+    fallo = next((tmp_path / "salidas" / PRINCIPAL).glob("003Fallo*.docx"))
+    assert any("cita sin verificar contra la relatoría" in marca for marca in expediente._faltas_en(fallo))
+    datos = json.loads((tmp_path / "salidas" / PRINCIPAL / "fallo.vista.json").read_text(encoding="utf-8"))
+    por_id = {c["id"]: c for c in datos["citas"]}
+    assert por_id["c2"]["estado"] == "revisar" and por_id["c2"]["sin_relatoria"] is True
+    assert "sin_relatoria" not in por_id["c1"] and "sin_relatoria" not in por_id["c3"]
+
+
+def test_la_vista_no_marca_sin_relatoria_en_una_cita_con_alerta_cuya_pagina_si_se_leyo(tmp_path):
+    expediente.generar_final(tmp_path, construir_estado(), Config())
+    datos = json.loads((tmp_path / "salidas" / PRINCIPAL / "fallo.vista.json").read_text(encoding="utf-8"))
+    assert all("sin_relatoria" not in c for c in datos["citas"])
+
+
 def test_sin_la_vista_del_fallo_se_listan_todas_las_citas_con_alerta(tmp_path):
     estado = _con_cita_con_alerta_sin_usar(construir_estado())
     lineas = expediente._pendientes_de_citas(estado, tmp_path)

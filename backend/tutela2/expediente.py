@@ -293,10 +293,11 @@ def _motivo_de_alerta(cv: CitaVerificada) -> str:
 
 
 def _pendientes_de_citas(estado: dict, carpeta: Path) -> list[str]:
-    """Una línea por cada cita «con alerta» que el fallo cita.
+    """Una línea por cada cita «con alerta» que el fallo cita y que no lleva marca en el cuerpo.
 
-    No llevan ``⟦FALTA⟧`` en el cuerpo (una página antigua cuya sección no se logra delimitar llenaría el fallo de marcas),
-    así que se anuncian aquí y en «Antes de firmar» de Fallo, con el motivo, para que ninguna llegue sin aviso a la firma.
+    La que no se pudo comprobar porque la relatoría no respondió ya lleva ``⟦FALTA⟧`` y sale entre los datos por completar.
+    Las demás no la llevan (una página antigua cuya sección no se logra delimitar llenaría el fallo de marcas), así que se
+    anuncian aquí y en «Antes de firmar» de Fallo, con el motivo, para que ninguna llegue sin aviso a la firma.
     Sin la vista del fallo (no se pudo escribir) no se sabe cuáles cita, y se listan todas las que están con alerta.
     """
     try:
@@ -306,7 +307,7 @@ def _pendientes_de_citas(estado: dict, carpeta: Path) -> list[str]:
     lineas = []
     for crudo in estado.get("citas") or []:
         cv = CitaVerificada.model_validate(crudo)
-        if cv.estado != "alerta" or (usadas is not None and cv.id not in usadas):
+        if cv.estado != "alerta" or cv.relatoria or (usadas is not None and cv.id not in usadas):
             continue
         motivo = _motivo_de_alerta(cv)
         enlace = f" Compárela con la relatoría ({cv.url}) antes de firmar." if cv.url else " Compárela con la relatoría antes de firmar."

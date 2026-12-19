@@ -12,6 +12,8 @@ export interface CitaEstado {
   estado: "ok" | "alerta" | "rechazada";
   motivos?: string[];
   cobertura?: number | null;
+  /** «inaccesible» o «no_publicada»: la relatoría no se pudo leer y la referencia lleva `⟦FALTA⟧`. */
+  relatoria?: string | null;
 }
 
 export interface MetadatosEstado {
@@ -46,6 +48,8 @@ export interface CitaResumen {
   estado: "verificada" | "revisar" | "rechazada";
   /** Por qué no quedó verificada, tal como lo dice la verificación. */
   motivo?: string;
+  /** Su referencia ya lleva `⟦FALTA⟧` en el documento (no se pudo leer la relatoría). */
+  conMarca?: boolean;
 }
 
 export interface Salida {
