@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "preact/hooks";
 import { api, ErrorApi } from "../../api";
 import type { ApoderadosRespuesta, CasoResumen, JobInicio, ProveedorCaso } from "../../api/contrato";
+import { limiteCaso } from "../avanceCaso";
 import { DATOS_PROVEEDOR, estadoServidor, jobActual, proveedorSinClave, useTitulo } from "../../estado";
 import { navegar } from "../../rutas";
 import { Aviso, Boton, Cargando, CasoNoEncontrado, Dialogo, Migas, Pasos, Vacio } from "../../ui";
@@ -133,7 +134,7 @@ export default function Decision({ caso }: PropsVista) {
           </div>
         )}
       </div>
-      <Pasos caso={caso} actual="decision" limite={resumen && resumen.etapa >= 3 ? "fallo" : "decision"} />
+      <Pasos caso={caso} actual="decision" limite={limiteCaso(resumen, datos?.estado ?? null)} />
       {error && (
         <Aviso tipo="error" titulo="No se pudo cargar la decisión" acciones={<Boton onClick={() => setIntento((n) => n + 1)}>Reintentar</Boton>}>
           {error}
@@ -153,27 +154,32 @@ function Contenido({ caso, datos, base }: { caso: string; datos: Datos; base: st
   // Una ejecución en curso manda sobre el estado: el hilo a medias se lee como «error» o «terminado».
   const enCurso = Boolean(estado.job_activo) || estado.estado === "corriendo";
   const perdido = !enCurso && Boolean(estado.historial_perdido);
+  const sinIniciar = !enCurso && !perdido && (estado.estado === "sin_iniciar" || estado.estado === "revision" || estado.estado === "incompleto");
   const terminado = !enCurso && !perdido && estado.estado === "terminado";
   const mensaje = enCurso
     ? "Hay una ejecución en curso para este caso."
     : perdido
       ? "Este caso perdió su historial de redacción: no hay una decisión pendiente. Vuelva a Documentos para iniciar la redacción de nuevo."
-      : terminado
-      ? "La decisión ya fue enviada y el fallo está generado."
-      : estado.estado === "error"
-        ? "El proceso quedó a medias. La decisión ya está guardada: continúe desde la vista del proceso, no hace falta enviarla otra vez."
-        : "No hay una decisión pendiente. Genere primero el borrador previo.";
+      : sinIniciar
+        ? "Todavía no se ha iniciado la redacción: la decisión llega después del borrador. Primero revise los documentos y use «Iniciar redacción»."
+        : terminado
+        ? "La decisión ya fue enviada y el fallo está generado."
+        : estado.estado === "error"
+          ? estado.resumen?.decision?.accion === "decidir"
+            ? "El proceso quedó a medias. La decisión ya está guardada: continúe desde la vista del proceso, no hace falta enviarla otra vez."
+            : "El proceso quedó a medias. Continúe desde la vista del proceso."
+          : "No hay una decisión pendiente en este momento.";
   return (
     <Vacio
       titulo="Decisión"
       accion={
-        <Boton variante={terminado ? "sello" : "secundario"} href={`${base}/${terminado ? "fallo" : perdido ? "documentos" : "proceso"}`}>
-          {terminado ? "Ver el fallo" : perdido ? "Ir a documentos" : "Ir al proceso"}
+        <Boton variante={terminado ? "sello" : "secundario"} href={`${base}/${terminado ? "fallo" : perdido || sinIniciar ? "documentos" : "proceso"}`}>
+          {terminado ? "Ver el fallo" : perdido || sinIniciar ? "Ir a documentos" : "Ir al proceso"}
         </Boton>
       }
     >
       {mensaje}
-      {estado.error && !terminado && !enCurso && !perdido && <span> {estado.error}</span>}
+      {estado.error && !terminado && !enCurso && !perdido && !sinIniciar && <span> {estado.error}</span>}
     </Vacio>
   );
 }

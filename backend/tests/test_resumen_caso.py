@@ -12,7 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 from test_graph import DECISION, Verificador, ingesta_sintetica
 
-from tutela2 import api, formato_global, ingest, llm, resumen_caso, server, termino
+from tutela2 import api, formato_global, graph, ingest, llm, resumen_caso, server, termino
 from tutela2 import citas as citas_real
 from tutela2.config import Config, LLMConfig
 from tutela2.esquemas import CasoResumen, DatosSegunda, Termino
@@ -175,7 +175,7 @@ def test_metadatos_y_alertas_desde_el_estado():
 
 def test_campos_y_claves_del_resumen_son_consistentes():
     assert CAMPOS == resumen_caso.CLAVES | {"id", "job_activo", "vence", "dias_restantes", "mismo_radicado"}
-    assert resumen_caso.VERSION == 3
+    assert resumen_caso.VERSION == 4
     sintetico = resumen_caso.campos_desde_estado({"estado": "revision", "resumen": {"metadatos": {}}})
     assert set(sintetico) | {"nombre", "n_insumos", "actualizado", "creado", "termino"} == resumen_caso.CLAVES
 
@@ -309,7 +309,20 @@ def test_un_cache_de_la_version_2_se_reconstruye_con_creado_y_termino(caso, llam
     resumen = resumen_caso.leer(caso, tolerar_obsoleto=True)
     assert llamadas_estado["n"] == antes + 1
     assert "creado" in resumen and resumen["termino"] == {"inicio": "2026-10-05", "dias": 20, "unidad": "habiles"}
-    assert _cache(caso)["v"] == 3 and {"creado", "termino"} <= set(_cache(caso)["datos"])
+    assert _cache(caso)["v"] == resumen_caso.VERSION and {"creado", "termino"} <= set(_cache(caso)["datos"])
+
+
+def test_un_cache_de_la_version_3_se_reconstruye_con_los_dos_radicados(caso, llamadas_estado):
+    api.nuevo(caso)
+    documento = _cache(caso)
+    antiguo = {k: v for k, v in documento["datos"].items() if k != "radicado_1a"}
+    (caso / ".resumen.json").write_text(json.dumps({**documento, "v": 3, "datos": antiguo}), encoding="utf-8")
+    antes = llamadas_estado["n"]
+    resumen = resumen_caso.leer(caso, tolerar_obsoleto=True)
+    assert llamadas_estado["n"] == antes + 1
+    assert resumen["radicado"] == "05001400900120260000101"
+    assert resumen["radicado_1a"] == "05001400900120260000100"
+    assert _cache(caso)["v"] == 4
 
 
 def test_con_la_version_vigente_pero_sin_las_claves_nuevas_tambien_se_reconstruye(caso, llamadas_estado):
@@ -1098,3 +1111,197 @@ def test_el_arranque_no_espera_al_calentamiento_y_tolera_que_este_falle(tmp_path
             hilo.join(30)
             assert not hilo.is_alive()
     assert any("caché de resúmenes" in r.getMessage() for r in caplog.records)
+
+
+def _estado_lento(monkeypatch, retraso: float = 0.05) -> dict[str, int]:
+    cuenta = {"n": 0}
+    real = api.estado
+    cerrojo = threading.Lock()
+
+    def lento(caso_dir):
+        with cerrojo:
+            cuenta["n"] += 1
+        time.sleep(retraso)
+        return real(caso_dir)
+
+    monkeypatch.setattr(api, "estado", lento)
+    return cuenta
+
+
+def _en_paralelo(n: int, tarea) -> list:
+    salidas: list = [None] * n
+    errores: list[BaseException] = []
+    salida = threading.Barrier(n)
+
+    def corre(i: int) -> None:
+        try:
+            salida.wait(10)
+            salidas[i] = tarea(i)
+        except BaseException as exc:
+            errores.append(exc)
+
+    hilos = [threading.Thread(target=corre, args=(i,)) for i in range(n)]
+    for h in hilos:
+        h.start()
+    for h in hilos:
+        h.join(30)
+    assert not errores, errores
+    assert not any(h.is_alive() for h in hilos)
+    return salidas
+
+
+def test_lecturas_simultaneas_con_la_cache_fria_reconstruyen_el_caso_una_sola_vez(caso, monkeypatch):
+    api.nuevo(caso)
+    (caso / ".resumen.json").unlink()
+    cuenta = _estado_lento(monkeypatch)
+    resumenes = _en_paralelo(6, lambda i: resumen_caso.leer(caso))
+    assert cuenta["n"] == 1
+    assert all(r == resumenes[0] for r in resumenes) and resumenes[0]["estado"] == "revision"
+    assert resumen_caso._VUELOS == {}
+
+
+def test_actualizar_simultaneo_no_se_cruza_con_una_lectura_en_frio(caso, monkeypatch):
+    api.nuevo(caso)
+    (caso / ".resumen.json").unlink()
+    cuenta = _estado_lento(monkeypatch)
+    _en_paralelo(4, lambda i: resumen_caso.actualizar(caso) if i == 0 else resumen_caso.leer(caso))
+    assert cuenta["n"] <= 2
+    assert resumen_caso._VUELOS == {}
+    assert _dato(caso, "estado") == "revision"
+
+
+def test_quien_espera_reconstruye_si_el_caso_cambio_mientras_tanto(caso, monkeypatch):
+    api.nuevo(caso)
+    (caso / ".resumen.json").unlink()
+    real = api.estado
+    dentro, suelta = threading.Event(), threading.Event()
+    llamadas: list[int] = []
+
+    def con_pausa(caso_dir):
+        llamadas.append(1)
+        if len(llamadas) == 1:
+            dentro.set()
+            assert suelta.wait(10)
+        return real(caso_dir)
+
+    monkeypatch.setattr(api, "estado", con_pausa)
+    primero = threading.Thread(target=resumen_caso.leer, args=(caso,))
+    primero.start()
+    assert dentro.wait(10)
+    segundo_resultado: list[dict] = []
+    segundo = threading.Thread(target=lambda: segundo_resultado.append(resumen_caso.leer(caso)))
+    segundo.start()
+    time.sleep(0.1)
+    assert len(llamadas) == 1
+    _tocar(caso / "caso.json")
+    suelta.set()
+    primero.join(10)
+    segundo.join(10)
+    assert not primero.is_alive() and not segundo.is_alive()
+    assert len(llamadas) == 2
+    assert segundo_resultado[0]["estado"] == "revision"
+    antes = len(llamadas)
+    resumen_caso.leer(caso)
+    assert len(llamadas) == antes
+
+
+def test_el_candado_del_caso_se_libera_aunque_la_reconstruccion_falle(caso, monkeypatch):
+    api.nuevo(caso)
+    (caso / ".resumen.json").unlink()
+    real = resumen_caso.construir
+    monkeypatch.setattr(resumen_caso, "construir", lambda c: (_ for _ in ()).throw(RuntimeError("explotó")))
+    with pytest.raises(RuntimeError):
+        resumen_caso.leer(caso)
+    assert resumen_caso._VUELOS == {}
+    monkeypatch.setattr(resumen_caso, "construir", real)
+    assert resumen_caso.leer(caso)["estado"] == "revision"
+
+
+def test_leer_con_la_cache_vigente_no_toma_el_candado(caso, monkeypatch):
+    api.nuevo(caso)
+    monkeypatch.setattr(resumen_caso, "_un_solo_vuelo", lambda c: pytest.fail("la lectura caliente no debe esperar a nadie"))
+    assert resumen_caso.leer(caso)["estado"] == "revision"
+    assert resumen_caso.leer(caso, tolerar_obsoleto=True)["estado"] == "revision"
+
+
+def test_la_lista_y_el_calentamiento_en_frio_no_repiten_el_trabajo(tmp_path, monkeypatch, caplog):
+    casos = _casos_para_calentar(tmp_path)
+    monkeypatch.setenv("CASOS_DIR", str(casos))
+    nombres = resumen_caso.nombres_de_casos(casos)
+    cuenta = _estado_lento(monkeypatch, 0.02)
+    from tutela2 import rutas_casos
+
+    with caplog.at_level("ERROR", logger="tutela2"):
+        _en_paralelo(5, lambda i: resumen_caso.calentar(casos) if i == 0 else rutas_casos.listar_casos())
+    assert cuenta["n"] == len(nombres)
+    assert resumen_caso._VUELOS == {}
+    fallos = [r.getMessage() for r in caplog.records if "roto" in r.getMessage()]
+    assert len(fallos) <= 1, fallos
+
+
+def test_estado_compila_el_grafo_una_sola_vez_y_no_por_caso(caso, monkeypatch):
+    api.nuevo(caso)
+    api.iniciar(caso)
+    monkeypatch.setattr(api, "_LECTOR", None)
+    compilados = {"n": 0}
+    real = graph.construir
+
+    def contado(*args, **kwargs):
+        compilados["n"] += 1
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(graph, "construir", contado)
+    for _ in range(5):
+        assert api.estado(caso)["estado"] == "esperando_decision"
+    assert compilados["n"] == 1
+
+
+def _estado_por_el_grafo_de_siempre(caso: Path, monkeypatch) -> dict:
+    from tutela2 import config as cfgmod
+
+    with monkeypatch.context() as mp:
+        mp.setattr(api, "_grafo_de_lectura", lambda caso_dir: api._grafo(caso_dir, cfgmod.cargar(caso_dir)))
+        return api.estado(caso)
+
+
+def test_el_grafo_de_lectura_da_el_mismo_estado_que_compilar_uno_por_caso(caso, monkeypatch):
+    api.nuevo(caso)
+    assert api.estado(caso) == _estado_por_el_grafo_de_siempre(caso, monkeypatch)
+    api.iniciar(caso)
+    esperando = api.estado(caso)
+    assert esperando["estado"] == "esperando_decision" and esperando == _estado_por_el_grafo_de_siempre(caso, monkeypatch)
+    api.decidir(caso, DECISION)
+    terminado = api.estado(caso)
+    assert terminado["estado"] == "terminado" and terminado == _estado_por_el_grafo_de_siempre(caso, monkeypatch)
+
+
+def test_el_grafo_de_lectura_da_el_mismo_estado_en_un_error(caso, monkeypatch):
+    api.nuevo(caso)
+    monkeypatch.setattr(llm, "cliente_para", lambda cfg: FallaEn("apertura"))
+    assert api.iniciar(caso)["estado"] == "error"
+    error = api.estado(caso)
+    assert error["estado"] == "error" and error["error"]
+    assert error == _estado_por_el_grafo_de_siempre(caso, monkeypatch)
+
+
+def test_lecturas_de_estado_simultaneas_de_casos_distintos_no_se_mezclan(tmp_path, monkeypatch):
+    esperados: dict[str, str] = {}
+    carpetas: list[Path] = []
+    monkeypatch.setattr(ingest, "ingerir", lambda d, c: ingesta_sintetica(), raising=False)
+    real = ingest.reaplicar
+    monkeypatch.setattr(ingest, "reaplicar", lambda ing, roles: real(ing, roles).model_copy(update={"metadatos": ing.metadatos}))
+    cfg = Config(llm=LLMConfig(proveedor="fake"), verificar_relatoria=False)
+    for i, avance in enumerate(["revision", "esperando_decision", "terminado"] * 2):
+        carpeta = tmp_path / f"caso-{i}"
+        (carpeta / "insumos").mkdir(parents=True)
+        (carpeta / "config.json").write_text(cfg.model_dump_json(), encoding="utf-8")
+        api.nuevo(carpeta)
+        if avance != "revision":
+            api.iniciar(carpeta)
+        if avance == "terminado":
+            api.decidir(carpeta, DECISION)
+        esperados[carpeta.name] = avance
+        carpetas.append(carpeta)
+    monkeypatch.setattr(api, "_LECTOR", None)
+    estados = _en_paralelo(12, lambda i: api.estado(carpetas[i % len(carpetas)])["estado"])
+    assert estados == [esperados[carpetas[i % len(carpetas)].name] for i in range(12)]

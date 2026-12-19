@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import ast
+import copy
 import json
 import logging
 import shutil
 import sqlite3
+import threading
 from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any, Iterator, get_args
@@ -133,6 +135,31 @@ def _grafo(caso_dir: Path, cfg: Config, cliente: Any = None) -> Iterator[tuple[A
     conexion = sqlite3.connect(caso_dir / "hilo.sqlite", check_same_thread=False)
     try:
         yield graph.construir(cfg, cliente, SqliteSaver(conexion)), {"configurable": {"thread_id": caso_dir.name}}
+    finally:
+        conexion.close()
+
+
+_LECTOR: Any = None
+_CANDADO_LECTOR = threading.Lock()
+
+
+@contextmanager
+def _grafo_de_lectura(caso_dir: Path) -> Iterator[tuple[Any, dict]]:
+    """Grafo para leer el estado sin ejecutar nada: compilar el de LangGraph cuesta más que leer el checkpoint.
+
+    Los nodos y los canales no cambian de un caso a otro (solo los cierres de los nodos usan la configuración y el
+    cliente, y get_state no los ejecuta), así que se compila una vez y cada lectura toma una copia con su propio SqliteSaver.
+    """
+    global _LECTOR
+    if _LECTOR is None:
+        with _CANDADO_LECTOR:
+            if _LECTOR is None:
+                _LECTOR = graph.construir(Config(), None, None)
+    conexion = sqlite3.connect(caso_dir / "hilo.sqlite", check_same_thread=False)
+    try:
+        lector = copy.copy(_LECTOR)
+        lector.checkpointer = SqliteSaver(conexion)
+        yield lector, {"configurable": {"thread_id": caso_dir.name}}
     finally:
         conexion.close()
 
@@ -507,7 +534,7 @@ def estado(caso_dir: str | Path) -> dict:
     try:
         if (caso_dir / "hilo.sqlite").exists():
             cfg = cfgmod.cargar(caso_dir)
-            with _grafo(caso_dir, cfg) as (g, hilo):
+            with _grafo_de_lectura(caso_dir) as (g, hilo):
                 respuesta = _leer_estado(g, hilo, cfg, caso_dir)
             if respuesta["estado"] != "sin_iniciar":
                 return respuesta

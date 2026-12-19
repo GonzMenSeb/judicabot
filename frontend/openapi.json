@@ -707,6 +707,17 @@
             ],
             "title": "Radicado"
           },
+          "radicado_1a": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Radicado 1A"
+          },
           "segunda": {
             "anyOf": [
               {
@@ -748,6 +759,7 @@
           "nombre",
           "proceso",
           "radicado",
+          "radicado_1a",
           "accionante",
           "accionadas",
           "juzgado_a_quo",

@@ -58,6 +58,7 @@ import {
   rangoPreset,
   serializar,
   sugerencia,
+  terminadosOcultos,
   textoFecha,
   validar,
   type Filtros,
@@ -80,6 +81,7 @@ function caso(id: string, estado: EstadoCasoApi, actualizado: string, extra: Par
     proceso: "segunda",
     segunda: null,
     radicado: null,
+    radicado_1a: null,
     accionante: null,
     accionadas: [],
     juzgado_a_quo: null,
@@ -194,6 +196,15 @@ describe("coincideBusqueda", () => {
     expect(buscar("00412")).toEqual(["quintero-bedoya"]);
     expect(buscar("juzgado 14")).toEqual(["arango-londono"]);
     expect(buscar("zzz")).toEqual([]);
+  });
+
+  it("encuentra el caso por el radicado de primera instancia aunque la ficha muestre el de segunda", () => {
+    const c = caso("segunda-con-1a", "revision", en(11, 17), { radicado: "05001408800920260041201", radicado_1a: "05001408800920260041200" });
+    expect(coincideBusqueda(c, "05001408800920260041201")).toBe(true);
+    expect(coincideBusqueda(c, "05001408800920260041200")).toBe(true);
+    expect(coincideBusqueda(c, "05001-40-88-009-2026-00412-00")).toBe(true);
+    expect(coincideBusqueda(c, "05001408800920260041299")).toBe(false);
+    expect(coincideBusqueda({ ...c, radicado_1a: null }, "05001408800920260041200")).toBe(false);
   });
 
   it("ignora separadores en el radicado", () => {
@@ -469,14 +480,68 @@ describe("orden y grupos", () => {
     ]);
   });
 
-  it("el límite reparte los primeros casos y conserva los totales", () => {
-    const grupos = agruparPor(ordenarPor(CASOS, "prioridad"), "estado", 3);
-    expect(grupos.map((g) => [g.id, ids(g.casos), g.total])).toEqual([
-      ["decidir", ["quintero", "zuluaga"], 2],
-      ["faltan", ["cardenas"], 1],
+  it("el límite pagina cada grupo por su cuenta: ninguno con casos desaparece de la primera página", () => {
+    const grupos = agruparPor(ordenarPor(CASOS, "prioridad"), "estado", 1);
+    expect(grupos.map((g) => [g.id, ids(g.casos), g.total, g.siguiente?.id ?? null])).toEqual([
+      ["decidir", ["quintero"], 2, "zuluaga"],
+      ["faltan", ["cardenas"], 1, null],
+      ["error", ["gaviria"], 1, null],
+      ["preparar", ["arango"], 2, "nuevo"],
+      ["redaccion", ["restrepo"], 1, null],
+      ["terminado", ["mejia"], 2, "ocampo"],
     ]);
-    expect(agruparPor(CASOS, "ninguno", 2)).toEqual([{ id: "todos", titulo: "", casos: CASOS.slice(0, 2), total: 9 }]);
+    expect(agruparPor(CASOS, "ninguno", 2)).toEqual([{ id: "todos", titulo: "", casos: CASOS.slice(0, 2), total: 9, siguiente: CASOS[2] }]);
     expect(agruparPor([], "ninguno")).toEqual([]);
+  });
+
+  it("el límite puede ser distinto en cada grupo y el orden de un grupo no depende de los demás", () => {
+    const ordenados = ordenarPor(CASOS, "prioridad");
+    const grupos = agruparPor(ordenados, "estado", (grupo) => (grupo === "preparar" ? 2 : 1));
+    expect(grupos.find((g) => g.id === "preparar")!.casos).toHaveLength(2);
+    expect(grupos.find((g) => g.id === "preparar")!.siguiente).toBeNull();
+    expect(grupos.find((g) => g.id === "decidir")!.casos).toHaveLength(1);
+    // Con otros grupos ausentes del conjunto, cada grupo queda igual.
+    const solo = agruparPor(ordenados.filter((c) => estadoDe(c) === "decidir"), "estado", 1);
+    expect(ids(solo[0]!.casos)).toEqual(ids(grupos.find((g) => g.id === "decidir")!.casos));
+  });
+
+  it("con un vencido por estado que ocupa la primera página, los demás grupos siguen apareciendo", () => {
+    const muchos = [
+      ...Array.from({ length: 12 }, (_, i) => caso(`preparar-${i}`, "revision", en(11, 10, 8, i), { vence: "2026-11-10", dias_restantes: -5, termino: { inicio: "2026-10-01", dias: 20, unidad: "habiles" } })),
+      ...Array.from({ length: 4 }, (_, i) => caso(`faltan-${i}`, "incompleto", en(11, 9, 8, i))),
+    ];
+    const grupos = agruparPor(ordenarPor(muchos, "prioridad"), "estado", 10);
+    expect(grupos.map((g) => [g.titulo, g.casos.length, g.total])).toEqual([
+      ["Faltan documentos", 4, 4],
+      ["Por preparar", 10, 12],
+    ]);
+  });
+});
+
+describe("terminados ocultos por los filtros", () => {
+  const defaults = inicial("segunda");
+  const revoca: Filtros = { ...defaults, sel: { "segunda.sentido": ["revoca"] } };
+  const preds = (f: Filtros) => predicados(f, HOY);
+
+  it("cuenta los terminados que cumplen los demás filtros mientras el estado es el de siempre", () => {
+    expect(visibles(revoca)).toEqual([]);
+    expect(terminadosOcultos(CASOS, preds(revoca), revoca, defaults)).toBe(1);
+    expect(terminadosOcultos(CASOS, preds({ ...revoca, q: "ocampo" }), { ...revoca, q: "ocampo" }, defaults)).toBe(0);
+  });
+
+  it("no avisa si el estado ya incluye los terminados o lo eligió quien filtra", () => {
+    const todos = elegirEstado(revoca, "terminado");
+    expect(terminadosOcultos(CASOS, preds(todos), todos, defaults)).toBe(0);
+    const decidir = elegirEstado(revoca, "decidir");
+    expect(terminadosOcultos(CASOS, preds(decidir), decidir, defaults)).toBe(0);
+  });
+
+  it("las opciones de Sentido cuentan con el estado vigente, de ahí los ceros que el aviso explica", () => {
+    const sentido = facetaPorClave("segunda.sentido", CASOS)!;
+    const n = conteoOpciones(CASOS, preds(defaults), sentido);
+    expect(n.get("revoca") ?? 0).toBe(0);
+    const con = elegirEstado(defaults, "terminado");
+    expect(conteoOpciones(CASOS, preds(con), sentido).get("revoca")).toBe(1);
   });
 });
 
