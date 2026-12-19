@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 from tutela2.almacenamiento import ErrorAlmacenamiento, escribir_atomico
+from tutela2.ingest import clasificar_rutas
 
 log = logging.getLogger("tutela2.agregar")
 
@@ -120,19 +121,29 @@ def descartar(paso: Path) -> None:
 
 
 def _existentes(insumos: Path, tamanos: set[int]) -> dict[tuple[int, str], str]:
-    """Los archivos de ``insumos/`` cuyo tamaño coincide con alguno de los que se suben, por (tamaño, sha256) → su ruta."""
-    encontrados: dict[tuple[int, str], str] = {}
+    """Los archivos de ``insumos/`` que la ingesta lee y cuyo tamaño coincide con alguno de los que se suben, por (tamaño, sha256) → su ruta.
+
+    Un archivo que la ingesta ignora (una carpeta de segunda instancia, un formato que no lee) no cuenta: subir una copia legible suya sí aporta.
+    """
+    todos: dict[tuple[str, ...], int] = {}
     for carpeta, subcarpetas, nombres in os.walk(insumos, followlinks=False):
         subcarpetas[:] = [s for s in subcarpetas if not os.path.islink(os.path.join(carpeta, s))]
         for nombre in nombres:
             ruta = Path(carpeta, nombre)
             try:
                 st = os.lstat(ruta)
-                if not stat.S_ISREG(st.st_mode) or st.st_size not in tamanos:
-                    continue
-                encontrados.setdefault((st.st_size, _sha256_de(ruta)), ruta.relative_to(insumos).as_posix())
             except OSError:
                 continue
+            if stat.S_ISREG(st.st_mode):
+                todos[ruta.relative_to(insumos).parts] = st.st_size
+    encontrados: dict[tuple[int, str], str] = {}
+    for partes in clasificar_rutas(todos).leidos:
+        if todos[partes] not in tamanos:
+            continue
+        try:
+            encontrados.setdefault((todos[partes], _sha256_de(insumos.joinpath(*partes))), "/".join(partes))
+        except OSError:
+            continue
     return encontrados
 
 

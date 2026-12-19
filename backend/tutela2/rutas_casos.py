@@ -271,7 +271,8 @@ def _comprobar_que_acepta_documentos(caso_id: str, caso_dir: Path) -> None:
     """Solo se agregan documentos con el caso quieto y antes de redactar: lo redactado dependió de los documentos que había."""
     from tutela2 import server
 
-    if any(j["caso"] == caso_id and j["estado"] == "corriendo" for j in server.JOBS.values()):
+    raiz = server.casos_dir()
+    if any(j["estado"] == "corriendo" and (j["caso"] == caso_id or (raiz / j["caso"]).resolve() == caso_dir) for j in server.JOBS.values()):
         raise HTTPException(409, "Hay una ejecución en curso para este caso. Espere a que termine para agregar documentos.")
     if not caso_dir.is_dir():
         raise HTTPException(404, "Caso no encontrado.")
@@ -298,6 +299,8 @@ def agregar_insumos(caso_id: str, files: list[UploadFile] = File(...)) -> dict[s
     from tutela2 import server
 
     caso_dir = server._dir_caso(caso_id)
+    if (server.casos_dir() / caso_id).is_symlink():
+        raise HTTPException(404, "Caso no encontrado.")
     pares, _ = _archivos_de_la_subida(files)
     _comprobar_que_acepta_documentos(caso_id, caso_dir)
     paso = agregar.preparar(server.casos_dir())

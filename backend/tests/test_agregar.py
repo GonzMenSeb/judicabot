@@ -451,3 +451,36 @@ def test_confirmar_sin_carpeta_de_insumos_no_la_recrea(tmp_path):
     assert list(caso_dir.iterdir()) == []
     agregar.descartar(paso)
     assert not paso.exists()
+
+
+def test_una_copia_legible_de_lo_que_la_ingesta_ignora_si_se_agrega(cliente, tmp_path):
+    caso = _subir(
+        cliente, "Con segunda", {"Raiz/01PrimeraInstancia/a.pdf": b"%PDF-a", "Raiz/02SegundaInstancia/impugnacion.pdf": b"%PDF-imp", "Raiz/01PrimeraInstancia/foto.jpg": b"JPG-x"}
+    ).json()["id"]
+    r = _agregar(cliente, caso, {"impugnacion.pdf": b"%PDF-imp", "documento.pdf": b"JPG-x"})
+    assert r.status_code == 200 and (r.json()["agregados"], r.json()["repetidos"]) == (2, 0)
+    assert (_insumos(tmp_path, caso) / "impugnacion.pdf").read_bytes() == b"%PDF-imp"
+    assert (_insumos(tmp_path, caso) / "02SegundaInstancia" / "impugnacion.pdf").is_file()
+    r = _agregar(cliente, caso, {"otro.pdf": b"%PDF-a"})
+    assert (r.json()["agregados"], r.json()["repetidos"]) == (0, 1)
+
+
+def test_un_alias_de_otro_caso_no_recibe_archivos(cliente, caso, tmp_path):
+    (_raiz(tmp_path) / "alias").symlink_to(_raiz(tmp_path) / caso, target_is_directory=True)
+    antes = _foto(_raiz(tmp_path) / caso)
+    r = _agregar(cliente, "alias", {"b.pdf": b"%PDF-b"})
+    assert r.status_code == 404 and r.json()["detail"] == "Caso no encontrado."
+    assert _foto(_raiz(tmp_path) / caso) == antes
+
+
+def test_un_job_iniciado_por_un_alias_tambien_bloquea_agregar_al_caso_real(cliente, caso, api, tmp_path):
+    (_raiz(tmp_path) / "alias").symlink_to(_raiz(tmp_path) / caso, target_is_directory=True)
+    api.soltar.clear()
+    assert cliente.post("/api/casos/alias/run", json={"cmd": "nuevo"}).status_code == 200
+    try:
+        antes = _foto(_raiz(tmp_path) / caso)
+        r = _agregar(cliente, caso, {"b.pdf": b"%PDF-b"})
+        assert r.status_code == 409 and "ejecución en curso" in r.json()["detail"]
+        assert _foto(_raiz(tmp_path) / caso) == antes
+    finally:
+        api.soltar.set()
