@@ -728,11 +728,11 @@ def test_texto_relatoria_descarga_y_guarda(cfg, monkeypatch):
     assert len(llamadas) == 1
 
 
-def test_texto_relatoria_descarga_de_otra_sentencia_se_devuelve_pero_no_se_guarda(cfg, monkeypatch):
+def test_texto_relatoria_descarga_de_otra_sentencia_no_se_devuelve_ni_se_guarda(cfg, monkeypatch):
     _red(monkeypatch, _pagina("T-892-11"))
     url = citas.url_relatoria("T", 200, 2022)
-    assert citas.texto_relatoria(url, cfg)
-    assert list((cfg.cache_path() / "relatoria").glob("*")) == []
+    assert citas.texto_relatoria(url, cfg) is None
+    assert not (cfg.cache_path() / "relatoria").exists()
 
 
 def test_texto_relatoria_descarga_soft_404_no_se_guarda(cfg, monkeypatch):
@@ -845,11 +845,12 @@ def test_consultar_relatoria_shell_desde_la_extension_es_no_publicada(cfg, monke
     assert not (cfg.cache_path() / "relatoria").exists()
 
 
-def test_consultar_relatoria_pagina_de_otra_sentencia_desde_la_extension_no_se_guarda(cfg, monkeypatch):
+def test_consultar_relatoria_pagina_de_otra_sentencia_desde_la_extension_es_inaccesible_y_no_se_guarda(cfg, monkeypatch):
     _red_bloqueada(monkeypatch)
     _extension(monkeypatch, Entrega("ok", _pagina("T-892-11")))
-    assert citas.consultar_relatoria(URL_T200, cfg).estado == "ok"
-    assert not (cfg.cache_path() / "relatoria" / "T-200-22.htm").exists()
+    r = citas.consultar_relatoria(URL_T200, cfg)
+    assert r == citas.Relatoria(None, "inaccesible", "la página recibida no es la providencia T-200/22", "rechazo", ajena=True)
+    assert not (cfg.cache_path() / "relatoria").exists()
 
 
 def test_consultar_relatoria_rechazo_de_la_relatoria_a_la_extension(cfg, monkeypatch):
@@ -1049,18 +1050,20 @@ def test_verificar_consulta_una_sola_vez_una_relatoria_inaccesible(cfg, monkeypa
     assert [r.relatoria for r in resultado] == ["inaccesible", "inaccesible"]
 
 
-def test_verificar_pagina_de_otra_sentencia(cfg):
+def test_verificar_pagina_de_otra_sentencia_queda_para_revisar_y_no_rechazada(cfg):
     _poner_pagina(cfg, "T-200-22.htm", _pagina("T-892-11"))
     (cv,) = _verificar(cfg, _p("T-200/22"))
-    assert cv.estado == "rechazada" and not cv.pagina_ok and cv.cobertura is None
-    assert "no corresponde" in cv.motivos[0]
+    assert cv.estado == "alerta" and cv.relatoria == "inaccesible" and not cv.pagina_ok and cv.cobertura is None
+    (motivo,) = cv.motivos
+    assert "no es la providencia T-200/22" in motivo and "bloqueo de un filtro de red" in motivo
+    assert "no indica que la sentencia no exista" in motivo and cv.url in motivo
 
 
-def test_verificar_pagina_sin_identificador(cfg):
+def test_verificar_pagina_sin_identificador_queda_para_revisar_y_no_rechazada(cfg):
     sin_id = _pagina("X", cuerpo=PARRAFO_HTML).replace(b"SENTENCIA X", b"DOCUMENTO").replace(b"> X <", b"> otra <")
     _poner_pagina(cfg, "T-200-22.htm", sin_id)
     (cv,) = _verificar(cfg, _p("T-200/22"))
-    assert cv.estado == "rechazada" and not cv.pagina_ok
+    assert cv.estado == "alerta" and cv.relatoria == "inaccesible" and not cv.pagina_ok
 
 
 def test_verificar_mp_declarado(cfg):

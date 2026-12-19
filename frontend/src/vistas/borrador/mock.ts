@@ -234,7 +234,7 @@ const pagina3: Bloque[] = [
     "modelo",
     "consideraciones",
     "El requisito de subsidiariedad exige verificar si el afectado dispone de otro mecanismo de defensa judicial idóneo y eficaz. La Corte ha sostenido que, en materia de salud, el mecanismo ante la Superintendencia Nacional de Salud no desplaza al juez de tutela cuando no resulta eficaz frente a las circunstancias particulares del caso (",
-    c("⟦CITA NO VERIFICADA: sentencia T-999 de 2019⟧", "c3"),
+    c("⟦FALTA: cita rechazada sentencia T-999 de 2019; sustitúyala por una cita que sí se verifique⟧", "c3"),
     ").",
   ),
   bloque("consideraciones-11", "encabezado", "modelo", "consideraciones", t("El mínimo vital", { negrita: true })),
@@ -972,7 +972,7 @@ const parrafosDe = (texto: string): string[] =>
 const fichasDe = (parrafos: string[]): string => (parrafos.join("\n").match(/⟦[^⟧]*⟧/g) ?? []).sort().join("|");
 
 const textoEditable = (bloque: Bloque): string =>
-  bloque.segmentos.map((s) => (s.cita_id ? `⟦cita ${s.cita_id} · ${s.texto.replace(/^⟦CITA NO VERIFICADA: sentencia |^sentencia |⟧$/g, "")}⟧` : s.texto)).join("");
+  bloque.segmentos.map((s) => (s.cita_id ? `⟦cita ${s.cita_id} · ${s.texto.replace(/^⟦FALTA: cita rechazada (?:sentencia )?|^sentencia |; sustitúyala[^⟧]*⟧$|⟧$/g, "")}⟧` : s.texto)).join("");
 
 /** Los nombres de abogados que marca el borrador simulado, con su id. */
 const NOMBRES_MARCADOS = new Map(

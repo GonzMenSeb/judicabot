@@ -6,7 +6,9 @@ import { gzipSync } from "node:zlib";
 const KB = 1024;
 const PRESUPUESTO = {
   "JS inicial": 60 * KB,
-  "chunk de ruta": 25 * KB,
+  // Subido de 25 a 26 KB: el chunk del borrador estaba en 24,99 KB y decir solo lo que se comprobó (la cita rechazada, la que
+  // se enlaza para comprobarla a mano y lo que Jev leyó) suma unos 50 bytes.
+  "chunk de ruta": 26 * KB,
   "CSS inicial": 15 * KB,
   // Suma del gzip de cada CSS por separado (incluidos los de chunks diferidos).
   // Subido de 25 a 40 KB al juntar la edición in situ y los abogados verificados.

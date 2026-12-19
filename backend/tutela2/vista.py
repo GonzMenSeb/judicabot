@@ -286,7 +286,7 @@ def cita_vista(cv, referencia: str) -> dict:
         "cobertura": cv.cobertura,
         "estado": ESTADOS_CITA[cv.estado],
         "detalle": "; ".join(cv.motivos) or None,
-        "url": cv.url if cv.estado == "ok" and cv.url else None,
+        "url": cv.url if cv.estado != "rechazada" and cv.url else None,
     }
 
 
