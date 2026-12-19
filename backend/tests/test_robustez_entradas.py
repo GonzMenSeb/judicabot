@@ -13,7 +13,7 @@ from test_ingest import P1, escribir, por_nombre
 from test_server import _entorno_intacto, _subir, api, cliente  # noqa: F401
 from test_server import caso as caso_servidor  # noqa: F401
 
-from tutela2 import almacenamiento, formato_global, ingest, preferencias, resumen_caso, server, termino
+from tutela2 import almacenamiento, contexto_documentos, formato_global, ingest, preferencias, resumen_caso, server, termino
 from tutela2 import api as api_real
 from tutela2.config import Config, Despacho
 from tutela2.models import normalizar_decision
@@ -220,6 +220,16 @@ def test_un_txt_en_utf_se_lee_completo_y_sin_aviso(tmp_path, contenido):
     paginas, alertas, ilegible = ingest._leer_documento(_txt(tmp_path, contenido), "1a-001")
     assert ilegible == "" and alertas == []
     assert paginas[0].texto == TEXTO
+
+
+@pytest.mark.parametrize("fin", ["\r\n", "\r"], ids=["CRLF", "CR"])
+@pytest.mark.parametrize("codificar", [lambda t: t.encode("utf-8"), lambda t: t.encode("utf-16"), lambda t: t.encode("cp1252")], ids=["utf-8", "utf-16", "ansi"])
+def test_un_txt_con_saltos_de_linea_de_windows_se_lee_con_saltos_normales(tmp_path, fin, codificar):
+    texto = f"Antecedentes del caso{fin}RESUELVE{fin}Primero. Se confirma la sentencia de primera instancia."
+    paginas, _, ilegible = ingest._leer_documento(_txt(tmp_path, codificar(texto)), "1a-004")
+    assert ilegible == "" and "\r" not in paginas[0].texto
+    assert paginas[0].texto.splitlines()[1] == "RESUELVE"
+    assert contexto_documentos._RESUELVE.search(paginas[0].texto)
 
 
 def test_un_txt_en_ansi_se_lee_como_windows_1252_y_avisa(tmp_path):

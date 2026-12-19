@@ -215,11 +215,7 @@ AVISO_ANSI = (
 )
 
 
-def _leer_txt(ruta: Path) -> tuple[str, str | None]:
-    """El texto de un .txt y, si hubo que adivinar su codificación, el aviso para quien lo revisa.
-
-    Lee UTF-8 (con o sin BOM) y UTF-16/32 con BOM; cualquier otra cosa se toma por Windows-1252, que es lo que guarda el Bloc de
-    notas «ANSI». Un archivo vacío o con firma de PDF, Word, imagen o comprimido (o con bytes nulos) no es texto."""
+def _decodificar_txt(ruta: Path) -> tuple[str, str | None]:
     crudo = ruta.read_bytes()
     if not crudo:
         raise ValueError("archivo vacío")
@@ -233,6 +229,16 @@ def _leer_txt(ruta: Path) -> tuple[str, str | None]:
         return crudo.decode("utf-8"), None
     except UnicodeDecodeError:
         return crudo.decode("cp1252", errors="replace"), AVISO_ANSI
+
+
+def _leer_txt(ruta: Path) -> tuple[str, str | None]:
+    """El texto de un .txt y, si hubo que adivinar su codificación, el aviso para quien lo revisa.
+
+    Lee UTF-8 (con o sin BOM) y UTF-16/32 con BOM; cualquier otra cosa se toma por Windows-1252, que es lo que guarda el Bloc de
+    notas «ANSI». Un archivo vacío o con firma de PDF, Word, imagen o comprimido (o con bytes nulos) no es texto. Los saltos de
+    línea de Windows (``\\r\\n``) y de Mac antiguo (``\\r``) pasan a ``\\n``, como hacía ``Path.read_text``."""
+    texto, aviso = _decodificar_txt(ruta)
+    return texto.replace("\r\n", "\n").replace("\r", "\n"), aviso
 
 
 def _textos(ruta: Path) -> list[str]:
