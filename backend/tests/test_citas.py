@@ -468,9 +468,61 @@ def test_verificar_motivo_especifico_del_parentesis_inventado(cfg):
     cita = "La subsidiariedad de la acción de tutela exige que el afectado (no) agote los mecanismos ordinarios"
     bien, mal = _verificar(cfg, _p("T-200/22", TEXTO_BASE), _p("T-200/22", cita, "c2"))
     assert bien.estado == "ok"
-    assert mal.estado == "rechazada" and mal.cobertura == 0.0
-    assert "no se localizó" in mal.motivos[0]
+    real = round(citas.puntaje_ngramas(cita, TEXTO_BASE + CONTRARIO), 4)
+    assert real >= cfg.cobertura_alerta
+    assert mal.estado == "rechazada" and mal.cobertura == real
+    assert f"{real:.0%} del texto citado aparece literalmente" in mal.motivos[0] and "no se localizó" not in mal.motivos[0]
     assert "El paréntesis «(no)» no aparece en ese punto de la fuente." in mal.motivos
+
+
+CITA_CON_INCISOS = (
+    "Esta hipótesis se presenta, cuando el juez constata (i) que la pretensión de la acción fue satisfecha "
+    "y (ii) que esta satisfacción surgió voluntariamente por parte de la accionada."
+)
+
+
+def test_medir_cobertura_separa_los_ngramas_del_rechazo_por_el_inciso():
+    fuente = "Antes. " + CITA_CON_INCISOS.replace("satisfecha", "cumplida") + " Después."
+    medida = citas.medir_cobertura(CITA_CON_INCISOS, fuente, 6)
+    assert medida.valor == 0.0 and citas.cobertura(CITA_CON_INCISOS, fuente, 6) == 0.0
+    assert medida.ngramas == citas.puntaje_ngramas(CITA_CON_INCISOS, fuente, 6) and 0.7 < medida.ngramas < 0.8
+    assert medida.causa == "parentesis"
+    assert medida.detalle == "El paréntesis «(ii)» no aparece en ese punto de la fuente."
+
+
+def test_medir_cobertura_sin_rechazo_la_cobertura_es_la_de_los_ngramas():
+    medida = citas.medir_cobertura(TEXTO_BASE, TEXTO_BASE, 6)
+    assert (medida.valor, medida.ngramas, medida.causa, medida.detalle) == (1.0, 1.0, None, None)
+    assert citas.medir_cobertura("", TEXTO_BASE) is None
+    inventada = " ".join(f"fantasia{i}" for i in range(40))
+    assert citas.medir_cobertura(inventada, TEXTO_BASE) == citas.MedidaCobertura(0.0, 0.0)
+
+
+def test_verificar_el_rechazo_por_inciso_dice_el_porcentaje_real_y_no_que_el_pasaje_no_se_localizo(cfg):
+    fuente = "Antes. " + CITA_CON_INCISOS.replace("satisfecha", "cumplida") + " Después."
+    _poner_pagina(cfg, "T-200-22.htm", _pagina("T-200-22", f"<p>{fuente}</p>"))
+    (cv,) = _verificar(cfg, _p("T-200/22", CITA_CON_INCISOS))
+    real = round(citas.puntaje_ngramas(CITA_CON_INCISOS, fuente, cfg.ngram), 4)
+    assert cv.estado == "rechazada" and cv.cobertura == real
+    assert cv.motivos[0].startswith(f"El {real:.0%} del texto citado aparece literalmente en la sentencia T-200/22")
+    assert "no se localizó" not in " ".join(cv.motivos) and "Solo el 0%" not in " ".join(cv.motivos)
+    assert cv.motivos[1] == "El paréntesis «(ii)» no aparece en ese punto de la fuente."
+    assert cv.motivos[-1].startswith(citas.PREFIJO_REGLA)
+
+
+def test_verificar_el_inciso_inventado_en_un_texto_inventado_sigue_diciendo_que_no_se_localizo(cfg):
+    _poner_pagina(cfg, "T-200-22.htm", _pagina("T-200-22", f"<p>{TEXTO_BASE}</p>"))
+    inventada = " ".join(f"fantasia{i}" for i in range(20)) + " (ii) " + " ".join(f"quimera{i}" for i in range(20))
+    (cv,) = _verificar(cfg, _p("T-200/22", inventada))
+    assert cv.estado == "rechazada" and cv.cobertura == 0.0
+    assert cv.motivos[0].startswith("Solo el 0% del texto citado aparece literalmente") and "no se localizó" in cv.motivos[0]
+
+
+def test_verificar_el_mismo_cambio_de_una_palabra_lejos_de_un_inciso_sigue_siendo_una_alerta_por_cobertura(cfg):
+    fuente = TEXTO_BASE.replace("no resulten idóneos", "no resulten aptos")
+    _poner_pagina(cfg, "T-200-22.htm", _pagina("T-200-22", f"<p>{fuente}</p>"))
+    (cv,) = _verificar(cfg, _p("T-200/22", TEXTO_BASE))
+    assert cv.estado == "alerta" and "Solo el" in cv.motivos[0]
 
 
 def test_cobertura_nota_pegada_a_texto_inventado_no_se_acepta():
@@ -1431,9 +1483,11 @@ def test_motivo_agregados_nombra_las_palabras():
 def test_verificar_polaridad_agregada_se_bloquea_con_motivo(cfg):
     cuerpo = f"<p>{FUENTE_AGREGADOS}</p>"
     _poner_pagina(cfg, "T-200-22.htm", _pagina("T-200-22", cuerpo))
-    (cv,) = _verificar(cfg, _p("T-200/22", _con(CITA_AGREGADOS, "no", "debe garantizar")))
-    assert cv.estado != "ok" and cv.cobertura == 0.0
+    cita = _con(CITA_AGREGADOS, "no", "debe garantizar")
+    (cv,) = _verificar(cfg, _p("T-200/22", cita))
+    assert cv.estado == "rechazada" and cv.cobertura == round(citas.puntaje_ngramas(cita, FUENTE_AGREGADOS), 4)
     assert "La cita agrega «no», que no está en la fuente." in cv.motivos
+    assert "no se localizó" not in cv.motivos[0]
 
 
 def test_verificar_palabra_neutra_agregada_es_alerta_con_motivo(cfg):
@@ -1554,8 +1608,9 @@ def test_verificar_polaridad_omitida_se_bloquea_con_motivo(cfg):
     _poner_pagina(cfg, "T-200-22.htm", _pagina("T-200-22", f"<p>{FUENTE_OMISION}</p>"))
     mutilada = CITA_OMISION.replace(" no procede", " procede", 1)
     (cv,) = _verificar(cfg, _p("T-200/22", mutilada))
-    assert cv.estado != "ok" and cv.cobertura == 0.0
+    assert cv.estado == "rechazada" and cv.cobertura == round(citas.puntaje_ngramas(mutilada, FUENTE_OMISION), 4)
     assert "La cita omite «no», que sí está en la fuente." in cv.motivos
+    assert "no se localizó" not in cv.motivos[0]
 
 
 def test_verificar_pasaje_inventado_no_lista_agregados(cfg):
@@ -2376,7 +2431,8 @@ S_NEGATIVA = (
 def test_inversion_de_polaridad_con_cobertura_cero_recibe_el_pasaje(cfg):
     invertida = S_NEGATIVA.replace("irremediable no se configura", "irremediable se configura", 1)
     cv = _verificar_cercana(cfg, invertida, f"<p>{S_NEGATIVA}</p>")
-    assert cv.estado == "rechazada" and cv.cobertura == 0.0
+    assert citas.cobertura(invertida, S_NEGATIVA) == 0.0
+    assert cv.estado == "rechazada" and cv.cobertura == round(citas.puntaje_ngramas(invertida, S_NEGATIVA), 4)
     assert cv.pasaje_cercano == S_NEGATIVA
     assert _ida_y_vuelta(cfg, cv).estado == "ok"
 

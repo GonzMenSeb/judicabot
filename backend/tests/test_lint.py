@@ -200,7 +200,7 @@ def test_datos_ajenos_presentes_en_documentos(ing, texto):
         ("Radicado 05001310900320230099900.", "radicado 05001310900320230099900"),
         ("Con cédula 9876543 del accionante.", "9876543"),
         ("NIT 800.111.222-3 de la entidad.", "800111222"),
-        ("Por un valor de $9.900.000.", "9900000"),
+        ("Por un valor de $9.900.000.", "$9.900.000"),
         ("Se profirió el 15/03/2026.", "15/03/2026"),
         ("Se profirió el 15 de marzo de 2026.", "15/03/2026"),
         ("Se profirió el 2026-12-25.", "25/12/2026"),
@@ -227,7 +227,7 @@ def test_fechas_y_montos_solo_en_letras_presentes_en_documentos(ing, texto):
     "texto,fragmento",
     [
         ("Ocurrió el veintidós de marzo de dos mil diecinueve.", "22/03/2019"),
-        ("Debe cuarenta y siete millones de pesos.", "47000000"),
+        ("Debe cuarenta y siete millones de pesos.", "$47.000.000"),
         ("Debe cuarenta y siete millones de pesos el treinta de febrero de dos mil veinticinco.", "30/02/2025"),
     ],
 )
