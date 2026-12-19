@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import codecs
 import hashlib
 import logging
 import os
@@ -48,6 +49,7 @@ log = logging.getLogger("tutela2")
 
 MIN_CHARS_PAGINA = 30
 OCR_DPI = 300
+MAX_PIXELES_OCR = 100_000_000
 OCR_TIMEOUT_PAGINA_S = 120.0
 OCR_TIMEOUT_EXPEDIENTE_S = 1800.0
 EXTENSIONES = {".pdf", ".docx", ".txt"}
@@ -202,13 +204,50 @@ def _textos_docx(ruta: Path) -> list[str]:
     return ["\n".join(lineas)]
 
 
+class NoEsTexto(Exception):
+    """Un archivo con extensión .txt que en realidad es binario (un PDF, un Word, una imagen) o trae bytes nulos."""
+
+
+_FIRMAS_BINARIAS = (b"%PDF-", b"PK\x03\x04", b"\xd0\xcf\x11\xe0", b"\x89PNG", b"\xff\xd8\xff", b"GIF8", b"Rar!", b"7z\xbc\xaf")
+AVISO_ANSI = (
+    "no está en UTF-8: se leyó como Windows-1252 (ANSI). Revise que las tildes y la «ñ» salgan bien en la evidencia; "
+    "si no, guárdelo como UTF-8 (o conviértalo a PDF) y cree el caso de nuevo."
+)
+
+
+def _decodificar_txt(ruta: Path) -> tuple[str, str | None]:
+    crudo = ruta.read_bytes()
+    if not crudo:
+        raise ValueError("archivo vacío")
+    if crudo.startswith((codecs.BOM_UTF32_LE, codecs.BOM_UTF32_BE)):
+        return crudo.decode("utf-32", errors="replace"), None
+    if crudo.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return crudo.decode("utf-16", errors="replace"), None
+    if crudo.startswith(_FIRMAS_BINARIAS) or b"\x00" in crudo:
+        raise NoEsTexto(ruta.name)
+    try:
+        return crudo.decode("utf-8"), None
+    except UnicodeDecodeError:
+        return crudo.decode("cp1252", errors="replace"), AVISO_ANSI
+
+
+def _leer_txt(ruta: Path) -> tuple[str, str | None]:
+    """El texto de un .txt y, si hubo que adivinar su codificación, el aviso para quien lo revisa.
+
+    Lee UTF-8 (con o sin BOM) y UTF-16/32 con BOM; cualquier otra cosa se toma por Windows-1252, que es lo que guarda el Bloc de
+    notas «ANSI». Un archivo vacío o con firma de PDF, Word, imagen o comprimido (o con bytes nulos) no es texto. Los saltos de
+    línea de Windows (``\\r\\n``) y de Mac antiguo (``\\r``) pasan a ``\\n``, como hacía ``Path.read_text``."""
+    texto, aviso = _decodificar_txt(ruta)
+    return texto.replace("\r\n", "\n").replace("\r", "\n"), aviso
+
+
 def _textos(ruta: Path) -> list[str]:
     ext = ruta.suffix.lower()
     if ext == ".pdf":
         return _textos_pdf(ruta)
     if ext == ".docx":
         return _textos_docx(ruta)
-    return _partir(ruta.read_text(encoding="utf-8", errors="replace"))
+    return _partir(_leer_txt(ruta)[0])
 
 
 def _ocr_disponible() -> bool:
@@ -259,11 +298,19 @@ class _PdfOcr:
                 pdf.close()
 
 
+def _escala_ocr(ancho_pt: float, alto_pt: float) -> float:
+    """Escala de render para el OCR: la de OCR_DPI, o menor si la imagen pasaría de MAX_PIXELES_OCR (una A1 a 300 dpi son 70 millones)."""
+    escala = OCR_DPI / 72
+    area = ancho_pt * alto_pt * escala * escala
+    return escala if area <= MAX_PIXELES_OCR else escala * (MAX_PIXELES_OCR / area) ** 0.5
+
+
 def _renderizar(pdf, n: int):
     with _PDFIUM:
         pagina = pdf[n - 1]
         try:
-            return pagina.render(scale=OCR_DPI / 72).to_pil()
+            ancho, alto = pagina.get_size()
+            return pagina.render(scale=_escala_ocr(ancho, alto)).to_pil()
         finally:
             pagina.close()
 
@@ -339,6 +386,11 @@ def _causa_de_lectura(ruta: Path, e: Exception) -> tuple[str, str]:
             "no es un documento de Word válido o está dañado",
             "Ábralo en Word y guárdelo de nuevo como .docx o PDF, o pida otra copia, y cree el caso de nuevo.",
         )
+    if isinstance(e, NoEsTexto):
+        return (
+            "no es un archivo de texto (parece un PDF, un Word, una imagen o un comprimido con la extensión .txt)",
+            "Ábralo con su programa, guárdelo como PDF (o como texto en UTF-8) y cree el caso de nuevo.",
+        )
     return "no se pudo abrir el archivo", "Compruebe que se abre en su equipo o pida otra copia, y cree el caso de nuevo."
 
 
@@ -346,7 +398,13 @@ def _leer_documento(ruta: Path, doc_id: str) -> tuple[list[Pagina], list[str], s
     """(páginas, alertas, por qué no se pudo abrir el archivo; vacío si se abrió)."""
     alertas: list[str] = []
     try:
-        textos = _textos(ruta)
+        if ruta.suffix.lower() == ".txt":
+            texto, aviso = _leer_txt(ruta)
+            textos = _partir(texto)
+            if aviso:
+                alertas.append(f"{doc_id} {ruta.name}: {aviso}")
+        else:
+            textos = _textos(ruta)
     except Exception as e:
         log.warning("No se pudo leer %s: %s", ruta, e)
         causa, accion = _causa_de_lectura(ruta, e)

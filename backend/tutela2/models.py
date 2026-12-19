@@ -616,7 +616,7 @@ def _colapsar_en(items: Any, clave: str) -> Any:
 def normalizar_decision(d: Any) -> Any:
     if not isinstance(d, dict):
         return d
-    salida = dict(d)
+    salida = limpiar_control(d)
     for campo in ("eje", "instruccion"):
         if campo in salida:
             salida[campo] = colapsar_texto(salida[campo])
