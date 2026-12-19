@@ -18,8 +18,10 @@ test("fallo: marca pendientes y conserva las descargas cuando se daña la vista"
   await expect(visor.locator("mark.falta").filter({ hasText: /⟦FALTA: NOMBRE DEL JUEZ⟧/i })).toBeVisible();
   const avisos = page.getByRole("region", { name: "Antes de firmar" });
   await expect(avisos).toContainText(/datos? por completar/);
-  await avisos.locator("li").filter({ hasText: /datos? por completar/ }).locator("summary").click();
-  await expect(avisos.getByText(/⟦FALTA: NOMBRE DEL JUEZ⟧/i)).toBeVisible();
+  await expect(avisos).toContainText("Hay 1 dato por completar en 1 documento (Declaración de uso de IA).");
+  await avisos.locator("li").filter({ hasText: /El fallo tiene \d+ datos? por completar/ }).locator("summary").click();
+  await expect(avisos.getByText("⟦FALTA: NOMBRE DEL JUEZ⟧", { exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Descargar Declaración de uso de IA (1 dato por completar)" })).toBeVisible();
   await capturar(page, "fallo-pendientes", avisos);
 
   const enlace = page.getByRole("link", { name: "Descargar fallo" });

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from tutela2 import formulas as f
@@ -684,3 +686,69 @@ def test_persona_formatea_identificacion():
 def test_formatear_cedulas_idempotente():
     t = "C.C. No. 1000000001, cédula 12345678 y CC 900123456-1"
     assert f.formatear_cedulas(f.formatear_cedulas(t)) == f.formatear_cedulas(t)
+
+# Lo que el juez escribe en el destinatario, con la «a» que ya trae o sin ella, y cómo debe salir tras «ORDENAR/PREVENIR/ADVERTIR …».
+DESTINATARIOS = [
+    ("la EPS X", "a la EPS X"),
+    ("el Banco X", "al Banco X"),
+    ("los Bancos", "a los Bancos"),
+    ("las entidades", "a las entidades"),
+    ("a la EPS X", "a la EPS X"),
+    ("al Banco X", "al Banco X"),
+    ("a los Bancos", "a los Bancos"),
+    ("a las entidades", "a las entidades"),
+    ("a el Banco X", "al Banco X"),
+    ("A LA EPS X", "a LA EPS X"),
+    ("AL BANCO X", "al BANCO X"),
+    ("  a la EPS X  ", "a la EPS X"),
+    ("EPS X", "a EPS X"),
+    ("Juan Pérez", "a Juan Pérez"),
+    ("Alcaldía de Medellín", "a Alcaldía de Medellín"),
+    ("Aliados S.A.S.", "a Aliados S.A.S."),
+]
+PREPOSICION_REPETIDA = re.compile(r"\b(a|al)\s+(a|al)\b", re.IGNORECASE)
+
+
+@pytest.mark.parametrize("escrito, esperado", DESTINATARIOS)
+@pytest.mark.parametrize("verbo, resto", [("ORDENAR", " a través de"), ("PREVENIR", " para que"), ("ADVERTIR", " que")])
+def test_orden_no_repite_la_preposicion_del_destinatario(verbo, resto, escrito, esperado):
+    texto = f._orden(0, Orden(verbo=verbo, destinatario=escrito, conducta="cumpla lo ordenado")).texto
+    assert texto.startswith(f"{verbo} {esperado}{resto if verbo == 'ORDENAR' else ' '}"), texto
+    assert not PREPOSICION_REPETIDA.search(texto)
+
+
+@pytest.mark.parametrize("escrito, esperado", DESTINATARIOS)
+def test_prevenir_y_desvincular_no_repiten_la_preposicion_del_destinatario(escrito, esperado):
+    ns = por_clave(f.numerales(dec(prevenir=[escrito, "la ADRES"], desvincular=[escrito, "la ADRES"]), md()))
+    assert ns["prevenir"].texto.startswith(f"PREVENIR {esperado} y a la ADRES para que"), ns["prevenir"].texto
+    assert f"tutela {esperado} y a la ADRES, por las" in ns["desvincular"].texto, ns["desvincular"].texto
+    assert not PREPOSICION_REPETIDA.search(ns["prevenir"].texto + ns["desvincular"].texto)
+
+
+@pytest.mark.parametrize(
+    "escrito, en_negrita",
+    [("la EPS X", "EPS X"), ("a la EPS X", "EPS X"), ("el Banco X", "Banco X"), ("a el Banco X", "Banco X"), ("al Banco X", "Banco X")],
+)
+def test_las_negritas_de_la_orden_no_incluyen_la_preposicion_escrita(escrito, en_negrita):
+    orden = f._orden(0, Orden(destinatario=escrito, conducta="cumpla"))
+    assert orden.negritas == ["ORDENAR", en_negrita]
+    assert en_negrita in orden.texto
+
+
+@pytest.mark.parametrize(
+    "escrito, esperado",
+    [
+        ("el funcionario X", "del funcionario X"),
+        ("la funcionaria X", "de la funcionaria X"),
+        ("del funcionario X", "del funcionario X"),
+        ("de el funcionario X", "del funcionario X"),
+        ("de la funcionaria X", "de la funcionaria X"),
+        ("de los funcionarios", "de los funcionarios"),
+        ("Juan Pérez", "de Juan Pérez"),
+        ("De la Hoz Pérez", "de De la Hoz Pérez"),
+    ],
+)
+def test_compulsa_no_repite_el_de_de_respecto_de(escrito, esperado):
+    c = Compulsa(respecto_de=escrito)
+    assert f" respecto {esperado}, conforme a lo" in por_clave(f.numerales(dec(compulsa=c), md()))["compulsa"].texto
+    assert f"descritas respecto {esperado}." in f.cierre_otras_determinaciones(c)

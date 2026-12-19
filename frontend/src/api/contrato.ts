@@ -151,6 +151,14 @@ export interface CasoRestaurado {
   id: string;
 }
 
+export interface SalidasRespuesta {
+  archivos: string[];
+  /** Por cada .docx generado con marcadores `⟦FALTA: …⟧` (ruta dentro de `salidas/`), esos marcadores. */
+  pendientes: { [key: string]: string[] };
+  /** Los .docx que no se pudieron abrir para buscar marcadores: no se sabe si tienen datos sin completar. */
+  sin_revisar: string[];
+}
+
 export type TipoCampo = "texto" | "texto_largo" | "lista";
 
 export interface CampoFormato {

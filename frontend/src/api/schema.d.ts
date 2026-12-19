@@ -1858,6 +1858,26 @@ export interface components {
              */
             solo_agregados: boolean;
         };
+        /**
+         * SalidasRespuesta
+         * @description GET /api/casos/{id}/salidas: los archivos generados y qué documentos .docx traen datos sin completar.
+         */
+        SalidasRespuesta: {
+            /** Archivos */
+            archivos: string[];
+            /**
+             * Pendientes
+             * @description Por cada .docx generado con marcadores ⟦FALTA: …⟧ (ruta dentro de salidas/), esos marcadores. No incluye el informe de verificación ni los borradores de trabajo, que los citan o no se firman.
+             */
+            pendientes: {
+                [key: string]: string[];
+            };
+            /**
+             * Sin Revisar
+             * @description Los .docx generados que no se pudieron abrir para buscar marcadores: no se sabe si tienen datos sin completar.
+             */
+            sin_revisar: string[];
+        };
         /** Segmento */
         Segmento: {
             /** Apoderado Id */
@@ -3263,9 +3283,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: string[];
-                    };
+                    "application/json": components["schemas"]["SalidasRespuesta"];
                 };
             };
             /** @description Validation Error */

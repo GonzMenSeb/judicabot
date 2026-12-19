@@ -1,5 +1,6 @@
 import { useState } from "preact/hooks";
 import { descargarArchivo, ErrorApi } from "../../api";
+import { plural } from "../../estado";
 import { Aviso, Boton, Chip } from "../../ui";
 import type { TonoChip } from "../../ui";
 import { faltanSalidas, nombreArchivo, urlSalida, urlZip } from "./datos";
@@ -118,7 +119,7 @@ export function Descargas({ caso, principal, grupos, avisos, estado, requiereRev
                   {a.texto}
                   {a.detalle && (
                     <details class="detalle-avisos">
-                      <summary>Ver las alertas</summary>
+                      <summary>{a.clave === "alertas" ? "Ver las alertas" : "Ver los datos por completar"}</summary>
                       <ul>
                         {a.detalle.map((d, i) => (
                           <li key={i}>{d}</li>
@@ -159,12 +160,17 @@ export function Descargas({ caso, principal, grupos, avisos, estado, requiereRev
                 <div class="otro" key={salida.ruta}>
                   <span>
                     {salida.nombre}
+                    {salida.faltas.length > 0 && (
+                      <Chip tono="alerta" title={salida.faltas.join(" · ")}>
+                        {plural(salida.faltas.length, "dato")} por completar
+                      </Chip>
+                    )}
                     <small>{salida.archivo}</small>
                   </span>
                   <Boton
                     href={urlSalida(caso, salida.ruta)}
                     download={salida.archivo}
-                    aria-label={`Descargar ${salida.nombre}`}
+                    aria-label={salida.faltas.length > 0 ? `Descargar ${salida.nombre} (${plural(salida.faltas.length, "dato")} por completar)` : `Descargar ${salida.nombre}`}
                     onClick={bajar(urlSalida(caso, salida.ruta), salida.archivo)}
                   >
                     Descargar

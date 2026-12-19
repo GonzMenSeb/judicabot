@@ -34,7 +34,17 @@ type Carga =
   | { fase: "cargando" }
   | { fase: "no_existe" }
   | { fase: "error"; mensaje: string }
-  | { fase: "listo"; vista: Vista | null; sinVista: SinVista | null; archivos: string[]; estado: EstadoCaso | null; info: InfoCaso | null; limite: EtapaPaso };
+  | {
+      fase: "listo";
+      vista: Vista | null;
+      sinVista: SinVista | null;
+      archivos: string[];
+      pendientes: Record<string, string[]> | null;
+      sinRevisar: string[];
+      estado: EstadoCaso | null;
+      info: InfoCaso | null;
+      limite: EtapaPaso;
+    };
 
 const VISTA_ILEGIBLE = "La vista previa del fallo tiene una forma que esta pantalla no puede dibujar.";
 
@@ -98,6 +108,8 @@ function useFallo(caso: string) {
       vista: vista.ok && !sinVista ? vista.valor : null,
       sinVista,
       archivos,
+      pendientes: salidas.ok ? (salidas.valor.pendientes ?? null) : null,
+      sinRevisar: salidas.ok ? (salidas.valor.sin_revisar ?? []) : [],
       estado: estadoCaso,
       info: infoDe(resumen.ok ? resumen.valor : null, caso, estadoCaso),
       limite: limiteCaso(resumen.ok ? resumen.valor : null, estadoCaso),
@@ -207,8 +219,16 @@ function FalloCaso({ caso }: { caso: string }) {
   const citas = vista ? citasDeVista(vista) : estado?.resumen?.citas ? citasDeEstado(estado.resumen.citas) : null;
   const reglas = estado?.estado === "terminado" ? estado.resumen?.reglas_sin_cumplir : undefined;
   const gruposReglas = gruposDeReglas(reglas);
-  const avisos = calcularAvisos({ citas, alertas: estado?.resumen?.alertas, reglas, archivos, faltas: vista ? faltasDeVista(vista) : null });
-  const grupos = agruparSalidas(archivos, principal);
+  const avisos = calcularAvisos({
+    citas,
+    alertas: estado?.resumen?.alertas,
+    reglas,
+    archivos,
+    faltas: vista ? faltasDeVista(vista) : null,
+    pendientes: carga.pendientes,
+    sinRevisar: carga.sinRevisar,
+  });
+  const grupos = agruparSalidas(archivos, principal, carga.pendientes);
   const onRegenerar = estado?.estado === "terminado" && !estado.job_activo ? () => setRegenerando(true) : undefined;
 
   return (

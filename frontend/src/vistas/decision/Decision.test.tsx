@@ -734,6 +734,18 @@ const abrirDialogo = async () => {
   return within(titulo.closest("dialog") as HTMLElement);
 };
 
+describe("Decisión: confirmar el envío", () => {
+  it("al abrir «¿Enviar la decisión?» el foco queda en «Revisar», no en la acción que no se puede deshacer", async () => {
+    servidor();
+    await montar();
+    elegir("Confirmar");
+    escribir("Por qué, en pocas líneas", "Se confirma.");
+    const dialogo = await abrirDialogo();
+    await waitFor(() => expect(document.activeElement).toBe(dialogo.getByRole("button", { name: "Revisar" })));
+    expect(document.activeElement).not.toBe(dialogo.getByRole("button", { name: "Enviar decisión" }));
+  });
+});
+
 describe("Decisión: versión del borrador", () => {
   const enviar = () => screen.getByRole("button", { name: "Enviar decisión y redactar" }) as HTMLButtonElement;
   const estadoCon = (cambios: Partial<PayloadDecision>) => ({

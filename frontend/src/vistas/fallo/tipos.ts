@@ -1,4 +1,6 @@
-import type { CasoResumen, EstadoCasoApi, ProveedorCaso } from "../../api/contrato";
+import type { CasoResumen, EstadoCasoApi, ProveedorCaso, SalidasRespuesta } from "../../api/contrato";
+
+export type { SalidasRespuesta };
 import type { ReglasSinCumplir } from "../reglas";
 
 export type Alertas = Record<string, string[]> | string[] | null | undefined;
@@ -39,10 +41,6 @@ export interface EstadoCaso {
   salidas_incompletas?: boolean;
 }
 
-export interface SalidasRespuesta {
-  archivos: string[];
-}
-
 export interface CitaResumen {
   fuente: string;
   estado: "verificada" | "revisar" | "rechazada";
@@ -52,6 +50,8 @@ export interface Salida {
   ruta: string;
   archivo: string;
   nombre: string;
+  /** Los marcadores `⟦FALTA: …⟧` que trae este .docx. */
+  faltas: readonly string[];
 }
 
 export interface GrupoSalidas {

@@ -57,7 +57,7 @@ const ESTADO: EstadoCaso = {
 const RESUMEN = { id: "caso-1", nombre: "Quintero c. EPS", radicado: "05001408800920260041200", juzgado_a_quo: "Juzgado 9 Penal Municipal", etapa: 4 };
 
 function responder(parcial: { vista?: unknown; salidas?: unknown; estado?: unknown; resumen?: unknown } = {}) {
-  const respuestas = { vista: VISTA, salidas: { archivos: ARCHIVOS }, estado: ESTADO, resumen: RESUMEN, ...parcial };
+  const respuestas = { vista: VISTA, salidas: { archivos: ARCHIVOS, pendientes: {}, sin_revisar: [] }, estado: ESTADO, resumen: RESUMEN, ...parcial };
   get.mockImplementation((ruta: string) => {
     const clave = ruta.endsWith("/vista/fallo") ? "vista" : ruta.endsWith("/salidas") ? "salidas" : ruta.endsWith("/estado") ? "estado" : ruta.endsWith("/resumen") ? "resumen" : null;
     if (!clave) return Promise.reject(new ErrorApi(404, "sin ruta", "sin ruta"));
@@ -337,6 +337,85 @@ describe("Fallo: datos por completar", () => {
     render(<Fallo caso="caso-1" />);
     await screen.findByRole("heading", { name: "Vista previa del fallo" });
     expect(screen.queryByText(/por completar/)).toBeNull();
+  });
+
+  describe("en los demás documentos", () => {
+    const AUTO = `${P}/002AutoAsumeSegunda1.docx`;
+    const ARCHIVOS_CON_AUTO = [...ARCHIVOS, AUTO, "borradores_correo/NotificacionFalloPartes.docx"];
+
+    const salidas = (extra: Record<string, unknown> = {}) => ({
+      archivos: ARCHIVOS_CON_AUTO,
+      pendientes: {
+        [AUTO]: ["⟦FALTA: fecha de reparto⟧", "⟦FALTA: fecha⟧"],
+        "borradores_correo/NotificacionFalloPartes.docx": ["⟦FALTA: destinatarios⟧"],
+      },
+      sin_revisar: [],
+      ...extra,
+    });
+
+    it("«Antes de firmar» cuenta los datos por completar de los demás .docx, los nombra y los lista", async () => {
+      responder({ salidas: salidas() });
+      render(<Fallo caso="caso-1" />);
+      const aside = await screen.findByRole("complementary", { name: "Descargas" });
+      expect(
+        within(aside).getByText(/Hay 3 datos por completar en 2 documentos \(Auto que asume el conocimiento, Notificación del fallo a las partes\)\. Están marcados como ⟦FALTA: …⟧ en cada \.docx; complételos antes de firmar o enviar\./),
+      ).toBeTruthy();
+      const aviso = within(aside).getByText(/Hay 3 datos por completar/).closest("li") as HTMLElement;
+      expect(within(aviso).getByText("Ver los datos por completar")).toBeTruthy();
+      expect(Array.from(aviso.querySelectorAll(".detalle-avisos li")).map((li) => li.textContent)).toEqual([
+        "Auto que asume el conocimiento: ⟦FALTA: fecha de reparto⟧",
+        "Auto que asume el conocimiento: ⟦FALTA: fecha⟧",
+        "Notificación del fallo a las partes: ⟦FALTA: destinatarios⟧",
+      ]);
+    });
+
+    it("marca en cada fila de descarga el documento que trae datos por completar", async () => {
+      responder({ salidas: salidas() });
+      render(<Fallo caso="caso-1" />);
+      const aside = await screen.findByRole("complementary", { name: "Descargas" });
+      const enlace = within(aside).getByRole("link", { name: "Descargar Auto que asume el conocimiento (2 datos por completar)" });
+      const fila = enlace.closest(".otro") as HTMLElement;
+      expect(within(fila).getByText("2 datos por completar").getAttribute("title")).toBe("⟦FALTA: fecha de reparto⟧ · ⟦FALTA: fecha⟧");
+      expect(within(aside).getByRole("link", { name: "Descargar Notificación del fallo a las partes (1 dato por completar)" })).toBeTruthy();
+      const limpio = within(aside).getByRole("link", { name: "Descargar Oficio a la Corte Constitucional" });
+      expect(within(limpio.closest(".otro") as HTMLElement).queryByText(/por completar/)).toBeNull();
+    });
+
+    it("no repite en este aviso los marcadores del propio fallo, que ya salen de su vista previa", async () => {
+      const fallo = ARCHIVOS.find((r) => /FalloSegunda/.test(r)) as string;
+      responder({ vista: vistaConFaltas(), salidas: salidas({ pendientes: { [fallo]: [FALTA_IMPUGNANTE] } }) });
+      render(<Fallo caso="caso-1" />);
+      const aside = await screen.findByRole("complementary", { name: "Descargas" });
+      expect(within(aside).getByText(/El fallo tiene 3 datos por completar/)).toBeTruthy();
+      expect(within(aside).queryByText(/en \d+ documentos?/)).toBeNull();
+    });
+
+    it("con marcadores solo en el fallo, o ninguno, no avisa de otros documentos", async () => {
+      responder({ salidas: salidas({ pendientes: {} }) });
+      render(<Fallo caso="caso-1" />);
+      await screen.findByRole("heading", { name: "Vista previa del fallo" });
+      expect(screen.queryByText(/por completar/)).toBeNull();
+    });
+
+    it("dice qué documentos no se pudieron revisar y no los da por limpios", async () => {
+      responder({ salidas: salidas({ pendientes: {}, sin_revisar: [AUTO] }) });
+      render(<Fallo caso="caso-1" />);
+      expect(
+        await screen.findByText(/No se pudo comprobar si este documento tiene datos por completar \(Auto que asume el conocimiento\)\. Ábralo en Word y busque los marcadores ⟦FALTA …⟧ antes de firmar o enviar\./),
+      ).toBeTruthy();
+    });
+
+    it("si no se pudo consultar la lista de archivos o el servidor no informa los pendientes, lo dice en vez de callar", async () => {
+      const aviso = /No se pudo comprobar si los demás documentos tienen datos por completar/;
+      responder({ salidas: new ErrorApi(502, "Error 502", "Error 502") });
+      const primera = render(<Fallo caso="caso-1" />);
+      expect(await screen.findByText(aviso)).toBeTruthy();
+      primera.unmount();
+
+      responder({ salidas: { archivos: ARCHIVOS } });
+      render(<Fallo caso="caso-1" />);
+      expect(await screen.findByText(aviso)).toBeTruthy();
+    });
   });
 
   it("sin vista previa recuerda buscar los marcadores en el .docx, porque no puede listarlos", async () => {
