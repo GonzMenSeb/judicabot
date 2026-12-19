@@ -529,7 +529,11 @@ def revisar(caso_dir: str | Path, roles: dict[str, str] | None = None, auto: dic
             almacenamiento.escribir_atomico(caso_dir / "caso.json", ing.model_dump_json(indent=2))
         return _respuesta_revision(caso_dir, ing, cfg)
     except Exception as e:
-        return _fallo(caso_dir, e)
+        respuesta = _fallo(caso_dir, e)
+        if not isinstance(e, ArchivoIlegible) and not respuesta.get("historial_perdido"):
+            # Un fallo inesperado no es «el caso ya se inició»: la ruta lo distingue por este código y no lo responde como 409.
+            respuesta["codigo_http"] = almacenamiento.codigo_http(e) or 500
+        return respuesta
 
 
 @resumen_caso.tras_transicion

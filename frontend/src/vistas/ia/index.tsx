@@ -1,8 +1,8 @@
 import { useEffect, useId, useRef, useState } from "preact/hooks";
-import { api, esAbortado } from "../../api";
+import { api, esAbortado, mensajeDeError } from "../../api";
 import type { ModoJev, PreferenciasIa, Proveedor, RazonamientoGemini } from "../../api/contrato";
 import { cargarEstadoServidor, claveDe, DATOS_PROVEEDOR, mostrarToast, nombreModelo, porcentaje } from "../../estado";
-import { Aviso, Boton, Cargando } from "../../ui";
+import { Aviso, Boton, Cargando, DialogoSalida } from "../../ui";
 import { DATOS_CLAVE, DialogoClave } from "./DialogoClave";
 import type { TipoClave } from "./DialogoClave";
 import {
@@ -24,6 +24,7 @@ import {
 } from "./formulario";
 import type { CampoForm, ErroresForm, Formulario } from "./formulario";
 import { opcionesModelo, OPCIONES_JEV } from "./modelos";
+import { useGuardiaSalida } from "../formato/guardia";
 import { Origen } from "./Origen";
 import { Tarjetas } from "./Tarjetas";
 import "./estilos.css";
@@ -94,11 +95,14 @@ export default function InteligenciaArtificial() {
         setForm(aFormulario(datos));
       },
       (err: unknown) => {
-        if (!esAbortado(err)) setErrorCarga(leerErrorServidor(err, "No se pudo conectar con el servidor.").generales.join(" "));
+        if (!esAbortado(err)) setErrorCarga(mensajeDeError(err, "No se pudieron cargar las preferencias. Recargue la página e intente de nuevo."));
       },
     );
     return () => controlador.abort();
   }, [intento]);
+
+  const cambios = base !== null && form !== null && !igual(form, aFormulario(base));
+  const guardia = useGuardiaSalida(cambios);
 
   const enfocarInvalido = () => {
     setTimeout(() => raiz.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus(), 0);
@@ -182,7 +186,6 @@ export default function InteligenciaArtificial() {
   }
 
   const errores: ErroresForm = { ...(intentado ? validar(form, base) : {}), ...errServidor };
-  const cambios = !igual(form, aFormulario(base));
   const encendido = form.modo !== "apagado";
   const sinModelos = base.modelos.length === 0;
   const modeloNoPermitido = !base.modelos.includes(base.modelo);
@@ -488,6 +491,11 @@ export default function InteligenciaArtificial() {
           </Boton>
         </div>
       </form>
+      {guardia.destino !== null && (
+        <DialogoSalida abierto onQuedarse={guardia.quedarse} onSalir={guardia.salir}>
+          <p>Si sale ahora, pierde los cambios que hizo en las preferencias de Inteligencia artificial (proveedor, modelo o modo de Jev): no se aplicaron.</p>
+        </DialogoSalida>
+      )}
       <DialogoClave
         tipo={claveAbierta}
         existente={claveAbierta === "jev" ? base.jev_key : claveAbierta === "gemini" ? base.gemini_key : base.api_key}

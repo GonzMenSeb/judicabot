@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { api, comprobarSesion, descargarArchivo, ErrorApi, esCasoNoEncontrado, esSesionVencida, MENSAJE_RED, MENSAJE_RESPUESTA, mensajeServidor } from "./cliente";
+import { api, comprobarSesion, descargarArchivo, ErrorApi, esCasoNoEncontrado, esSesionVencida, MENSAJE_NO_DISPONIBLE, MENSAJE_RED, MENSAJE_RESPUESTA, mensajeDeError, mensajeServidor, mensajeSinTexto } from "./cliente";
 import { MENSAJE_SESION_VENCIDA, sesionVencida } from "./sesion";
 import { esDetalleDescarte } from "./contrato";
 
@@ -95,11 +95,12 @@ describe("peticion: detalle con objeto", () => {
   });
 
   it.each([{ errores: [] }, { mensaje: "   ", errores: [] }, { mensaje: 4 }])(
-    "sin un mensaje de texto útil en %j sigue siendo «Error 422»",
+    "sin un mensaje de texto útil en %j dice en español que el servidor no aceptó lo enviado",
     async (detail) => {
       vi.stubGlobal("fetch", vi.fn().mockResolvedValue(respuesta({ detail }, 422)));
       const error = await api.post("/api/casos/x/run", {}).catch((e: unknown) => e);
-      expect(error).toMatchObject({ estado: 422, detalle: detail, message: "Error 422" });
+      expect(error).toMatchObject({ estado: 422, detalle: detail, message: mensajeSinTexto(422) });
+      expect((error as ErrorApi).message).toMatch(/no aceptó lo enviado/);
     },
   );
 });
@@ -137,13 +138,58 @@ describe("esDetalleDescarte", () => {
 });
 
 describe("peticion: mensajes que dicen qué hacer", () => {
-  it.each([500, 502, 503, 504])("un %i sin cuerpo JSON explica el problema y qué hacer, sin «Error»", async (estado) => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("Internal Server Error", { status: estado })));
+  it("un 500 sin cuerpo JSON explica el problema y qué hacer, sin «Error»", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("Internal Server Error", { status: 500 })));
     const error = await api.put("/api/formato", {}).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ErrorApi);
-    expect(error).toMatchObject({ estado, detalle: null, message: mensajeServidor(estado) });
+    expect(error).toMatchObject({ estado: 500, detalle: null, message: mensajeServidor(500) });
     expect((error as ErrorApi).message).toMatch(/avise a quien administra/);
     expect((error as ErrorApi).message).not.toMatch(/^Error/);
+  });
+
+  it.each([502, 503, 504])("un %i con la página HTML del proxy dice que el servidor no está disponible (puede estar actualizándose)", async (estado) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("<html><h1>502 Bad Gateway</h1><hr>nginx</html>", { status: estado, headers: { "Content-Type": "text/html" } })));
+    const error = await api.get("/api/casos").catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ErrorApi);
+    expect(error).toMatchObject({ estado, detalle: null, message: MENSAJE_NO_DISPONIBLE });
+    expect(MENSAJE_NO_DISPONIBLE).toMatch(/actualizándose/);
+    expect(MENSAJE_NO_DISPONIBLE).not.toMatch(/\b50[234]\b|bad gateway|nginx/i);
+  });
+
+  it.each([400, 403, 404, 408, 409, 413, 418, 422, 429, 500, 502, 503, 504])(
+    "un %i sin texto propio nunca se muestra como «Error N» ni deja un mensaje vacío",
+    async (estado) => {
+      for (const cuerpo of [new Response("", { status: estado }), new Response("Not Found", { status: estado }), respuesta({ detail: "Not Found" }, estado)]) {
+        vi.stubGlobal("fetch", vi.fn().mockResolvedValue(cuerpo));
+        const error = (await api.get("/api/x").catch((e: unknown) => e)) as ErrorApi;
+        expect(error.message).toBe(mensajeSinTexto(estado));
+        expect(error.message).not.toMatch(/^Error \d|not found|internal server/i);
+        expect(error.message.length).toBeGreaterThan(20);
+      }
+    },
+  );
+
+  it("un 422 de validación de FastAPI no muestra su texto en inglés", async () => {
+    const detail = [{ type: "missing", loc: ["body", "inicio"], msg: "Field required", input: {} }];
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(respuesta({ detail }, 422)));
+    const error = (await api.put("/api/casos/x/termino", {}).catch((e: unknown) => e)) as ErrorApi;
+    expect(error).toMatchObject({ estado: 422, detalle: detail, message: mensajeSinTexto(422) });
+    expect(error.message).not.toMatch(/Field required/);
+  });
+
+  it("un detail en inglés de Starlette (Not Found, Method Not Allowed) se cambia por un mensaje en español", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(respuesta({ detail: "Method Not Allowed" }, 405)));
+    const error = (await api.put("/api/x", {}).catch((e: unknown) => e)) as ErrorApi;
+    expect(error).toMatchObject({ estado: 405, detalle: "Method Not Allowed" });
+    expect(error.message).toBe(mensajeSinTexto(405));
+    expect(error.message).not.toMatch(/Method Not Allowed/);
+  });
+
+  it("mensajeDeError muestra el texto de un ErrorApi y no el de un error del código", () => {
+    expect(mensajeDeError(new ErrorApi(409, "Texto del servidor.", "Texto del servidor."), "por defecto")).toBe("Texto del servidor.");
+    expect(mensajeDeError(new TypeError("Cannot read properties of undefined (reading 'x')"), "por defecto")).toBe("por defecto");
+    expect(mensajeDeError(new SyntaxError("Unexpected token '<', \"<html>\" is not valid JSON"), "por defecto")).toBe("por defecto");
+    expect(mensajeDeError("x", "por defecto")).toBe("por defecto");
   });
 
   it("un 5xx con un detail de texto conserva el texto del servidor", async () => {
@@ -152,7 +198,7 @@ describe("peticion: mensajes que dicen qué hacer", () => {
     expect(error).toMatchObject({ estado: 503, message: "El servidor no tiene permiso de acceso a la carpeta." });
   });
 
-  it("un 5xx con un detail que no es texto usa el mensaje del servidor", async () => {
+  it("un 5xx con un detail que no es texto usa el mensaje del estado", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(respuesta({ detail: [{ msg: "x" }] }, 500)));
     expect(await api.get("/api/x").catch((e: unknown) => e)).toMatchObject({ estado: 500, message: mensajeServidor(500) });
   });
@@ -164,9 +210,12 @@ describe("peticion: mensajes que dicen qué hacer", () => {
     expect(MENSAJE_SESION_VENCIDA).toMatch(/Entre de nuevo/);
   });
 
-  it("un 4xx sin detalle sigue siendo «Error N»", async () => {
+  it("un 4xx poco común sin detalle dice el código y qué hacer en vez de «Error N»", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("", { status: 418 })));
-    expect(await api.get("/api/x").catch((e: unknown) => e)).toMatchObject({ estado: 418, message: "Error 418" });
+    const error = (await api.get("/api/x").catch((e: unknown) => e)) as ErrorApi;
+    expect(error).toMatchObject({ estado: 418, message: mensajeSinTexto(418) });
+    expect(error.message).toMatch(/código 418/);
+    expect(error.message).not.toMatch(/^Error/);
   });
 
   it("una respuesta correcta que no es JSON (un portal o un proxy) no filtra el texto técnico del navegador", async () => {
@@ -231,7 +280,7 @@ describe("descargarArchivo", () => {
   it("un 5xx sin cuerpo y un corte de red también llegan como errores en español", async () => {
     preparar();
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("boom", { status: 502 })));
-    expect(await descargarArchivo("/api/x", "x").catch((e: unknown) => e)).toMatchObject({ estado: 502, message: mensajeServidor(502) });
+    expect(await descargarArchivo("/api/x", "x").catch((e: unknown) => e)).toMatchObject({ estado: 502, message: MENSAJE_NO_DISPONIBLE });
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
     expect(await descargarArchivo("/api/x", "x").catch((e: unknown) => e)).toMatchObject({ estado: 0, message: MENSAJE_RED });
   });

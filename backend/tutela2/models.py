@@ -530,6 +530,11 @@ class DatosAuto(_SinControl):
     cargo_firmante: Optional[str] = None
     accionada_revisada: bool = False
 
+    @field_validator("accionante", "accionada", "firmante", "cargo_firmante", mode="before")
+    @classmethod
+    def _texto_sin_espacios(cls, v: Any) -> Any:
+        return (v.strip() or None) if isinstance(v, str) else v
+
     @field_validator("fecha", "fecha_reparto", mode="before")
     @classmethod
     def _fecha_valida(cls, v: Any, info: ValidationInfo) -> Any:

@@ -1294,6 +1294,101 @@ def test_la_ruta_de_revision_responde_422_con_el_motivo_por_campo(caso, monkeypa
     assert r.status_code == 200 and r.json()["resumen"]["auto"]["fecha"] == "2026-10-08"
 
 
+def test_revisar_un_fallo_inesperado_lleva_su_codigo_http_y_no_se_confunde_con_un_caso_ya_iniciado(caso, monkeypatch):
+    api.nuevo(caso)
+
+    def romper(*args, **kwargs):
+        raise OverflowError("date value out of range")
+
+    monkeypatch.setattr(api.expediente, "generar_previos", romper)
+    r = api.revisar(caso, None, {"firmante": "Ana"})
+    assert r["ok"] is False and r["estado"] == "error"
+    assert r["codigo_http"] == 500
+    assert not (caso / "auto.json").exists()
+
+
+def test_revisar_un_fallo_del_disco_lleva_el_codigo_que_le_corresponde(caso, monkeypatch):
+    import errno
+
+    api.nuevo(caso)
+
+    def sin_espacio(*args, **kwargs):
+        raise OSError(errno.ENOSPC, "No space left on device", str(caso / "auto.json"))
+
+    monkeypatch.setattr(api.expediente, "generar_previos", sin_espacio)
+    r = api.revisar(caso, None, {"firmante": "Ana"})
+    assert r["codigo_http"] == 507
+    assert "No hay espacio libre en el disco" in r["error"]
+
+
+def test_revisar_un_caso_ya_iniciado_no_marca_un_codigo_http(caso):
+    api.nuevo(caso)
+    api.iniciar(caso)
+    r = api.revisar(caso, {"1a-003": "anexo"}, None)
+    assert r["ok"] is False and r["estado"] == "esperando_decision"
+    assert "codigo_http" not in r
+    assert r["error"] == "El caso ya se inició; la revisión de documentos ya no es posible."
+
+
+@pytest.mark.parametrize("vacio", ["", "   ", "\t\n"])
+def test_vaciar_el_accionante_o_la_accionada_se_guarda_como_sin_cambio_y_el_auto_usa_lo_leido(caso, vacio):
+    api.nuevo(caso)
+    leido = api.estado(caso)["resumen"]["auto"]
+    r = api.revisar(caso, None, {"accionante": vacio, "accionada": vacio, "firmante": vacio, "cargo_firmante": vacio})
+    assert r["ok"], r["error"]
+    guardado = json.loads((caso / "auto.json").read_text(encoding="utf-8"))
+    assert guardado["accionante"] is None and guardado["accionada"] is None
+    assert guardado["firmante"] is None and guardado["cargo_firmante"] is None
+    assert r["resumen"]["auto"]["accionante"] == leido["accionante"] and r["resumen"]["auto"]["accionada"] == leido["accionada"]
+    texto = _texto_del_auto(caso)
+    assert f"Accionante: {leido['accionante']}" in texto and "FALTA" not in texto
+
+
+def test_la_ruta_de_revision_no_responde_409_ni_filtra_el_texto_tecnico_ante_un_fallo_inesperado(caso, monkeypatch):
+    monkeypatch.setenv("CASOS_DIR", str(caso.parent))
+    api.nuevo(caso)
+    cliente = TestClient(server.app, base_url="http://127.0.0.1")
+
+    original = api.expediente.generar_previos
+
+    def romper(*args, **kwargs):
+        raise OverflowError("date value out of range")
+
+    monkeypatch.setattr(api.expediente, "generar_previos", romper)
+    r = cliente.put(f"/api/casos/{caso.name}/revision", json={"auto": {"firmante": "Ana"}})
+    assert r.status_code == 500
+    assert r.json()["detail"] == server.FALLO_REVISION
+    assert "date value" not in r.text and "OverflowError" not in r.text
+    monkeypatch.setattr(api.expediente, "generar_previos", original)
+    assert cliente.put(f"/api/casos/{caso.name}/revision", json={"auto": {"firmante": "Ana"}}).status_code == 200
+
+
+def test_la_ruta_de_revision_responde_409_con_el_texto_del_servidor_si_el_caso_ya_se_inicio(caso, monkeypatch):
+    monkeypatch.setenv("CASOS_DIR", str(caso.parent))
+    api.nuevo(caso)
+    api.iniciar(caso)
+    cliente = TestClient(server.app, base_url="http://127.0.0.1")
+    r = cliente.put(f"/api/casos/{caso.name}/revision", json={"roles": {"1a-003": "anexo"}})
+    assert r.status_code == 409
+    assert r.json()["detail"] == "El caso ya se inició; la revisión de documentos ya no es posible."
+
+
+def test_la_ruta_de_revision_con_el_disco_lleno_responde_507_en_español(caso, monkeypatch):
+    import errno
+
+    monkeypatch.setenv("CASOS_DIR", str(caso.parent))
+    api.nuevo(caso)
+    cliente = TestClient(server.app, base_url="http://127.0.0.1")
+
+    def sin_espacio(*args, **kwargs):
+        raise OSError(errno.ENOSPC, "No space left on device", str(caso / "auto.json"))
+
+    monkeypatch.setattr(api.expediente, "generar_previos", sin_espacio)
+    r = cliente.put(f"/api/casos/{caso.name}/revision", json={"auto": {"firmante": "Ana"}})
+    assert r.status_code == 507
+    assert "No hay espacio libre en el disco" in r.json()["detail"] and "No space left" not in r.json()["detail"]
+
+
 def _ingesta_con_opinion_de_jev() -> Ingesta:
     ing = ingesta_sintetica()
     ing.documentos[2].jev_rol, ing.documentos[2].jev_confianza, ing.documentos[2].jev_umbral = "escrito_tutela", 0.93, 0.9

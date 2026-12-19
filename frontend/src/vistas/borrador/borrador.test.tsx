@@ -1438,6 +1438,67 @@ describe("Pedir correcciones", () => {
     expect(llamadas.some((l) => l.metodo === "POST")).toBe(false);
   });
 
+  describe("lo escrito no se pierde por un cierre accidental", () => {
+    const escribir = () => {
+      fireEvent.click(screen.getByRole("radio", { name: /Rehacer las consideraciones/ }));
+      fireEvent.input(screen.getByLabelText("Qué debe corregir"), { target: { value: "El a quo declaró improcedente la acción; no la negó." } });
+    };
+    const volverAAbrir = async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Pedir correcciones" }));
+      await screen.findByRole("heading", { name: "Pedir correcciones al borrador" });
+    };
+    const campo = () => screen.getByLabelText("Qué debe corregir") as HTMLTextAreaElement;
+    const dialogo = () => screen.getByRole("dialog", { name: "Pedir correcciones al borrador" });
+
+    it("un arrastre que empieza en el cuadro de texto y se suelta sobre el fondo no cierra el diálogo", async () => {
+      simularRed();
+      await abrirDialogo();
+      escribir();
+      fireEvent.mouseDown(campo());
+      fireEvent.mouseUp(dialogo());
+      fireEvent.click(dialogo());
+      expect(screen.getByRole("heading", { name: "Pedir correcciones al borrador" })).toBeTruthy();
+      expect(campo().value).toBe("El a quo declaró improcedente la acción; no la negó.");
+    });
+
+    it.each([
+      ["Escape", () => fireEvent.keyDown(campo(), { key: "Escape" })],
+      [
+        "un clic en el fondo",
+        () => {
+          fireEvent.mouseDown(dialogo());
+          fireEvent.mouseUp(dialogo());
+          fireEvent.click(dialogo());
+        },
+      ],
+      ["Cancelar", () => fireEvent.click(screen.getByRole("button", { name: "Cancelar" }))],
+    ])("al cerrar con %s y volver a abrir, la parte elegida y la instrucción siguen ahí", async (_como, cerrar) => {
+      simularRed();
+      await abrirDialogo();
+      escribir();
+      cerrar();
+      await waitFor(() => expect(screen.queryByRole("heading", { name: "Pedir correcciones al borrador" })).toBeNull());
+      await volverAAbrir();
+      expect(campo().value).toBe("El a quo declaró improcedente la acción; no la negó.");
+      expect((screen.getByRole("radio", { name: /Rehacer las consideraciones/ }) as HTMLInputElement).checked).toBe(true);
+      expect(screen.queryByText("Escriba la instrucción: sin ella el modelo no sabe qué corregir.")).toBeNull();
+    });
+
+    it("lo conservado se envía tal cual al pulsar Rehacer", async () => {
+      const llamadas = simularRed();
+      await abrirDialogo();
+      escribir();
+      fireEvent.keyDown(campo(), { key: "Escape" });
+      await waitFor(() => expect(screen.queryByRole("heading", { name: "Pedir correcciones al borrador" })).toBeNull());
+      await volverAAbrir();
+      fireEvent.click(screen.getByRole("button", { name: "Rehacer" }));
+      await waitFor(() => expect(location.hash).toBe(`#/segunda/${CASO}/proceso`));
+      expect(llamadas.find((l) => l.metodo === "POST")?.cuerpo).toMatchObject({
+        decision: { accion: "rehacer_consideraciones", instruccion: "El a quo declaró improcedente la acción; no la negó." },
+      });
+    });
+  });
+
   it("envía rehacer_consideraciones, guarda el job y navega al proceso", async () => {
     const llamadas = simularRed();
     await abrirDialogo();

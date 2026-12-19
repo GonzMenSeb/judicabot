@@ -1,4 +1,4 @@
-import { api, ErrorApi, errorSesionVencida, esAbortado, MENSAJE_RED, sesionVencida } from "../../api";
+import { api, ErrorApi, errorSesionVencida, esAbortado, MENSAJE_RED, mensajeSinTexto, sesionVencida, textoDelServidor } from "../../api";
 import type { CasoRepetido, CrearCasoRespuesta, RepetidosRespuesta, SubidaPrevia } from "../../api/contrato";
 import type { ArchivoSeleccionado } from "./carpeta";
 
@@ -79,13 +79,12 @@ export function cuerpoCaso(archivos: ArchivoSeleccionado[], nombre: string): For
 }
 
 function textosDe(detalle: unknown): string[] {
-  if (typeof detalle === "string") return [detalle];
+  if (typeof detalle === "string") return textoDelServidor(detalle) ? [detalle] : [];
   if (Array.isArray(detalle)) return detalle.flatMap(textosDe);
   if (typeof detalle === "object" && detalle !== null) {
     const registro = detalle as Record<string, unknown>;
     if (Array.isArray(registro.errores)) return registro.errores.flatMap(textosDe);
     if (typeof registro.mensaje === "string") return [registro.mensaje];
-    if (typeof registro.msg === "string") return [registro.msg];
   }
   return [];
 }
@@ -94,11 +93,7 @@ export function mensajeError(error: unknown, porDefecto: string): string {
   if (error instanceof ErrorApi) {
     if (error.estado === 0) return MENSAJE_RED;
     const textos = textosDe(error.detalle);
-    if (textos.length > 0) return textos.join(" ");
-    if (error.estado === 409) return "Ya hay una operación en curso para este caso.";
-    if (error.estado === 422) return "El servidor no aceptó los datos enviados.";
-    if (error.estado >= 500) return "El servidor tuvo un problema. Intente de nuevo en unos instantes.";
-    return error.message || porDefecto;
+    return textos.length > 0 ? textos.join(" ") : mensajeSinTexto(error.estado);
   }
   if (error instanceof TypeError) return MENSAJE_RED;
   return porDefecto;

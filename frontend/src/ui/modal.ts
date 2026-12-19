@@ -96,3 +96,26 @@ export function useModal(ref: RefObject<HTMLDialogElement>, abierto: boolean, on
     };
   }, [abierto]);
 }
+
+interface GestoFondo {
+  desdeFondo: boolean;
+  soltadoDentro: boolean;
+}
+
+/** Cierra solo con un clic completo sobre el fondo del `<dialog>`: pulsar y soltar sobre él. Un arrastre que empezó o terminó en el contenido no cierra. */
+export function useCierreEnFondo(onCerrar: () => void) {
+  const gesto = useRef<GestoFondo>({ desdeFondo: false, soltadoDentro: false });
+  return {
+    onMouseDown: (e: MouseEvent) => {
+      gesto.current = { desdeFondo: e.target === e.currentTarget, soltadoDentro: false };
+    },
+    onMouseUp: (e: MouseEvent) => {
+      if (e.target !== e.currentTarget) gesto.current.soltadoDentro = true;
+    },
+    onClick: (e: MouseEvent) => {
+      const { desdeFondo, soltadoDentro } = gesto.current;
+      gesto.current = { desdeFondo: false, soltadoDentro: false };
+      if (desdeFondo && !soltadoDentro && e.target === e.currentTarget) onCerrar();
+    },
+  };
+}

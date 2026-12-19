@@ -3,7 +3,7 @@ import { useId, useRef } from "preact/hooks";
 import { sesionVencida } from "../api/sesion";
 import { AvisoSesion } from "./AvisoSesion";
 import { cx } from "./clases";
-import { modalActivo, useModal } from "./modal";
+import { modalActivo, useCierreEnFondo, useModal } from "./modal";
 
 export { CLASE_FONDO_BLOQUEADO } from "./modal";
 
@@ -20,6 +20,7 @@ export function Dialogo({ abierto, titulo, onCerrar, acciones, class: clase, chi
   const ref = useRef<HTMLDialogElement>(null);
   const idTitulo = useId();
   useModal(ref, abierto, onCerrar);
+  const fondo = useCierreEnFondo(onCerrar);
 
   return (
     <dialog
@@ -27,9 +28,7 @@ export function Dialogo({ abierto, titulo, onCerrar, acciones, class: clase, chi
       class={cx("dialogo", clase)}
       aria-labelledby={idTitulo}
       tabIndex={-1}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onCerrar();
-      }}
+      {...fondo}
     >
       {abierto && (
         <div class="dialogo-cuerpo">

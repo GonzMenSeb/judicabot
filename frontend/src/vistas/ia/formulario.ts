@@ -1,4 +1,4 @@
-import { ErrorApi } from "../../api/cliente";
+import { ErrorApi, mensajeSinTexto } from "../../api/cliente";
 import type { Effort, ModoJev, PreferenciasIa, PreferenciasIaCuerpo, Proveedor, RazonamientoGemini } from "../../api/contrato";
 
 export const MIN_TOKENS = 4000;
@@ -170,5 +170,5 @@ export function leerErrorServidor(error: unknown, porDefecto: string): ErroresSe
     }
     if (salida.generales.length || Object.keys(salida.campos).length) return salida;
   }
-  return { ...vacio, generales: [error.estado >= 500 ? "El servidor no pudo completar la operación. Intente de nuevo." : porDefecto] };
+  return { ...vacio, generales: [error.estado >= 500 || error.estado < 400 ? mensajeSinTexto(error.estado) : porDefecto] };
 }

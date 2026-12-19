@@ -85,6 +85,7 @@
 
 [data-vista="formato"] .fmt-barra { position: sticky; bottom: 0; z-index: 3; padding: 0.8rem 0; background: rgba(230, 235, 236, 0.94); border-top: 1px solid var(--linea); backdrop-filter: blur(6px); }
 [data-vista="formato"] .fmt-barra > div { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 1rem; }
+[data-vista="formato"] .fmt-aviso-barra { max-height: 9rem; margin-bottom: 0.6rem; overflow-y: auto; }
 [data-vista="formato"] .fmt-barra p { flex: 1 1 14rem; color: var(--suave); font-size: 0.92rem; }
 [data-vista="formato"] .fmt-barra p b { color: var(--tinta); font-weight: 500; }
 

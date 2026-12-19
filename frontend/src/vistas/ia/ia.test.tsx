@@ -1,7 +1,10 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/preact";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/preact";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mensajeServidor } from "../../api/cliente";
 import type { PreferenciasIa } from "../../api/contrato";
 import { toasts } from "../../estado";
+import { Configuracion } from "../../rutas/Configuracion";
+import { coincidir, configuracion, ruta } from "../../rutas/router";
 import InteligenciaArtificial from "./index";
 
 const base = (): PreferenciasIa => ({
@@ -229,7 +232,8 @@ describe("Inteligencia artificial", () => {
     fireEvent.click(screen.getByRole("radio", { name: /Haiku/ }));
     fireEvent.click(guardar());
     const alerta = await screen.findByRole("alert");
-    expect(alerta.textContent).toContain("El servidor no pudo completar la operación");
+    expect(alerta.textContent).toContain(mensajeServidor(500));
+    expect(alerta.textContent).not.toMatch(/Error 500/);
     expect(screen.getByText("Hay cambios sin guardar.")).toBeTruthy();
   });
 
@@ -510,6 +514,128 @@ describe("Proveedores", () => {
     expect(within(detalles).queryByLabelText("Esfuerzo de razonamiento")).toBeNull();
     expect(within(detalles).getByLabelText("Máximo de tokens de salida")).toBeTruthy();
     expect(within(detalles).getByLabelText("Reintentos por llamada")).toBeTruthy();
+  });
+});
+
+describe("Inteligencia artificial: salir con cambios sin guardar", () => {
+  const salida = () => new Event("beforeunload", { cancelable: true });
+  const elegirHaiku = () => fireEvent.click(screen.getByRole("radio", { name: /Haiku/ }));
+
+  beforeEach(() => {
+    location.hash = "#/configuracion/ia";
+  });
+
+  it("al salir por un enlace con un modelo elegido sin guardar pide confirmar, y «Seguir editando» conserva la selección", async () => {
+    await montar();
+    elegirHaiku();
+    const enlace = document.createElement("a");
+    enlace.href = "#/configuracion/formato";
+    document.body.append(enlace);
+    fireEvent.click(enlace);
+    enlace.remove();
+
+    const dialogo = (await screen.findByRole("heading", { name: "Hay cambios sin guardar" })).closest("dialog") as HTMLElement;
+    expect(dialogo.textContent).toContain("Inteligencia artificial");
+    expect(location.hash).toBe("#/configuracion/ia");
+    fireEvent.click(within(dialogo).getByRole("button", { name: "Seguir editando" }));
+    await waitFor(() => expect(screen.queryByRole("heading", { name: "Hay cambios sin guardar" })).toBeNull());
+    expect((screen.getByRole("radio", { name: /Haiku/ }) as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByText("Hay cambios sin guardar.")).toBeTruthy();
+  });
+
+  it("«Salir sin guardar» navega al destino", async () => {
+    await montar();
+    elegirHaiku();
+    const enlace = document.createElement("a");
+    enlace.href = "#/configuracion/formato";
+    document.body.append(enlace);
+    fireEvent.click(enlace);
+    enlace.remove();
+
+    const dialogo = (await screen.findByRole("heading", { name: "Hay cambios sin guardar" })).closest("dialog") as HTMLElement;
+    fireEvent.click(within(dialogo).getByRole("button", { name: "Salir sin guardar" }));
+    await waitFor(() => expect(location.hash).toBe("#/configuracion/formato"));
+  });
+
+  it("recargar o cerrar la pestaña lo advierte con cambios y no sin ellos", async () => {
+    await montar();
+    const limpia = salida();
+    window.dispatchEvent(limpia);
+    expect(limpia.defaultPrevented).toBe(false);
+    elegirHaiku();
+    const sucia = salida();
+    window.dispatchEvent(sucia);
+    expect(sucia.defaultPrevented).toBe(true);
+  });
+
+  it("tras guardar ya no advierte", async () => {
+    await montar({ "PUT /api/ia": (cuerpo) => ({ cuerpo: { ...base(), modelo: (cuerpo as { modelo: string }).modelo } }) });
+    elegirHaiku();
+    fireEvent.click(guardar());
+    await waitFor(() => expect(toasts.value.some((t) => t.texto === "Preferencias guardadas.")).toBe(true));
+    const evento = salida();
+    window.dispatchEvent(evento);
+    expect(evento.defaultPrevented).toBe(false);
+  });
+
+  it("cambiar el modo de Jev también cuenta como cambio sin guardar", async () => {
+    await montar();
+    const antes = salida();
+    window.dispatchEvent(antes);
+    expect(antes.defaultPrevented).toBe(false);
+    const modos = within(seccion("Jev, segunda opinión")).getAllByRole("radio");
+    const otro = modos.find((r) => !(r as HTMLInputElement).checked);
+    fireEvent.click(otro as HTMLElement);
+    const despues = salida();
+    window.dispatchEvent(despues);
+    expect(despues.defaultPrevented).toBe(true);
+  });
+});
+
+describe("Inteligencia artificial dentro del panel de Configuración", () => {
+  async function abrirPanel() {
+    simular({ "GET /api/ia": () => ({ cuerpo: base() }), "GET /api/estado-servidor": estadoServidor });
+    history.replaceState(null, "", "/");
+    configuracion.value = null;
+    ruta.value = coincidir("#/segunda");
+    render(<Configuracion />);
+    const cambio = new Promise((ok) => addEventListener("hashchange", ok, { once: true }));
+    await act(async () => {
+      location.hash = "#/configuracion/ia";
+      await cambio;
+    });
+    const panel = await screen.findByRole("dialog", { name: "Configuración" });
+    await within(panel).findByRole("heading", { name: "Proveedor" });
+    fireEvent.click(within(panel).getByRole("radio", { name: /Haiku/ }));
+    return panel;
+  }
+
+  const guardia = () => screen.findByRole("heading", { name: "Hay cambios sin guardar" });
+
+  it.each([
+    ["Escape", (panel: HTMLElement) => fireEvent.keyDown(within(panel).getByRole("radio", { name: /Haiku/ }), { key: "Escape" })],
+    ["la X", (panel: HTMLElement) => fireEvent.click(within(panel).getByRole("button", { name: "Cerrar configuración" }))],
+    [
+      "un clic en el fondo",
+      (panel: HTMLElement) => {
+        fireEvent.mouseDown(panel);
+        fireEvent.mouseUp(panel);
+        fireEvent.click(panel);
+      },
+    ],
+  ])("cerrar el panel con %s con un modelo sin guardar pide confirmación y no cierra", async (_como, cerrar) => {
+    const panel = await abrirPanel();
+    cerrar(panel);
+    await guardia();
+    expect(location.hash).toBe("#/configuracion/ia");
+    expect((within(panel).getByRole("radio", { name: /Haiku/ }) as HTMLInputElement).checked).toBe(true);
+  });
+
+  it("cambiar a otra sección del panel con cambios sin guardar pide confirmación", async () => {
+    const panel = await abrirPanel();
+    fireEvent.click(within(within(panel).getByRole("navigation", { name: "Secciones de configuración" })).getByRole("link", { name: /Formato de documentos/ }));
+    await guardia();
+    expect(location.hash).toBe("#/configuracion/ia");
   });
 });
 
