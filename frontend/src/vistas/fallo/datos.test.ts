@@ -92,19 +92,70 @@ describe("avisos", () => {
     ]);
   });
 
-  it("Revise combina citas rechazadas y con alerta y menciona el informe solo si existe", () => {
+  it("Revise separa las citas rechazadas (llevan marca) de las con alerta (no la llevan) y menciona el informe solo si existe", () => {
     const citas = citasDeEstado([
-      { id: "c2", sentencia_original: "sentencia SU-508 de 2020", sentencia_norm: "SU-508 de 2020", estado: "alerta" },
+      { id: "c2", sentencia_original: "sentencia SU-508 de 2020", sentencia_norm: "SU-508 de 2020", estado: "alerta", motivos: ["Solo el 70% del texto citado aparece literalmente."] },
       { id: "c3", sentencia_original: "sentencia T-999 de 2019", estado: "rechazada" },
       { id: "c1", sentencia_original: "sentencia T-760 de 2008", estado: "ok" },
     ]);
     const con = calcularAvisos({ citas, alertas: {}, archivos: ARCHIVOS });
-    expect(con.revise).toHaveLength(1);
-    expect(con.revise[0]?.texto).toBe(
-      "Quedó una cita rechazada (sentencia T-999 de 2019) y una con alerta (SU-508 de 2020). El informe de verificación las detalla.",
+    expect(con.revise.map((a) => a.clave)).toEqual(["citas", "citas-alerta"]);
+    expect(con.revise[0]?.texto).toBe("Quedó una cita rechazada (sentencia T-999 de 2019). El informe de verificación la detalla.");
+    expect(con.revise[1]?.texto).toBe(
+      "Hay una cita con alerta (SU-508 de 2020): el .docx la trae sin marca, pero no quedó verificada. Compárela con la relatoría antes de firmar. " +
+        "El informe de verificación la lista en «Pendientes y valores por defecto».",
     );
+    expect(con.revise[1]?.detalle).toEqual(["SU-508 de 2020: Solo el 70% del texto citado aparece literalmente."]);
     const sin = calcularAvisos({ citas, alertas: {}, archivos: [] });
-    expect(sin.revise[0]?.texto).not.toContain("informe");
+    expect(sin.revise.map((a) => a.texto).join(" ")).not.toContain("informe");
+  });
+
+  it("las citas con alerta se cuentan una por una, con el motivo que dio la verificación y sin el pasaje cercano", () => {
+    const motivo = [
+      "Solo el 70% del texto citado aparece literalmente en la sentencia T-200/22; se exige al menos el 80%. Compárelo con la relatoría.",
+      "La cita agrega «zzz10», «zzz25», que no está en la fuente.",
+      "El pasaje más cercano en la sentencia T-200/22 dice textualmente: «Inmediatez persona causa subregla; incapacidad.». Si lo usa, cópielo sin ningún cambio y con al menos 25 palabras.",
+    ].join("; ");
+    const v = vista(
+      [
+        { ...cv("c1", "verificada") },
+        { ...cv("c3", "revisar"), fuente: "Sentencia T-200 de 2022", detalle: motivo },
+        { ...cv("c5", "revisar"), fuente: "Sentencia T-200 de 2022", detalle: null },
+        cv("c6", "rechazada"),
+      ],
+      ["c1", "c3", "c5", "c6"],
+    );
+    const avisos = calcularAvisos({ citas: citasDeVista(v), alertas: {}, archivos: [] });
+    const alerta = avisos.revise.find((a) => a.clave === "citas-alerta");
+    expect(alerta?.texto).toContain("Hay 2 citas con alerta (Sentencia T-200 de 2022): el .docx las trae sin marca, pero no quedaron verificadas. Compárelas con la relatoría");
+    expect(alerta?.detalle).toEqual([
+      "Sentencia T-200 de 2022: Solo el 70% del texto citado aparece literalmente en la sentencia T-200/22; se exige al menos el 80%. Compárelo con la relatoría. La cita agrega «zzz10», «zzz25», que no está en la fuente.",
+      "Sentencia T-200 de 2022: requiere revisión.",
+    ]);
+  });
+
+  it("la cita con alerta que ya lleva ⟦FALTA⟧ por falta de relatoría no se anuncia como «sin marca»", () => {
+    const v = vista(
+      [{ ...cv("c1", "revisar"), fuente: "SU-082 de 1995", sin_relatoria: true, detalle: "No se pudo consultar la relatoría." }, { ...cv("c2", "revisar"), fuente: "T-200 de 2022", detalle: "Solo el 70%." }],
+      ["c1", "c2"],
+    );
+    const citas = citasDeVista(v);
+    expect(citas.map((c) => c.conMarca)).toEqual([true, undefined]);
+    const alerta = calcularAvisos({ citas, alertas: {}, archivos: [] }).revise.find((a) => a.clave === "citas-alerta");
+    expect(alerta?.texto).toContain("Hay una cita con alerta (T-200 de 2022)");
+    expect(alerta?.detalle).toEqual(["T-200 de 2022: Solo el 70%."]);
+    const soloMarcada = calcularAvisos({ citas: [{ fuente: "SU-082 de 1995", estado: "revisar", conMarca: true }], alertas: {}, archivos: [] });
+    expect(soloMarcada.revise).toEqual([]);
+    const delEstado = citasDeEstado([{ id: "c1", sentencia_original: "SU-082/95", estado: "alerta", relatoria: "inaccesible" }]);
+    expect(delEstado[0]?.conMarca).toBe(true);
+  });
+
+  it("un motivo larguísimo se recorta", () => {
+    const largo = "x ".repeat(400);
+    const avisos = calcularAvisos({ citas: [{ fuente: "T-1", estado: "revisar", motivo: largo }], alertas: {}, archivos: [] });
+    const linea = avisos.revise[0]?.detalle?.[0] ?? "";
+    expect(linea.length).toBeLessThan(280);
+    expect(linea.endsWith("…")).toBe(true);
   });
 
   it("no inventa avisos: sin citas problemáticas, sin alertas y sin archivos no hay nada", () => {

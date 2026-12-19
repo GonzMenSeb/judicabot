@@ -858,6 +858,10 @@
             "title": "Id",
             "type": "string"
           },
+          "sin_relatoria": {
+            "title": "Sin Relatoria",
+            "type": "boolean"
+          },
           "texto": {
             "title": "Texto",
             "type": "string"

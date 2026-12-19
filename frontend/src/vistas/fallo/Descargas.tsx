@@ -119,7 +119,7 @@ export function Descargas({ caso, principal, grupos, avisos, estado, requiereRev
                   {a.texto}
                   {a.detalle && (
                     <details class="detalle-avisos">
-                      <summary>{a.clave === "alertas" ? "Ver las alertas" : "Ver los datos por completar"}</summary>
+                      <summary>{a.clave === "alertas" ? "Ver las alertas" : a.clave === "citas-alerta" ? "Ver las citas y sus motivos" : "Ver los datos por completar"}</summary>
                       <ul>
                         {a.detalle.map((d, i) => (
                           <li key={i}>{d}</li>

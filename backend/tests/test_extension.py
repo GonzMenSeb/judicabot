@@ -695,6 +695,17 @@ def test_consulta_relatoria_por_la_extension_queda_en_cache(cliente, relatoria_b
         assert not (relatoria_bloqueada / "SU319-26.htm").exists()
 
 
+def test_consulta_relatoria_de_una_sentencia_con_letra_pide_la_pagina_con_la_letra(cliente, relatoria_bloqueada):
+    _iniciar_sesion(cliente)
+    with _conectada(cliente) as ws, ThreadPoolExecutor() as hilos:
+        consulta = hilos.submit(cliente.get, "/api/relatoria", params={"sentencia": "T-539A de 1993"})
+        pedido = ws.receive_json()
+        assert pedido["url"] == "https://www.corteconstitucional.gov.co/relatoria/1993/T-539A-93.htm"
+        ws.send_bytes(_entrega(pedido["id"], 200, _pagina("T-539A/93")))
+        cuerpo = consulta.result(timeout=10).json()
+    assert cuerpo["estado"] == "ok" and cuerpo["sentencia"] == "T-539A/93" and cuerpo["url"] == pedido["url"]
+
+
 def test_consulta_relatoria_con_una_pagina_larga_que_no_es_la_providencia_es_inaccesible(cliente, relatoria_bloqueada):
     _iniciar_sesion(cliente)
     bloqueo = b"<html><body>" + b"Su acceso ha sido bloqueado por el proxy institucional. " * 600 + b"</body></html>"

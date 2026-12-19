@@ -61,6 +61,7 @@ class CitaVista(BaseModel):
     estado: Literal["verificada", "revisar", "rechazada"]
     detalle: str | None
     url: str | None = None
+    sin_relatoria: bool | SkipJsonSchema[None] = _opcional()
 
 
 class EntradaIndice(BaseModel):
@@ -278,7 +279,19 @@ def paginar(bloques: list[dict], gen: str) -> list[list[dict]]:
     return paginas
 
 
+def ids_citados(datos: dict) -> set[str]:
+    """Los identificadores de las citas que algún segmento de la vista cita: las que de verdad llegan al documento."""
+    return {
+        s["cita_id"]
+        for pagina in datos.get("paginas") or []
+        for bloque in pagina.get("bloques") or []
+        for s in bloque.get("segmentos") or []
+        if s.get("cita_id")
+    }
+
+
 def cita_vista(cv, referencia: str) -> dict:
+    """``sin_relatoria`` solo viaja cuando es verdadero: la referencia de esa cita lleva ``⟦FALTA⟧`` en el documento."""
     return {
         "id": cv.id,
         "texto": cv.texto_citado,
@@ -287,6 +300,7 @@ def cita_vista(cv, referencia: str) -> dict:
         "estado": ESTADOS_CITA[cv.estado],
         "detalle": "; ".join(cv.motivos) or None,
         "url": cv.url if cv.estado != "rechazada" and cv.url else None,
+        **({"sin_relatoria": True} if cv.relatoria and cv.estado != "rechazada" else {}),
     }
 
 
