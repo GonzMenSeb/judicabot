@@ -113,6 +113,8 @@ export function ListaCasos({ casos, proceso, aviso, vacio, alEliminado, desactua
   const [eliminando, setEliminando] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const cuerpo = useRef<HTMLDivElement>(null);
+  /** «Eliminar caso» se activó con el teclado: el foco pasa a «Deshacer» (el aviso se cierra a los 10 s y está al final de la página). */
+  const conTeclado = useRef(false);
   /** El botón que abrió el diálogo ya no existe (o la recarga tras un 409 lo quitará): el foco pasa al encabezado de la lista. */
   const enfocarTitulo = useRef(false);
   const sinLista = Boolean(aviso) || casos.length === 0;
@@ -147,22 +149,25 @@ export function ListaCasos({ casos, proceso, aviso, vacio, alEliminado, desactua
     setEliminando(false);
     setError(null);
   };
-  const quitar = (caso: CasoResumen) => {
-    enfocarTitulo.current = true;
+  const quitar = (caso: CasoResumen, enfocarAviso = false) => {
+    enfocarTitulo.current = !enfocarAviso;
     alEliminado?.(caso.id);
   };
 
   const eliminar = async () => {
     const caso = pendiente;
     if (!caso || eliminando) return;
+    const teclado = conTeclado.current;
+    conTeclado.current = false;
     setEliminando(true);
     setError(null);
     try {
       const { papelera } = await api.delete<CasoEliminado>(`/api/casos/${encodeURIComponent(caso.id)}`);
       cerrar();
-      quitar(caso);
+      quitar(caso, teclado);
       mostrarToast(`Se eliminó «${caso.nombre}».`, {
         ms: MS_DESHACER,
+        enfocar: teclado,
         accion: { texto: "Deshacer", alHacer: () => void restaurar(caso, papelera, id) },
       });
     } catch (e) {
@@ -208,7 +213,14 @@ export function ListaCasos({ casos, proceso, aviso, vacio, alEliminado, desactua
             <Boton data-enfoque disabled={eliminando} onClick={cerrar}>
               Cancelar
             </Boton>
-            <Boton variante="peligro" cargando={eliminando} onClick={() => void eliminar()}>
+            <Boton
+              variante="peligro"
+              cargando={eliminando}
+              onKeyDown={(e) => {
+                conTeclado.current = e.key === "Enter" || e.key === " ";
+              }}
+              onClick={() => void eliminar()}
+            >
               {eliminando ? "Eliminando…" : "Eliminar caso"}
             </Boton>
           </>

@@ -780,6 +780,45 @@ describe("ListaCasos: eliminar un caso", () => {
     expect(document.activeElement).toBe(screen.getByRole("heading", { level: 2, name: "Casos" }));
   });
 
+  it("con el teclado (Enter sobre «Eliminar caso») el foco pasa a «Deshacer»: no hay que recorrer la página y el aviso espera mientras lo tiene", async () => {
+    vi.useFakeTimers();
+    let restaurada: (r: Response) => void = () => {};
+    simularFetch({
+      [BORRAR]: () => json({ id: "arango-londono", papelera: ENTRADA }),
+      [RESTAURAR]: () => new Promise<Response>((ok) => (restaurada = ok)),
+    });
+    render(<Montaje />);
+    fireEvent.click(boton(`Eliminar: ${ARANGO}`));
+    const confirmar = within(dialogo()).getByRole("button", { name: "Eliminar caso" });
+    fireEvent.keyDown(confirmar, { key: "Enter" });
+    fireEvent.click(confirmar);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    const deshacer = screen.getByRole("button", { name: "Deshacer" });
+    expect(document.activeElement).toBe(deshacer);
+    expect(fila(ARANGO)).toBeNull();
+
+    await act(async () => void (await vi.advanceTimersByTimeAsync(60_000)));
+    expect(screen.getByRole("button", { name: "Deshacer" })).toBe(deshacer);
+
+    fireEvent.click(deshacer);
+    await act(async () => restaurada(json({ id: "arango-londono" })));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    expect(fila(ARANGO)).toBeNull();
+    expect(aviso()?.textContent).toContain(`Se restauró «${ARANGO}».`);
+  });
+
+  it("con el puntero el foco sigue yendo al encabezado y el aviso corre sus 10 s", async () => {
+    vi.useFakeTimers();
+    simularFetch({ [BORRAR]: () => json({ id: "arango-londono", papelera: ENTRADA }) });
+    render(<Montaje />);
+    fireEvent.click(boton(`Eliminar: ${ARANGO}`));
+    fireEvent.click(within(dialogo()).getByRole("button", { name: "Eliminar caso" }));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 2, name: "Casos" }));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(10_000)));
+    expect(screen.queryByRole("button", { name: "Deshacer" })).toBeNull();
+  });
+
   it("el aviso de Deshacer dura 10 s", async () => {
     vi.useFakeTimers();
     simularFetch({ [BORRAR]: () => json({ id: "arango-londono", papelera: ENTRADA }) });
