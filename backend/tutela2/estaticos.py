@@ -41,7 +41,11 @@ class CabecerasEstaticas:
                     cabeceras["Cache-Control"] = (
                         CACHE_INMUTABLE if exitosa and ruta.startswith("/assets/") else CACHE_REVALIDAR
                     )
-                if cabeceras.get("content-type", "").startswith("text/html") and not ruta.startswith(PREFIJOS_SIN_CSP):
+                if (
+                    cabeceras.get("content-type", "").startswith("text/html")
+                    and not ruta.startswith(PREFIJOS_SIN_CSP)
+                    and "content-security-policy" not in cabeceras
+                ):
                     cabeceras["Content-Security-Policy"] = CSP
             await send(mensaje)
 

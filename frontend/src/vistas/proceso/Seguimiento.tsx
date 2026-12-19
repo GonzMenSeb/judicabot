@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
-import { api, cancelable, ErrorApi, esAbortado, useEventos } from "../../api";
+import { api, cancelable, ErrorApi, esAbortado, sesionVencida, useEventos } from "../../api";
 import type { Evento } from "../../api/contrato";
 import { estadoServidor, mostrarToast, nombreModelo, plural } from "../../estado";
 import { Aviso, Boton, Cargando, cx } from "../../ui";
@@ -140,7 +140,7 @@ export function Seguimiento(props: PropsSeguimiento) {
   if (conexion === "abierto") yaAbierto.current = true;
   let textoConexion: string;
   if (fin) textoConexion = fin.estado === "error" ? "Ejecución detenida por un error" : "Ejecución terminada";
-  else if (fallido) textoConexion = "Sin conexión con el servidor";
+  else if (fallido) textoConexion = sesionVencida.value ? "Sesión vencida" : "Sin conexión con el servidor";
   else if (conexion === "conectando") textoConexion = yaAbierto.current ? "Reconectando…" : "Conectando…";
   else textoConexion = activa ? `Conectado · ${datosEtapa(activa).titulo}` : "Conectado · esperando el primer paso";
   const claveConexion = fin ? "cerrado" : conexion;
@@ -261,10 +261,12 @@ export function Seguimiento(props: PropsSeguimiento) {
         <Aviso
           class="tz-aviso"
           tipo="alerta"
-          titulo="Se perdió la conexión con el servidor"
+          titulo={sesionVencida.value ? "Su sesión venció y se cortó el seguimiento" : "Se perdió la conexión con el servidor"}
           acciones={<Boton onClick={completo.alReintentar}>Reintentar</Boton>}
         >
-          La ejecución puede seguir en el servidor.
+          {sesionVencida.value
+            ? "La ejecución puede seguir en el servidor. Entre de nuevo con el aviso de arriba y pulse Reintentar."
+            : "La ejecución puede seguir en el servidor."}
         </Aviso>
       )}
       {completo && fallido && !fin && final && <AccionFinal caso={completo.caso} estado={final.estado} />}

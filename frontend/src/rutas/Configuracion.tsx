@@ -1,9 +1,11 @@
 import type { ComponentType } from "preact";
 import { useEffect } from "preact/hooks";
+import { sesionVencida } from "../api";
 import { claveActiva, estadoServidor, nombreModelo } from "../estado";
 import { Cargando } from "../ui/Estados";
 import { Panel } from "../ui/Panel";
 import { claseClave, estadoClave, ID_CONFIGURACION } from "../ui/Topbar";
+import { AvisoSesion } from "./AvisoSesion";
 import { configuracion, hashActual, hashConfiguracion, navegarDirecto, precargarSeccion, SECCIONES_CONFIGURACION, seccionesCargadas, seccionFallida } from "./router";
 import type { SeccionConfiguracion } from "./router";
 
@@ -45,6 +47,7 @@ export function Configuracion() {
       onCerrar={cerrar}
       retorno={`#${ID_CONFIGURACION}`}
     >
+      {sesionVencida.value && seccion !== null && <AvisoSesion />}
       {seccion && seccionFallida.value === seccion ? (
         <p role="alert">
           No se pudo cargar la sección. <button onClick={() => location.reload()}>Recargar</button>

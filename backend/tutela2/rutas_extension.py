@@ -21,7 +21,7 @@ def _rechazo(socket: WebSocket, hola: object, pw: str) -> int | None:
     if not pw:
         return None
     ficha, contrasena = hola.get("ficha"), hola.get("contrasena")
-    if isinstance(ficha, str) and hmac.compare_digest(ficha.encode(), acceso.ficha_extension(pw).encode()):
+    if isinstance(ficha, str) and hmac.compare_digest(acceso.a_bytes(ficha), acceso.a_bytes(acceso.ficha_extension(pw))):
         return None
     if not isinstance(contrasena, str):
         return CIERRE_RECHAZADA

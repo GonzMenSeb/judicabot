@@ -1,6 +1,13 @@
+import type { Page } from "@playwright/test";
 import { capturar, crearCaso, espiarEventos, expect, iniciarRedaccion, leerEventos, test } from "../apoyo";
 
 const CLAVE = process.env.E2E_CLAVE ?? "";
+const AVISO = "Su sesión venció";
+
+async function entrar(page: Page, clave = CLAVE): Promise<void> {
+  await page.getByPlaceholder("Contraseña").fill(clave);
+  await page.getByRole("button", { name: "Entrar" }).click();
+}
 
 test.describe.configure({ mode: "serial" });
 
@@ -59,4 +66,79 @@ test("con sesión: la interfaz y el SSE funcionan detrás de la compuerta", asyn
   const sinSesion = await (await import("@playwright/test")).request.newContext({ baseURL: page.url().split("#")[0] ?? "" });
   expect((await sinSesion.get("/api/casos")).status()).toBe(401);
   await sinSesion.dispose();
+});
+
+test("un enlace guardado sobrevive a la pantalla de acceso, también tras equivocarse de contraseña", async ({ page, vigilante }) => {
+  vigilante.permitir(401, /\/login$/);
+  await page.goto("/#/segunda?e=decidir,error&f=semana");
+  await expect(page).toHaveURL(/\/login#\/segunda\?e=decidir,error&f=semana$/);
+  await entrar(page, "incorrecta");
+  await expect(page.getByText("Contraseña incorrecta.")).toBeVisible();
+  await entrar(page);
+  await expect(page).toHaveURL(/\/#\/segunda\?e=decidir(,|%2C)error&f=semana$/);
+  await expect(page.getByRole("heading", { name: "Fallos de tutela de segunda instancia", level: 1 })).toBeVisible();
+});
+
+test("una página de acceso sin enlace guardado entra en Inicio", async ({ page }) => {
+  await page.goto("/login");
+  await entrar(page);
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByRole("heading", { name: "Elige el proceso a realizar", level: 1 })).toBeVisible();
+});
+
+test("con la sesión vencida la interfaz lo dice, conserva la pantalla y se recupera al entrar en otra pestaña", async ({ page, context, vigilante }) => {
+  vigilante.permitir(401, /\/api\//);
+  await page.goto("/#/configuracion/formato");
+  await entrar(page);
+  const panel = page.getByRole("dialog", { name: "Configuración" });
+  const juez = panel.getByRole("textbox", { name: "Nombre del juez", exact: true });
+  await expect(juez).not.toHaveValue("");
+  const original = await juez.inputValue();
+  const cambio = "JUEZ DE PRUEBA SESIÓN";
+  await juez.fill(cambio);
+  const guardar = panel.getByRole("button", { name: "Guardar formato" });
+
+  await context.clearCookies();
+  await guardar.click();
+  const aviso = panel.getByText(AVISO, { exact: true });
+  await expect(aviso).toBeVisible();
+  await expect(page.getByText("No autenticado")).toHaveCount(0);
+  const volver = panel.getByRole("link", { name: "Entrar de nuevo" });
+  await expect(volver).toHaveAttribute("target", "_blank");
+  await capturar(page, "22-sesion-vencida");
+
+  const [otra] = await Promise.all([context.waitForEvent("page"), volver.click()]);
+  await expect(otra).toHaveURL(/\/login$/);
+  await entrar(otra);
+  await expect(otra).toHaveURL(/\/$/);
+  await otra.close();
+
+  await page.bringToFront();
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(aviso).toBeHidden();
+  await expect(page.getByText("Sesión restablecida. Repita la acción que no se completó.")).toBeVisible();
+  await expect(page).toHaveURL(/#\/configuracion\/formato$/);
+  await expect(juez).toHaveValue(cambio);
+  await guardar.click();
+  await expect(panel.getByRole("region", { name: "Cambios sin guardar" })).toBeHidden();
+  await juez.fill(original);
+  await guardar.click();
+  await expect(panel.getByRole("region", { name: "Cambios sin guardar" })).toBeHidden();
+});
+
+test("con la sesión vencida una sección que aún no se descargó no se confunde con un fallo de la red", async ({ page, context, vigilante }) => {
+  vigilante.permitir(401, /\/api\/|\/assets\//);
+  await page.goto("/login");
+  await entrar(page);
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByRole("heading", { name: "Elige el proceso a realizar", level: 1 })).toBeVisible();
+
+  await context.clearCookies();
+  const modulo = page.waitForResponse((r) => r.url().includes("/assets/") && r.url().endsWith(".js") && r.status() === 401);
+  await page.getByRole("link", { name: /Configuración/ }).click();
+  const respuesta = await modulo;
+  expect(respuesta.headers()["content-type"]).toContain("application/json");
+  await expect(page.getByText(AVISO, { exact: true })).toBeVisible();
+  await expect(page.getByText("No se pudo cargar la sección.")).toBeVisible();
+  await capturar(page, "23-sesion-vencida-seccion");
 });

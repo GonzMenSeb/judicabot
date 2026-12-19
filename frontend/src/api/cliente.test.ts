@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { api, ErrorApi, esCasoNoEncontrado, MENSAJE_RED } from "./cliente";
+import { api, comprobarSesion, ErrorApi, esCasoNoEncontrado, esSesionVencida, MENSAJE_RED } from "./cliente";
+import { MENSAJE_SESION_VENCIDA, sesionVencida } from "./sesion";
 import { esDetalleDescarte } from "./contrato";
 
 afterEach(() => {
@@ -34,6 +35,56 @@ describe("peticion: errores de red", () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(respuesta({ detail: "Caso no encontrado." }, 404)));
     const error = await api.get("/api/casos/x/estado").catch((e: unknown) => e);
     expect(error).toMatchObject({ estado: 404, detalle: "Caso no encontrado.", message: "Caso no encontrado." });
+  });
+});
+
+describe("peticion: sesión vencida", () => {
+  afterEach(() => {
+    sesionVencida.value = false;
+  });
+
+  it("convierte el 401 en un mensaje que dice que hay que volver a entrar y marca la sesión como vencida", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(respuesta({ detail: "No autenticado" }, 401)));
+    const error = await api.get("/api/casos").catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ErrorApi);
+    expect(error).toMatchObject({ estado: 401, message: MENSAJE_SESION_VENCIDA, detalle: MENSAJE_SESION_VENCIDA });
+    expect(esSesionVencida(error)).toBe(true);
+    expect(MENSAJE_SESION_VENCIDA).toMatch(/Entre de nuevo/);
+    expect(sesionVencida.value).toBe(true);
+  });
+
+  it("sigue siendo el mismo mensaje aunque el 401 no traiga cuerpo", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("", { status: 401 })));
+    await expect(api.post("/api/casos/x/run", { cmd: "iniciar" })).rejects.toMatchObject({ message: MENSAJE_SESION_VENCIDA });
+  });
+
+  it("otros errores no marcan la sesión como vencida", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(respuesta({ detail: "No." }, 403)));
+    await api.get("/api/x").catch(() => undefined);
+    expect(sesionVencida.value).toBe(false);
+    expect(esSesionVencida(new ErrorApi(403, null, "x"))).toBe(false);
+    expect(esSesionVencida(new Error("401"))).toBe(false);
+  });
+
+  it("una llamada que vuelve a pasar limpia la marca", async () => {
+    sesionVencida.value = true;
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(respuesta({ ok: true }, 200)));
+    await api.get("/api/casos");
+    expect(sesionVencida.value).toBe(false);
+  });
+
+  it("comprobarSesion distingue sesión vencida, vigente y sin red", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(respuesta({ detail: "x" }, 401)));
+    expect(await comprobarSesion()).toBe("vencida");
+    expect(sesionVencida.value).toBe(true);
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+    expect(await comprobarSesion()).toBe("desconocida");
+    expect(sesionVencida.value).toBe(true);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(respuesta({}, 200)));
+    expect(await comprobarSesion()).toBe("vigente");
+    expect(sesionVencida.value).toBe(false);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(respuesta({ detail: "Falló." }, 500)));
+    expect(await comprobarSesion()).toBe("desconocida");
   });
 });
 
