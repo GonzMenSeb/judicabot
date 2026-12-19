@@ -503,10 +503,12 @@ def _desde_hilo(caso_dir: Path) -> Metadatos | None:
     if not ruta.is_file():
         return None
     from langgraph.checkpoint.sqlite import SqliteSaver
+    from tutela2 import hilos
 
     conexion = sqlite3.connect(ruta, timeout=ESPERA_SQLITE_S, check_same_thread=False)
     try:
-        punto = SqliteSaver(conexion).get_tuple({"configurable": {"thread_id": caso_dir.name}})
+        lector = SqliteSaver(conexion)
+        punto = lector.get_tuple(hilos.configuracion(lector, caso_dir))
     finally:
         conexion.close()
     if punto is None:

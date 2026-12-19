@@ -27,6 +27,7 @@ from tutela2 import (
     expediente,
     fallos,
     graph,
+    hilos,
     ingest,
     llm,
     prompts,
@@ -156,7 +157,9 @@ def _borrar_hilo(caso_dir: Path) -> None:
 def _grafo(caso_dir: Path, cfg: Config, cliente: Any = None) -> Iterator[tuple[Any, dict]]:
     conexion = sqlite3.connect(caso_dir / "hilo.sqlite", check_same_thread=False)
     try:
-        yield graph.construir(cfg, cliente, SqliteSaver(conexion)), {"configurable": {"thread_id": caso_dir.name}}
+        checkpointer = SqliteSaver(conexion)
+        hilo = hilos.configuracion(checkpointer, caso_dir)
+        yield graph.construir(cfg, cliente, checkpointer, caso_dir=caso_dir.resolve()), hilo
     finally:
         conexion.close()
 
@@ -181,7 +184,7 @@ def _grafo_de_lectura(caso_dir: Path) -> Iterator[tuple[Any, dict]]:
     try:
         lector = copy.copy(_LECTOR)
         lector.checkpointer = SqliteSaver(conexion)
-        yield lector, {"configurable": {"thread_id": caso_dir.name}}
+        yield lector, hilos.configuracion(lector.checkpointer, caso_dir)
     finally:
         conexion.close()
 
@@ -222,7 +225,7 @@ def _clasificar(snap: Any) -> tuple[str, dict | None, str | None]:
 
 
 def _regenerar_previo(caso_dir: Path, cfg: Config, valores: dict, capa: dict) -> None:
-    render.render_previo(ed.aplicar(valores, capa), cfg, salidas.trabajo(caso_dir) / "previo.docx")
+    render.render_previo(ed.aplicar({**valores, "caso_dir": str(caso_dir)}, capa), cfg, salidas.trabajo(caso_dir) / "previo.docx")
 
 
 def _guardar_capa(caso_dir: Path, cfg: Config, valores: dict, antes: dict, capa: dict, eventos: list[dict]) -> None:
@@ -265,6 +268,15 @@ def _leer_estado(g: Any, hilo: dict, cfg: Config, caso_dir: Path, regenerar_prev
         estado, caso_dir, ok=estado != "error", payload=payload, resumen=_resumen(valores), error=tope or error
     )
     respuesta["tope_intentos"] = tope is not None
+    if estado == "terminado" and (respuesta["resumen"]["decision"] or {}).get("accion") == "decidir":
+        existentes = set(respuesta["salidas"])
+        if set(valores.get("salidas") or {}) - existentes or not salidas.hay_fallo(existentes):
+            respuesta.update(
+                ok=False, estado="error", salidas_incompletas=True,
+                error="La decisión quedó registrada, pero faltan archivos finales en esta carpeta. "
+                "Pida al administrador recuperar las salidas de este caso de una copia completa. "
+                "No vuelva a procesar los documentos.",
+            )
     if estado == "esperando_decision" and valores.get("ingesta") is not None:
         plan = contexto_documentos.caso_concreto(Ingesta.model_validate(valores["ingesta"]), cfg)
         respuesta["resumen"]["avisos_contexto"] = [r.aviso(caso=True, previo=True) for r in plan.recortes]
@@ -451,8 +463,7 @@ def _motivo_auto(cambios: Any) -> str | None:
 def revisar(caso_dir: str | Path, roles: dict[str, str] | None = None, auto: dict | None = None) -> dict:
     caso_dir = Path(caso_dir).resolve()
     try:
-        # Antes de _hilo_vigente, que con un hilo vacío borra la decisión; y antes de escribir nada: generar_previos
-        # rehace C01Principal y se llevaría el fallo de una redacción cuyo historial se perdió.
+        # generar_previos rehace C01Principal y se llevaría el fallo de una redacción cuyo historial se perdió.
         perdido = descarte.trabajo_huerfano(caso_dir)
         if perdido:
             return _rechazo_descarte(caso_dir, perdido, "revisar")
@@ -511,9 +522,6 @@ def revisar(caso_dir: str | Path, roles: dict[str, str] | None = None, auto: dic
 def iniciar(caso_dir: str | Path, descartar: bool = False, confirmar_sin_texto: list[str] | None = None) -> dict:
     caso_dir = Path(caso_dir).resolve()
     try:
-        # Se calcula antes y, si hay trabajo huérfano, no se llama a _hilo_vigente: con un hilo vacío lo borra y se lleva
-        # decision.json (y la copia de la papelera ya no la tendría), aunque el usuario se niegue. Sin datos en el hilo
-        # _hilo_vigente respondería False de todos modos.
         perdido = descarte.trabajo_huerfano(caso_dir)
         if not perdido and _hilo_vigente(caso_dir):
             actual = estado(caso_dir)
@@ -563,11 +571,10 @@ def iniciar(caso_dir: str | Path, descartar: bool = False, confirmar_sin_texto: 
 def _hilo_vigente(caso_dir: Path) -> bool:
     if not (caso_dir / "hilo.sqlite").exists():
         return False
-    cfg = cfgmod.cargar(caso_dir)
-    with _grafo(caso_dir, cfg) as (g, hilo):
+    with _grafo_de_lectura(caso_dir) as (g, hilo):
         vacio = _clasificar(g.get_state(hilo))[0] == "sin_iniciar"
-    if vacio:
-        _borrar_hilo(caso_dir)
+    if vacio and descarte.hilo_con_datos(caso_dir):
+        raise hilos.HistorialNoReconocido()
     return not vacio
 
 
@@ -580,6 +587,8 @@ def estado(caso_dir: str | Path) -> dict:
                 respuesta = _leer_estado(g, hilo, cfg, caso_dir)
             if respuesta["estado"] != "sin_iniciar":
                 return respuesta
+            if descarte.hilo_con_datos(caso_dir):
+                raise hilos.HistorialNoReconocido()
         ing = _cargar_ingesta(caso_dir)
         respuesta = (
             _respuesta("sin_iniciar", caso_dir)
@@ -744,7 +753,7 @@ def _mensaje_tope(snap: Any, cfg: Config, caso_dir: Path) -> str | None:
 
 def _completar_descarte(g: Any, hilo: dict, cfg: Config, caso_dir: Path) -> dict:
     snap = g.get_state(hilo)
-    if not correcciones.en_restauracion(snap) or snap.values.get("caso_dir") != str(caso_dir):
+    if not correcciones.en_restauracion(snap):
         raise correcciones.NoDescartable("No se puede completar la restauración en este punto del historial.")
     g.invoke(None, hilo, durability="sync")
     return _leer_estado(g, hilo, cfg, caso_dir)
@@ -762,7 +771,7 @@ def descartar_correccion(caso_dir: str | Path, punto: str) -> dict:
             raise correcciones.NoDescartable("El estado del caso cambió. Recargue Proceso antes de descartar la corrección.")
         if not correcciones.en_restauracion(snap):
             actualizacion = correcciones.plan(snap, caso_dir)
-            g.update_state(hilo, {**actualizacion, "caso_dir": str(caso_dir)}, as_node="decision")
+            g.update_state(hilo, actualizacion, as_node="decision")
         return _completar_descarte(g, hilo, cfg, caso_dir)
 
 
@@ -779,6 +788,8 @@ def continuar(caso_dir: str | Path, forzar: bool = False) -> dict:
         with _grafo(caso_dir, cfg, llm.cliente_para(cfg)) as (g, hilo):
             snap = g.get_state(hilo)
             actual, _, _ = _clasificar(snap)
+            if actual == "sin_iniciar":
+                return _respuesta(actual, caso_dir, ok=False, error="No hay un historial de redacción que se pueda continuar.")
             if actual == "error" and not forzar:
                 respuesta = _leer_estado(g, hilo, cfg, caso_dir)
                 if respuesta["tope_intentos"]:

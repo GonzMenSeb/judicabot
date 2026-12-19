@@ -325,7 +325,7 @@ def identificar(caso_dir: Path) -> dict:
 
     api = server._api()
     preferencias.aplicar_entorno(preferencias.leer(server._preferencias()))
-    caso_dir = Path(caso_dir)
+    caso_dir = Path(caso_dir).resolve()
     cfg = cfgmod.cargar(caso_dir)
     # El grafo se arma sin cliente del modelo: ningún nodo que lo use puede correr durante el cambio.
     with api._grafo(caso_dir, cfg) as (g, hilo):
@@ -333,7 +333,7 @@ def identificar(caso_dir: Path) -> dict:
         estado, _, _ = api._clasificar(snap)
         if estado != "esperando_decision":
             return api._respuesta(estado, caso_dir, ok=False, error=NO_ESPERANDO)
-        valores = dict(snap.values)
+        valores = {**snap.values, "caso_dir": str(caso_dir)}
         anterior = _identificacion(valores.get("apoderados"))
         if not _por_identificar(anterior):
             registro_apoderados.espejar(caso_dir, anterior)
@@ -345,15 +345,12 @@ def identificar(caso_dir: Path) -> dict:
         if ident is None:
             # Ni el expediente ni las partes cambiaron desde la identificación anterior: no hay qué rehacer.
             return api._leer_estado(g, hilo, cfg, caso_dir)
-        # El nodo copió la identificación al registro de la carpeta que guarda el estado; esta es la de hoy.
         registro_apoderados.espejar(caso_dir, ident)
         if estado_apoderados.fallida(ident):
             return api._respuesta(estado, caso_dir, ok=False, error=" ".join(ident.alertas) or FALLIDA)
         cambios = {k: v for k, v in salida.items() if k in ("apoderados", "alertas", "intentos", "bitacora")}
         g.invoke(Command(update=cambios), hilo, durability="sync")
         respuesta = api._leer_estado(g, hilo, cfg, caso_dir, regenerar_previo=True)
-    if Path(valores["caso_dir"]).resolve() != caso_dir.resolve():
-        _encolar(caso_dir, [a.cedula for a in ident.apoderados if a.cedula])
     log.info(
         "%s: apoderados identificados en un caso que no los tenía (%d apoderados)", caso_dir.name, len(ident.apoderados)
     )

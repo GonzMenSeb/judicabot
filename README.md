@@ -252,6 +252,12 @@ salidas/trabajo/                           previo, informe_verificacion, declara
 
 Los nombres terminan con los dígitos 13 a 21 del radicado (`YYYYNNNNN`). `nuevo` borra `salidas/` completo (con `--descartar` si ya hay borrador, decisión o fallo; antes copia el caso a la papelera).
 
+### Trasladar o restaurar un expediente
+
+Detenga el servidor antes de mover o copiar carpetas de casos. Restaure la carpeta completa del expediente bajo el `CASOS_DIR` de destino, incluidos `hilo.sqlite`, `insumos/`, `salidas/` y las ediciones y ajustes guardados. Puede mantener o cambiar el nombre de la carpeta: la redacción continúa desde el historial que trae esa copia y los archivos se generan allí, no en la ubicación anterior.
+
+Si la copia no trae un historial utilizable o un expediente ya resuelto no trae sus archivos finales, revise el respaldo antes de volver a procesar los documentos. No se elige entre historiales ambiguos ni se regenera automáticamente un fallo ya registrado.
+
 ## Frontend (`frontend/`)
 
 Preact 10, `@preact/signals`, Vite y TypeScript estricto; sin otras dependencias de interfaz. Los textos están en español.
