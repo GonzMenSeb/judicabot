@@ -17,6 +17,8 @@ from tutela2.jev_metadatos import ROLES_IMPUGNANTE, SENTIDOS, verificar_apertura
 from tutela2.llm import FakeClient
 from tutela2.models import AperturaLLM, Doc, Ingesta, Metadatos, MetadatosLLM, Pagina, Rol
 
+pytestmark = pytest.mark.usefixtures("dataset_sintetico")
+
 CFG_SOMBRA = Config(jev=JevConfig(modo="sombra"))
 RESUELVE = "RESUELVE: PRIMERO: AMPARAR los derechos fundamentales de la accionante. SEGUNDO: ORDENAR a la entidad accionada autorizar el procedimiento."
 ENCABEZADO_IMPUGNACION = "Señor Juez. Referencia: acción de tutela. Impugnación presentada por la entidad accionada contra el fallo de primera instancia."

@@ -14,6 +14,8 @@ from tutela2.jev_roles import EVIDENCIA_JEV, OpinionRol, aplicar, rellenable
 from tutela2.llm import FakeClient
 from tutela2.models import Doc, Ingesta, Pagina
 
+pytestmark = pytest.mark.usefixtures("dataset_sintetico")
+
 TEXTO_SIN_RASGOS = "Lorem ipsum dolor sit amet consectetur adipiscing elit."
 APAGADO = Config()
 SOMBRA = Config(jev=JevConfig(modo="sombra"))
