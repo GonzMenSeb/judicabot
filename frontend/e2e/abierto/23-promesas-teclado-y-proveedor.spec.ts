@@ -60,30 +60,39 @@ test("Documentos nombra el proveedor y el modelo que usará el caso, y a quién 
   const id = await idDeCaso(request, nombre);
   const base = `/api/casos/${id}`;
   const frase = page.getByText(/Redactar apertura y consideraciones/);
-
-  await page.goto(`/#/segunda/${id}/documentos`);
-  await expect(frase).toHaveText(/con Sonnet 5\.5 tarda unos minutos.*Se envía el texto de los documentos a Anthropic\./);
-
+  const original = (await (await request.get("/api/ia")).json()) as { proveedor: string; modelo: string; gemini: { modelo: string; razonamiento: string } };
   const config = (await (await request.get(`${base}/config`)).json()) as { llm: Record<string, unknown> };
-  for (const [llm, esperado, noDebe] of [
-    [{ proveedor: "gemini" }, /con Gemini 4 Argon tarda.*a Gemini \(Google\)\./, /Sonnet|Anthropic/],
-    [{ proveedor: "anthropic", modelo: "claude-haiku-5-5" }, /con Haiku 5\.5 tarda.*a Anthropic\./, /Sonnet/],
-    [{ proveedor: "fake" }, /con el proveedor de prueba tarda unos minutos y se detiene antes de la decisión\.$/, /Se envía|Sonnet|Anthropic/],
-  ] as const) {
-    const guardado = await request.put(`${base}/config`, { data: { ...config, llm: { ...config.llm, ...llm } } });
-    expect(guardado.ok()).toBeTruthy();
+  try {
+    for (const [preferencias, esperado, noDebe] of [
+      [{ proveedor: "anthropic", modelo: "claude-sonnet-5-5" }, /con Sonnet 5\.5 tarda unos minutos.*Se envía el texto de los documentos a Anthropic\./, /Gemini|Haiku/],
+      [{ proveedor: "gemini", gemini: { modelo: "gemini-4-argon", razonamiento: "high" } }, /con Gemini 4 Argon tarda.*a Gemini \(Google\)\./, /Sonnet|Anthropic/],
+      [{ proveedor: "anthropic", modelo: "claude-haiku-5-5" }, /con Haiku 5\.5 tarda.*a Anthropic\./, /Sonnet|Gemini/],
+    ] as const) {
+      expect((await request.put("/api/ia", { data: preferencias })).ok()).toBeTruthy();
+      await page.goto(`/#/segunda/${id}/documentos`);
+      await page.reload();
+      await expect(frase).toHaveText(esperado);
+      await expect(frase).not.toHaveText(noDebe);
+    }
+
+    const prueba = await request.put(`${base}/config`, { data: { ...config, llm: { ...config.llm, proveedor: "fake" } } });
+    expect(prueba.ok()).toBeTruthy();
     await page.reload();
-    await expect(frase).toHaveText(esperado);
-    await expect(frase).not.toHaveText(noDebe);
+    await expect(frase).toHaveText(/con el proveedor de prueba tarda unos minutos y se detiene antes de la decisión\.$/);
+    await expect(frase).not.toHaveText(/Se envía|Sonnet|Haiku|Anthropic|Gemini/);
+  } finally {
+    await request.put(`${base}/config`, { data: config });
+    await request.put("/api/ia", { data: { proveedor: original.proveedor, modelo: original.modelo, gemini: original.gemini } });
   }
-  expect((await request.put(`${base}/config`, { data: config })).ok()).toBeTruthy();
 });
 
 test("Inteligencia artificial avisa que el texto del expediente sale al proveedor, con el art. 8.6", async ({ page }) => {
   await page.goto("/#/configuracion/ia");
   const aviso = page.locator(".aviso").filter({ hasText: "El texto del expediente sale del despacho" });
-  await expect(aviso).toContainText("Al redactar, el servidor envía a Anthropic el texto de los documentos del caso");
+  await expect(aviso).toContainText(/Al redactar, el servidor envía a (Anthropic|Gemini \(Google\)) el texto de los documentos del caso/);
   await expect(aviso).toContainText("art. 8.6 del Acuerdo PCSJA24-12243");
+  await page.locator("label", { hasText: "Anthropic" }).first().click();
+  await expect(aviso).toContainText("envía a Anthropic");
   await page.locator("label", { hasText: "Gemini (Google)" }).first().click();
   await expect(aviso).toContainText("envía a Gemini (Google)");
 });
