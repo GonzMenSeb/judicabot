@@ -239,6 +239,7 @@ export function Seguimiento(props: PropsSeguimiento) {
           }
           accion={final?.resumen?.decision?.accion ?? null}
           tope={Boolean(final?.tope_intentos)}
+          terminado={final?.estado === "terminado" && !final.job_activo}
           correccion={final?.correccion_descartable}
           proveedor={final?.proveedor_llm ?? null}
           alNuevoJob={completo.alNuevoJob}

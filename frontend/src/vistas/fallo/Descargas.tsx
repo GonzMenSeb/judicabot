@@ -14,6 +14,8 @@ interface Props {
   /** El fallo se generó con reglas de calidad sin cumplir: el chip no lo da por listo. */
   requiereRevision?: boolean;
   onActualizar?: () => void;
+  /** Con un caso terminado y sin una ejecución en curso: abre la confirmación para volver a generar el fallo con lo ya guardado. */
+  onRegenerar?: () => void;
 }
 
 const ETIQUETA_ESTADO: Record<EstadoCaso["estado"], string> = {
@@ -42,7 +44,7 @@ interface FalloDescarga {
   sesion: boolean;
 }
 
-export function Descargas({ caso, principal, grupos, avisos, estado, requiereRevision = false, onActualizar }: Props) {
+export function Descargas({ caso, principal, grupos, avisos, estado, requiereRevision = false, onActualizar, onRegenerar }: Props) {
   const chip = estadoChip(estado, principal !== null, requiereRevision);
   const [fallida, setFallida] = useState<FalloDescarga | null>(null);
   const hayAvisos = avisos.revise.length > 0 || avisos.recuerde.length > 0 || avisos.citasVerificadas > 0;
@@ -92,6 +94,11 @@ export function Descargas({ caso, principal, grupos, avisos, estado, requiereRev
           <Boton href={urlZip(caso)} download={`${caso}.zip`} onClick={bajar(urlZip(caso), `${caso}.zip`)}>
             Descargar todo (.zip)
           </Boton>
+          {onRegenerar && (
+            <Boton variante="fantasma" onClick={onRegenerar}>
+              Regenerar el fallo
+            </Boton>
+          )}
         </div>
       </section>
 
