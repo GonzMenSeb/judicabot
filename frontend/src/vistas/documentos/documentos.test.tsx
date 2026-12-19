@@ -633,6 +633,55 @@ describe("Documentos", () => {
       expect(texto).toBe("Redactar apertura y consideraciones con el proveedor de prueba tarda unos minutos y se detiene antes de la decisión.");
     });
 
+    it("tras guardar cambios sigue nombrando el proveedor y el modelo del caso aunque la respuesta del guardado no los traiga", async () => {
+      base(
+        { ...estadoRevision(), proveedor_llm: "gemini", modelo_llm: "gemini-4-argon" },
+        { "PUT /api/casos/c1/revision": () => ok(estadoRevision()) },
+      );
+      estadoServidor.value = servidor;
+      render(<Documentos caso="c1" />);
+      expect(await frase()).toContain("con Gemini 4 Argon");
+      fireEvent.change(await screen.findByRole("combobox", { name: "Rol de 004.pdf" }), { target: { value: "memorial" } });
+      fireEvent.click(screen.getByRole("button", { name: "Guardar cambios" }));
+      await waitFor(() => expect(toasts.value.map((t) => t.texto)).toContain("Cambios guardados."));
+      const texto = await frase();
+      expect(texto).toContain("con Gemini 4 Argon");
+      expect(texto).toContain("a Gemini (Google).");
+      expect(texto).not.toContain("Sonnet");
+    });
+
+    it("tras guardar cambios un caso de prueba sigue sin anunciar ningún envío", async () => {
+      base({ ...estadoRevision(), proveedor_llm: "fake", modelo_llm: "claude-sonnet-5-5" }, { "PUT /api/casos/c1/revision": () => ok(estadoRevision()) });
+      estadoServidor.value = servidor;
+      render(<Documentos caso="c1" />);
+      expect(await frase()).toContain("con el proveedor de prueba");
+      fireEvent.change(await screen.findByRole("combobox", { name: "Rol de 004.pdf" }), { target: { value: "memorial" } });
+      fireEvent.click(screen.getByRole("button", { name: "Guardar cambios" }));
+      await waitFor(() => expect(toasts.value.map((t) => t.texto)).toContain("Cambios guardados."));
+      expect(await frase()).not.toContain("Se envía");
+    });
+
+    it("si las preferencias de IA cambian con la pantalla abierta (panel de Configuración), vuelve a preguntar por el modelo y el proveedor del caso", async () => {
+      let efectivo: Partial<EstadoCaso> = { proveedor_llm: "anthropic", modelo_llm: "claude-sonnet-5-5" };
+      instalar({
+        "GET /api/casos/c1/estado": () => ok({ ...estadoRevision(), ...efectivo }),
+        "GET /api/casos/c1/resumen": () => ok(resumenCaso()),
+        "GET /api/estado-servidor": () => ok(servidor),
+      });
+      estadoServidor.value = servidor;
+      render(<Documentos caso="c1" />);
+      expect(await frase()).toContain("con Sonnet 5.5");
+
+      efectivo = { proveedor_llm: "anthropic", modelo_llm: "claude-haiku-5-5" };
+      act(() => void (estadoServidor.value = { ...servidor, modelo: "claude-haiku-5-5" }));
+      await waitFor(async () => expect(await frase()).toContain("con Haiku 5.5"));
+
+      efectivo = { proveedor_llm: "gemini", modelo_llm: "gemini-4-argon" };
+      act(() => void (estadoServidor.value = { ...servidor, proveedor: "gemini", modelo: "gemini-4-argon" }));
+      await waitFor(async () => expect(await frase()).toContain("a Gemini (Google)."));
+      expect(await frase()).toContain("con Gemini 4 Argon");
+    });
+
     it("si el servidor no informa el modelo del caso (config ilegible) conserva el del servidor", async () => {
       base({ ...estadoRevision(), proveedor_llm: null, modelo_llm: null });
       estadoServidor.value = servidor;
