@@ -17,6 +17,7 @@ import {
   citasDeVista,
   destinoSinFallo,
   esVistaLegible,
+  faltanSalidas,
   faltasDeVista,
   rutaFallo,
 } from "./datos";
@@ -187,7 +188,7 @@ function FalloCaso({ caso }: { caso: string }) {
   const { vista, sinVista, archivos, estado } = carga;
   const principal = rutaFallo(archivos);
 
-  if (!vista && !principal && estado?.estado !== "terminado") {
+  if (!vista && !principal && estado?.estado !== "terminado" && !faltanSalidas(estado)) {
     const { texto, destino } = destinoSinFallo(caso, estado);
     return (
       <div data-vista="fallo" class="fallo">

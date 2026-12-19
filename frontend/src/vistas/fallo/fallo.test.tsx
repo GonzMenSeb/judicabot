@@ -473,4 +473,63 @@ describe("Fallo: descargas", () => {
     expect(screen.queryByRole("link", { name: "Descargar fallo" })).toBeNull();
     expect(screen.getByRole("link", { name: "Descargar todo (.zip)" })).toBeTruthy();
   });
+
+  describe("con salidas incompletas (el servidor lo informa como error aunque la decisión quedó registrada)", () => {
+    const MENSAJE =
+      "La decisión quedó registrada, pero faltan archivos finales en esta carpeta. Pida al administrador recuperar las salidas de este caso de una copia completa. No vuelva a procesar los documentos.";
+    const incompleto = (archivos: string[]): EstadoCaso => ({
+      ...ESTADO,
+      ok: false,
+      estado: "error",
+      error: MENSAJE,
+      salidas_incompletas: true,
+      salidas: archivos,
+      resumen: { ...ESTADO.resumen, decision: { accion: "decidir" } },
+    });
+
+    it("sin el .docx dice que falta el archivo del fallo, no «Proceso con error», y no ofrece descargarlo", async () => {
+      const sinDocx = ARCHIVOS.filter((a) => !a.endsWith("003FalloSegunda202600412.docx"));
+      responder({ salidas: { archivos: sinDocx }, estado: incompleto(sinDocx) });
+      render(<Fallo caso="caso-1" />);
+      expect(await screen.findByRole("heading", { name: "Vista previa del fallo" })).toBeTruthy();
+      expect(screen.getByText("Falta el archivo del fallo")).toBeTruthy();
+      expect(screen.getByText("Falta el archivo del fallo (.docx)")).toBeTruthy();
+      expect(screen.getByText(/no se incluirá en el .zip/)).toBeTruthy();
+      expect(screen.queryByText("Proceso con error")).toBeNull();
+      expect(screen.queryByText("Fallo generado")).toBeNull();
+      expect(screen.queryByRole("link", { name: "Descargar fallo" })).toBeNull();
+      expect(screen.getByRole("link", { name: "Descargar todo (.zip)" })).toBeTruthy();
+    });
+
+    it("con el .docx y sin otros archivos finales no lo da por generado y muestra lo que explica el servidor", async () => {
+      const sinOficio = ARCHIVOS.filter((a) => !a.endsWith("OficioRemiteCorteConstitucional.docx"));
+      responder({ salidas: { archivos: sinOficio }, estado: incompleto(sinOficio) });
+      render(<Fallo caso="caso-1" />);
+      expect(await screen.findByRole("heading", { name: "Vista previa del fallo" })).toBeTruthy();
+      expect(screen.getByText("Faltan archivos del caso")).toBeTruthy();
+      expect(screen.getByText("Faltan archivos finales del caso")).toBeTruthy();
+      expect(screen.getByText(MENSAJE)).toBeTruthy();
+      expect(screen.queryByText("Proceso con error")).toBeNull();
+      expect(screen.queryByText("Fallo generado")).toBeNull();
+      expect(screen.queryByText("Falta el archivo del fallo (.docx)")).toBeNull();
+      expect(screen.getByRole("link", { name: "Descargar fallo" })).toBeTruthy();
+    });
+
+    it("sin vista previa ni .docx no dice «Aún no hay fallo» ni que el proceso quedó a medias", async () => {
+      const sinFallo = ARCHIVOS.filter((a) => !a.endsWith(".docx") || a.startsWith("por_radicar"));
+      responder({ vista: new ErrorApi(404, "sin vista", "sin vista"), salidas: { archivos: sinFallo }, estado: incompleto(sinFallo) });
+      render(<Fallo caso="caso-1" />);
+      expect(await screen.findByText("El fallo no tiene vista previa")).toBeTruthy();
+      expect(screen.getByText("Falta el archivo del fallo (.docx)")).toBeTruthy();
+      expect(screen.queryByText("Aún no hay fallo para este caso")).toBeNull();
+      expect(screen.queryByText(/quedó a medias/)).toBeNull();
+    });
+
+    it("un error sin ese indicio sigue siendo «Proceso con error»", async () => {
+      responder({ estado: { ...ESTADO, estado: "error", error: "x", salidas_incompletas: false } });
+      render(<Fallo caso="caso-1" />);
+      expect(await screen.findByText("Proceso con error")).toBeTruthy();
+      expect(screen.queryByText("Faltan archivos del caso")).toBeNull();
+    });
+  });
 });

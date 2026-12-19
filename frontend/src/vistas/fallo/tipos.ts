@@ -35,6 +35,8 @@ export interface EstadoCaso {
   proveedor_llm?: ProveedorCaso | null;
   /** Salidas o decisión de una redacción anterior sin un hilo que las respalde (o con el hilo dañado). */
   historial_perdido?: boolean;
+  /** Con `estado: "error"`: la decisión quedó registrada y el proceso terminó, pero faltan archivos finales en la carpeta del caso. */
+  salidas_incompletas?: boolean;
 }
 
 export interface SalidasRespuesta {
