@@ -756,8 +756,13 @@ def nodo_ensamblar(state: Estado, cfg: Config) -> dict:
     return {"salidas": salidas}
 
 
-def construir(cfg: Config, llm: LLMClient, checkpointer: Any, jev: JevClient | None = None):
+def construir(
+    cfg: Config, llm: LLMClient, checkpointer: Any, jev: JevClient | None = None, *, caso_dir: Path | None = None
+):
     verificador_jev = jev if jev is not None else cliente_jev(cfg)
+
+    def local(state: Estado) -> Estado:
+        return {**state, "caso_dir": str(caso_dir)} if caso_dir is not None else state
 
     def tras_validar_apertura(state: Estado) -> Literal["apertura", "apoderados"]:
         reintentar = state.get("errores") and state.get("intentos", {}).get("apertura", 0) < cfg.max_intentos
@@ -782,16 +787,16 @@ def construir(cfg: Config, llm: LLMClient, checkpointer: Any, jev: JevClient | N
         return "caso_concreto" if reintentar else "ensamblar"
 
     g = StateGraph(Estado)
-    g.add_node("apertura", lambda s: nodo_apertura(s, cfg, llm))
+    g.add_node("apertura", lambda s: nodo_apertura(local(s), cfg, llm))
     g.add_node("validar_apertura", lambda s: nodo_validar_apertura(s, cfg, verificador_jev))
-    g.add_node("apoderados", lambda s: nodo_apoderados(s, cfg, llm))
-    g.add_node("consideraciones", lambda s: nodo_consideraciones(s, cfg, llm))
+    g.add_node("apoderados", lambda s: nodo_apoderados(local(s), cfg, llm))
+    g.add_node("consideraciones", lambda s: nodo_consideraciones(local(s), cfg, llm))
     g.add_node("verificar_consideraciones", lambda s: nodo_verificar_consideraciones(s, cfg))
     g.add_node("decision", nodo_decision)
-    g.add_node("restaurar_decision", correcciones.restaurar_archivo)
-    g.add_node("caso_concreto", lambda s: nodo_caso_concreto(s, cfg, llm))
+    g.add_node("restaurar_decision", lambda s: correcciones.restaurar_archivo(local(s)))
+    g.add_node("caso_concreto", lambda s: nodo_caso_concreto(local(s), cfg, llm))
     g.add_node("validar_caso", lambda s: nodo_validar_caso(s, cfg))
-    g.add_node("ensamblar", lambda s: nodo_ensamblar(s, cfg))
+    g.add_node("ensamblar", lambda s: nodo_ensamblar(local(s), cfg))
 
     g.add_edge(START, "apertura")
     g.add_edge("apertura", "validar_apertura")

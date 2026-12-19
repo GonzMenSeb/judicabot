@@ -70,7 +70,7 @@ from pathlib import Path
 from time import sleep, time_ns
 from typing import Any, Callable, Iterator
 
-from tutela2 import resumen_segunda
+from tutela2 import resumen_segunda, salidas
 from tutela2 import termino as plazos
 
 log = logging.getLogger("tutela2.resumen_caso")
@@ -83,7 +83,8 @@ INTENTOS_ASENTAR = 5
 PROCESO = "segunda"
 RASTREADOS = (
     "caso.json", "hilo.sqlite", "hilo.sqlite-wal", "decision.json", "config.json", "salidas", "insumos",
-    plazos.AUTO, plazos.ARCHIVO,
+    plazos.AUTO, plazos.ARCHIVO, "/".join(("salidas", *salidas.PRINCIPAL)), "salidas/por_radicar",
+    "salidas/borradores_correo", "salidas/trabajo",
 )
 
 ESTADOS = ("sin_iniciar", "revision", "incompleto", "esperando_decision", "terminado", "error")
@@ -172,7 +173,7 @@ def campos_desde_estado(respuesta: dict[str, Any] | None) -> dict[str, Any]:
         if resumen:
             decision = resumen.get("decision") or {}
             etapa = 3 if decision.get("accion") == "decidir" else 1
-            siguiente = SIGUIENTE_PASO_REANUDAR
+            siguiente = SIGUIENTE_PASO["error"] if respuesta.get("salidas_incompletas") else SIGUIENTE_PASO_REANUDAR
         else:
             etapa, siguiente = 0, SIGUIENTE_PASO["error"]
     else:
