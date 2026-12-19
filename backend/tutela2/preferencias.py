@@ -12,6 +12,7 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, ValidationInfo, field_validator, model_validator
 from pydantic_core import PydanticCustomError
 
+from tutela2 import almacenamiento, validacion
 from tutela2 import config as cfgmod
 
 log = logging.getLogger("tutela2.preferencias")
@@ -29,7 +30,7 @@ Effort = Literal[cfgmod.ESFUERZOS]
 RazonamientoGemini = Literal[cfgmod.NIVELES_GEMINI]
 
 COMPLETAS = {"completas": True}
-_SOLO_LECTURA = ("modelos", "modelos_gemini", "razonamientos_gemini", "api_key", "gemini_key", "jev_key", "jev_key_invalida", "origen")
+_SOLO_LECTURA = ("modelos", "modelos_gemini", "razonamientos_gemini", "api_key", "gemini_key", "jev_key", "jev_key_invalida", "origen", "aviso")
 _VARIABLES = {
     ("proveedor",): "TUTELA2_PROVEEDOR_LLM",
     ("modelo",): "TUTELA2_MODELO",
@@ -139,26 +140,59 @@ def _quitar(datos: dict[str, Any], ruta: tuple[Any, ...]) -> None:
         datos.pop(ruta[-1], None)
 
 
-def _depurar(bruto: Any, origen: str) -> Preferencias:
+_IGNORADAS_POR_POLITICA = frozenset({"modelo_no_permitido", "razonamiento_no_admitido"})
+
+
+def _depurar_con_ignoradas(bruto: Any, origen: str) -> tuple[Preferencias, list[str]]:
+    """Las preferencias válidas de ``bruto`` y, de las que se descartaron, «campo (motivo)»; las que solo dejó fuera
+    ``TUTELA2_MODELOS_PERMITIDOS`` no cuentan: es la política del servidor, no un archivo dañado."""
     if not isinstance(bruto, dict):
-        return Preferencias()
+        return Preferencias(), []
     bruto = copy.deepcopy(bruto)
+    ignoradas: list[str] = []
     for _ in range(16):
         try:
-            return Preferencias.model_validate(bruto, context=COMPLETAS)
+            return Preferencias.model_validate(bruto, context=COMPLETAS), ignoradas
         except ValidationError as exc:
             for e in exc.errors():
                 log.warning("Se ignora la preferencia %s de %s: %s", ".".join(map(str, e["loc"])), origen, e["type"])
+                if e["type"] not in _IGNORADAS_POR_POLITICA:
+                    ignoradas.append(f"«{'.'.join(map(str, e['loc']))}» ({validacion.mensaje_campo(e).rstrip('.')})")
                 _quitar(bruto, e["loc"])
-    return Preferencias()
+    return Preferencias(), ignoradas
+
+
+def _depurar(bruto: Any, origen: str) -> Preferencias:
+    return _depurar_con_ignoradas(bruto, origen)[0]
+
+
+def _leer_con_problema(archivo: Path) -> tuple[Preferencias, str | None]:
+    """Las preferencias del archivo y, si existe pero no se pudo usar (entero o en parte), por qué, en español."""
+    if not archivo.is_file():
+        return Preferencias(), None
+    datos, motivo = validacion.leer_json_objeto(archivo)
+    if datos is None:
+        return Preferencias(), f"no se pudo leer: {motivo}"
+    prefs, ignoradas = _depurar_con_ignoradas(datos, archivo.name)
+    return prefs, (f"tiene valores que no se pueden usar y se ignoran: {', '.join(ignoradas)}" if ignoradas else None)
 
 
 def leer(archivo: Path) -> Preferencias:
-    try:
-        bruto = json.loads(archivo.read_text(encoding="utf-8-sig"))
-    except (OSError, ValueError):
-        return Preferencias()
-    return _depurar(bruto, archivo.name)
+    return _leer_con_problema(archivo)[0]
+
+
+AVISO_ILEGIBLE = (
+    "El archivo de preferencias (" + ARCHIVO + ") {problema}. Mientras no se corrija, rigen los valores por defecto del servidor "
+    "y las variables TUTELA2_* en lugar de lo que usted guardó. Si guarda ahora, el archivo se conserva como copia junto a él "
+    "(con la extensión .bak) y se reemplaza solo por lo que ve en pantalla."
+)
+AVISO_COPIA = "Se guardaron las preferencias. El archivo anterior no se podía usar: se conservó una copia como «{copia}» en la carpeta de casos del servidor."
+
+
+def aviso_archivo(archivo: Path) -> str | None:
+    """Qué decirle a quien abre la pantalla de IA si el archivo de preferencias existe y no se pudo usar; ``None`` si no hay nada que avisar."""
+    problema = _leer_con_problema(archivo)[1]
+    return None if problema is None else AVISO_ILEGIBLE.format(problema=problema)
 
 
 def _fusionar(base: dict[str, Any], cambios: dict[str, Any]) -> dict[str, Any]:
@@ -182,13 +216,21 @@ def _escribir(archivo: Path, datos: dict[str, Any]) -> None:
         raise
 
 
-def actualizar(archivo: Path, cambios: Preferencias) -> Preferencias:
+def actualizar_con_copia(archivo: Path, cambios: Preferencias) -> tuple[Preferencias, Path | None]:
+    """Guarda ``cambios`` sobre lo que haya. Si el archivo existía y no se pudo usar (entero o en parte), antes se
+    guarda una copia y se devuelve su ruta: lo que se descartaba no se pierde sin avisar."""
     with _LOCK:
-        datos = _fusionar(_a_dict(leer(archivo)), _a_dict(cambios))
+        actuales, problema = _leer_con_problema(archivo)
+        datos = _fusionar(_a_dict(actuales), _a_dict(cambios))
         prefs = Preferencias.model_validate(datos, context=COMPLETAS)
+        copia = almacenamiento.copia_de_respaldo(archivo) if problema is not None else None
         _escribir(archivo, datos)
         aplicar_entorno(prefs)
-        return prefs
+        return prefs, copia
+
+
+def actualizar(archivo: Path, cambios: Preferencias) -> Preferencias:
+    return actualizar_con_copia(archivo, cambios)[0]
 
 
 def aplicar_entorno(prefs: Preferencias) -> None:

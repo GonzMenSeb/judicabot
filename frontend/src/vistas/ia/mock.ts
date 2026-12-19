@@ -32,6 +32,7 @@ let preferencias: PreferenciasIa = {
     max_tokens: { fuente: "defecto", variable: null },
     max_retries: { fuente: "defecto", variable: null },
   },
+  aviso: null,
 };
 
 function errores(cuerpo: PreferenciasIaCuerpo): { campo: string; mensaje: string }[] {

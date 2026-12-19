@@ -194,6 +194,8 @@ export interface FormatoRespuesta {
   documentos: { id: string; nombre: string }[];
   /** Identifica el contenido guardado: se devuelve como `version_base` al guardar para no reemplazar lo que otro guardó antes. */
   version: string;
+  /** El archivo guardado no se pudo leer (y `valores` son los de fábrica), o este guardado acaba de reemplazar uno ilegible y dejó una copia. */
+  aviso: string | null;
 }
 
 export interface FormatoCuerpo {
@@ -400,6 +402,8 @@ export interface PreferenciasIa {
   max_retries: number;
   /** Claves: proveedor, modelo, effort, gemini.modelo, gemini.razonamiento, jev.modo, jev.umbral, max_tokens, max_retries. */
   origen: Record<string, OrigenIa>;
+  /** El archivo de preferencias no se pudo usar (entero o en parte), o este guardado acaba de reemplazar uno así y dejó una copia. */
+  aviso: string | null;
 }
 
 /** Solo lo que cambió: lo que no se envía no se guarda y sigue valiendo lo que fije el servidor. */

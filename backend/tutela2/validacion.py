@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any
 
 from pydantic import ValidationError
@@ -52,3 +54,22 @@ def motivos(exc: ValidationError) -> str:
 
 def errores_por_campo(exc: ValidationError) -> list[dict[str, str]]:
     return [{"campo": ".".join(str(p) for p in e["loc"]), "mensaje": mensaje_campo(e)} for e in exc.errors()]
+
+
+def leer_json_objeto(ruta: Path) -> tuple[dict[str, Any] | None, str | None]:
+    """El contenido de un archivo JSON que debe ser un objeto, o por qué no se pudo leer (en español y sin rutas): ``(datos, None)`` o ``(None, motivo)``."""
+    try:
+        texto = ruta.read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError:
+        return None, "no está guardado en UTF-8 (parece ANSI o Latin-1)"
+    except OSError:
+        return None, "el servidor no puede abrirlo (revise sus permisos)"
+    try:
+        datos = json.loads(texto)
+    except json.JSONDecodeError as e:
+        return None, "está vacío" if not texto.strip() else f"no es un JSON válido (línea {e.lineno}, columna {e.colno})"
+    except RecursionError:
+        return None, "no es un JSON válido (demasiados niveles anidados)"
+    if not isinstance(datos, dict):
+        return None, "debe contener un objeto JSON entre llaves"
+    return datos, None

@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import errno
 import os
+import shutil
 import sqlite3
 import tempfile
 import uuid
+from datetime import UTC, datetime
 from pathlib import Path
 
 SIN_PERMISO = frozenset({errno.EACCES, errno.EPERM})
@@ -122,6 +124,20 @@ def escribir_atomico(ruta: Path, datos: str | bytes) -> None:
     except BaseException:
         temporal.unlink(missing_ok=True)
         raise
+
+
+def copia_de_respaldo(ruta: Path) -> Path:
+    """Copia ``ruta`` junto a ella como ``<nombre>.<AAAAMMDDTHHMMSSZ>.bak`` (hora UTC) y devuelve la copia; nunca pisa otra.
+
+    Es lo que se hace antes de reemplazar un archivo editado a mano que no se pudo leer: lo que había no se pierde."""
+    sello = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    destino = ruta.with_name(f"{ruta.name}.{sello}.bak")
+    n = 1
+    while destino.exists():
+        n += 1
+        destino = ruta.with_name(f"{ruta.name}.{sello}-{n}.bak")
+    shutil.copy2(ruta, destino)
+    return destino
 
 
 def preparar_carpeta(ruta: Path, nombre: str) -> None:

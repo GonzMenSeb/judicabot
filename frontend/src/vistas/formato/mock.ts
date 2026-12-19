@@ -187,6 +187,7 @@ const respuesta = (): FormatoRespuesta => ({
   plantilla_gen: vigente.plantilla_gen,
   documentos: DOCUMENTOS_MOCK,
   version: JSON.stringify([vigente.valores, vigente.plantilla_gen]),
+  aviso: null,
 });
 
 export const mocks: MockRuta[] = [

@@ -11,6 +11,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ValidationError
 
+from tutela2 import almacenamiento, validacion
 from tutela2 import config as cfgmod
 from tutela2.config import Config, Despacho
 
@@ -223,20 +224,50 @@ def archivo_formato() -> Path:
     return casos_dir() / ARCHIVO
 
 
+def _leer_archivo(ruta: Path) -> tuple[tuple[Despacho, str] | None, str | None]:
+    """``(formato, None)`` si el archivo se lee, o ``(None, motivo)`` con el porqué, en español, si existe y no se puede usar."""
+    datos, motivo = validacion.leer_json_objeto(ruta)
+    if datos is None:
+        return None, motivo
+    try:
+        despacho = Despacho.model_validate(datos["valores"])
+    except KeyError:
+        return None, "le falta el campo «valores»"
+    except ValidationError as e:
+        return None, f"los datos del despacho no son válidos ({validacion.motivos(e)})"
+    plantilla = datos.get("plantilla_gen")
+    if plantilla not in ("A", "B"):
+        return None, "el campo «plantilla_gen» debe ser A o B"
+    return (despacho, plantilla), None
+
+
 def leer_formato() -> tuple[Despacho, str] | None:
     ruta = archivo_formato()
     if not ruta.is_file():
         return None
-    try:
-        datos = json.loads(ruta.read_text(encoding="utf-8-sig"))
-        despacho = Despacho.model_validate(datos["valores"])
-        plantilla = datos["plantilla_gen"]
-        if plantilla not in ("A", "B"):
-            raise ValueError(f"plantilla_gen inválida: {plantilla!r}")
-    except (OSError, ValueError, KeyError, TypeError, ValidationError):
-        log.warning("%s no es válido; se ignora.", ruta, exc_info=True)
+    formato, motivo = _leer_archivo(ruta)
+    if motivo is not None:
+        log.warning("%s no se pudo leer (%s); se ignora.", ruta, motivo)
+    return formato
+
+
+AVISO_ILEGIBLE = (
+    "El archivo del formato guardado (" + ARCHIVO + ") no se pudo leer: {motivo}. Mientras no se corrija, la aplicación usa los datos "
+    "que trae de fábrica y no los que usted guardó, y los casos nuevos saldrán con ellos. Si guarda ahora, el archivo dañado se "
+    "conserva como copia junto a él (con la extensión .bak) y se reemplaza por lo que ve en pantalla."
+)
+AVISO_COPIA = (
+    "Se guardó el formato. El archivo anterior no se podía leer: se conservó una copia como «{copia}» en la carpeta de casos del servidor."
+)
+
+
+def aviso_archivo() -> str | None:
+    """Qué decirle a quien abre el formato si el archivo guardado existe y no se pudo leer; ``None`` si no hay nada que avisar."""
+    ruta = archivo_formato()
+    if not ruta.is_file():
         return None
-    return despacho, plantilla
+    _, motivo = _leer_archivo(ruta)
+    return None if motivo is None else AVISO_ILEGIBLE.format(motivo=motivo)
 
 
 def vigente() -> tuple[Despacho, str]:
@@ -262,8 +293,11 @@ def version_de(despacho: Despacho, plantilla_gen: str) -> str:
 _CANDADO = threading.Lock()
 
 
-def guardar_formato(despacho: Despacho, plantilla_gen: str, version_base: str | None = None) -> None:
-    """Escribe el formato. Con ``version_base`` solo si sigue siendo la versión vigente: si no, ``FormatoCambiado``."""
+def guardar_formato(despacho: Despacho, plantilla_gen: str, version_base: str | None = None) -> Path | None:
+    """Escribe el formato. Con ``version_base`` solo si sigue siendo la versión vigente: si no, ``FormatoCambiado``.
+
+    Si el archivo que se reemplaza existe y no se podía leer, antes se guarda una copia y se devuelve su ruta: un archivo
+    editado a mano que quedó mal no se pierde sin avisar."""
     ruta = archivo_formato()
     contenido = json.dumps(
         {"valores": despacho.model_dump(), "plantilla_gen": plantilla_gen}, ensure_ascii=False, indent=2
@@ -272,6 +306,7 @@ def guardar_formato(despacho: Despacho, plantilla_gen: str, version_base: str | 
         if version_base is not None and version_base != version_de(*vigente()):
             raise FormatoCambiado(MENSAJE_CAMBIADO)
         ruta.parent.mkdir(parents=True, exist_ok=True)
+        copia = almacenamiento.copia_de_respaldo(ruta) if ruta.is_file() and _leer_archivo(ruta)[1] is not None else None
         fd, temporal = tempfile.mkstemp(dir=ruta.parent, prefix=".formato-", suffix=".tmp")
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -282,6 +317,7 @@ def guardar_formato(despacho: Despacho, plantilla_gen: str, version_base: str | 
         except BaseException:
             Path(temporal).unlink(missing_ok=True)
             raise
+        return copia
 
 
 def copiar_a_caso(caso_dir: Path) -> None:

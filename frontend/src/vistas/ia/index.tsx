@@ -197,6 +197,11 @@ export default function InteligenciaArtificial() {
   return (
     <div data-vista="ia" class="ia">
       {cabecera}
+      {base.aviso && (
+        <Aviso tipo="alerta" titulo="Archivo de preferencias">
+          {base.aviso}
+        </Aviso>
+      )}
       <form ref={raiz} onSubmit={guardar} noValidate>
         <section class="ia-sec" aria-labelledby={`${idProveedor}-t`}>
           <h2 id={`${idProveedor}-t`}>Proveedor</h2>

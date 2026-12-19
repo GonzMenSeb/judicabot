@@ -13,6 +13,8 @@ interface FormatoCaso {
 interface Comparacion {
   caso: FormatoCaso;
   vigente: FormatoAplicado;
+  /** El archivo del formato guardado no se pudo leer: lo «vigente» es lo de fábrica, no lo que se guardó. */
+  aviso?: string | null;
 }
 
 export interface PropsFormatoDelCaso {
@@ -42,7 +44,7 @@ export function FormatoDelCaso({ caso, editable, sinIniciar, enCurso, onAplicado
     const signal = nuevaSenal();
     try {
       const [config, vigente] = await Promise.all([api.get<FormatoCaso>(`${base}/config`, { signal }), api.get<FormatoRespuesta>("/api/formato", { signal })]);
-      if (!signal.aborted) setDatos({ caso: config, vigente: { valores: vigente.valores, plantilla_gen: vigente.plantilla_gen } });
+      if (!signal.aborted) setDatos({ caso: config, vigente: { valores: vigente.valores, plantilla_gen: vigente.plantilla_gen }, aviso: vigente.aviso });
     } catch {
       if (!signal.aborted) setDatos(null);
     }
@@ -80,24 +82,32 @@ export function FormatoDelCaso({ caso, editable, sinIniciar, enCurso, onAplicado
         Este caso usa: {despacho.juez || "sin juez"} · {despacho.ciudad || "sin ciudad"} · Generación {plantilla_gen}.
       </p>
       {error && <Aviso tipo="error">{error}</Aviso>}
-      {!distinto && !error && <p class="docs-ayuda">Coincide con el formato de Configuración.</p>}
-      {(distinto || error) && editable && (
-        <Aviso
-          tipo="alerta"
-          titulo={distinto ? "El formato de Configuración es distinto del de este caso." : undefined}
-          acciones={
-            <Boton onClick={() => void aplicar()} cargando={aplicando}>
-              Usar el formato actual
-            </Boton>
-          }
-        >
-          Si quiere generar los documentos con el formato de Configuración, use el botón antes de iniciar la redacción.
+      {datos.aviso ? (
+        <Aviso tipo="alerta" titulo="El formato guardado en Configuración no se pudo leer">
+          {datos.aviso}
         </Aviso>
-      )}
-      {distinto && !editable && (
-        <Aviso tipo="info">
-          El formato de Configuración es distinto del de este caso. {enCurso ? "Espere a que termine la ejecución para ver si aún se puede aplicar." : "El caso conserva su formato. Para usar el nuevo, cree otro caso."}
-        </Aviso>
+      ) : (
+        <>
+          {!distinto && !error && <p class="docs-ayuda">Coincide con el formato de Configuración.</p>}
+          {(distinto || error) && editable && (
+            <Aviso
+              tipo="alerta"
+              titulo={distinto ? "El formato de Configuración es distinto del de este caso." : undefined}
+              acciones={
+                <Boton onClick={() => void aplicar()} cargando={aplicando}>
+                  Usar el formato actual
+                </Boton>
+              }
+            >
+              Si quiere generar los documentos con el formato de Configuración, use el botón antes de iniciar la redacción.
+            </Aviso>
+          )}
+          {distinto && !editable && (
+            <Aviso tipo="info">
+              El formato de Configuración es distinto del de este caso. {enCurso ? "Espere a que termine la ejecución para ver si aún se puede aplicar." : "El caso conserva su formato. Para usar el nuevo, cree otro caso."}
+            </Aviso>
+          )}
+        </>
       )}
     </section>
   );
