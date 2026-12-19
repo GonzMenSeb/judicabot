@@ -4,7 +4,7 @@ import type { CitaVista } from "../../api/contrato";
 import { porcentaje } from "../../estado";
 import { Chip } from "../../ui";
 import type { TonoChip } from "../../ui";
-import { ETIQUETA_ESTADO_CITA } from "./datos";
+import { ETIQUETA_ESTADO_CITA, mayuscula } from "./datos";
 import "./documento.css";
 import { usePosicionPopover } from "./posicion";
 
@@ -22,8 +22,6 @@ const TONO: Record<CitaVista["estado"], { chip: TonoChip; color: string; trazo: 
   revisar: { chip: "alerta", color: "#d29a2a", trazo: "M12 6v7M12 17.5v.5" },
   rechazada: { chip: "mal", color: "#c2463c", trazo: "M7 7l10 10M17 7L7 17" },
 };
-
-const mayuscula = (texto: string) => (texto ? texto[0]!.toUpperCase() + texto.slice(1) : texto);
 
 function Icono({ trazo, tamano }: { trazo: string; tamano: number }) {
   return (

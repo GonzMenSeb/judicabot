@@ -2,10 +2,10 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/preact";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ApoderadosRespuesta, ApoderadoVista, ConflictoEdicion, EdicionesRespuesta } from "../../api/contrato";
+import type { ApoderadosRespuesta, ApoderadoVista, CitaVista, ConflictoEdicion, EdicionesRespuesta } from "../../api/contrato";
 import { estadoServidor, jobActual, toasts } from "../../estado";
 import { conRevision } from "./apoderados";
-import { claveRevisados } from "./datos";
+import { claveDeCita, claveRevisados } from "./datos";
 import Borrador from "./index";
 import { APODERADOS_BORRADOR, CASO_MOCK_BORRADOR, crearEdicionesMock, ESTADO_BORRADOR, paginaMock, VISTA_BORRADOR } from "./mock";
 import type { EstadoCaso, LlamadaBitacora } from "./tipos";
@@ -123,6 +123,11 @@ const conBitacora = (bitacora: LlamadaBitacora[] | null): EstadoCaso => {
 };
 
 const seccionRedaccion = () => screen.getByRole("heading", { name: "Quién redactó" }).closest("section") as HTMLElement;
+
+const claveDe = (id: string, estado?: CitaVista["estado"]): string => {
+  const cita = VISTA_BORRADOR.citas.find((c) => c.id === id)!;
+  return claveDeCita(estado ? { ...cita, estado } : cita);
+};
 
 const CLAVE = claveRevisados(CASO);
 
@@ -426,14 +431,14 @@ describe("Revisión y panel", () => {
     expect(screen.getByText("Quedan 6 puntos por revisar")).toBeTruthy();
     expect(screen.getByText("Lleva 1 de 7. No bloquean la decisión.")).toBeTruthy();
     expect(within(panel()).getByRole("progressbar").getAttribute("aria-valuenow")).toBe("1");
-    expect(JSON.parse(localStorage.getItem(CLAVE) ?? "null")).toEqual(["cita-c3-rechazada-sentencia T-999 de 2019"]);
+    expect(JSON.parse(localStorage.getItem(CLAVE) ?? "null")).toEqual([claveDe("c3")]);
     fireEvent.click(marca);
     expect(marca.getAttribute("aria-pressed")).toBe("false");
     expect(JSON.parse(localStorage.getItem(CLAVE) ?? "null")).toEqual([]);
   });
 
   it("recupera lo revisado al volver y lo conserva si el borrador cambió por una edición", async () => {
-    localStorage.setItem(CLAVE, JSON.stringify(["cita-c3-rechazada-sentencia T-999 de 2019", "cita-c2-revisar-sentencia SU-508 de 2020"]));
+    localStorage.setItem(CLAVE, JSON.stringify([claveDe("c3"), claveDe("c2")]));
     simularRed();
     const primera = await abrir();
     expect(marcaRevisado("Sentencia T-999 de 2019").getAttribute("aria-pressed")).toBe("true");
@@ -450,8 +455,19 @@ describe("Revisión y panel", () => {
   });
 
   it("lo revisado de una cita deja de valer si cambia su estado", async () => {
-    localStorage.setItem(CLAVE, JSON.stringify(["cita-c3-revisar-sentencia T-999 de 2019", "cita-c2-revisar-sentencia SU-508 de 2020"]));
+    localStorage.setItem(CLAVE, JSON.stringify([claveDe("c3", "revisar"), claveDe("c2")]));
     simularRed();
+    await abrir();
+    expect(marcaRevisado("Sentencia T-999 de 2019").getAttribute("aria-pressed")).toBe("false");
+    expect(marcaRevisado("Sentencia SU-508 de 2020").getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("lo revisado de una cita deja de valer si el modelo la vuelve a escribir con otro texto tras una corrección", async () => {
+    localStorage.setItem(CLAVE, JSON.stringify([claveDe("c3"), claveDe("c2")]));
+    const corregido = structuredClone(VISTA_BORRADOR);
+    corregido.sha256 = "2".repeat(64);
+    corregido.citas = corregido.citas.map((c) => (c.id === "c3" ? { ...c, texto: `${c.texto} Otro pasaje de la misma sentencia.` } : c));
+    simularRed({ vista: corregido });
     await abrir();
     expect(marcaRevisado("Sentencia T-999 de 2019").getAttribute("aria-pressed")).toBe("false");
     expect(marcaRevisado("Sentencia SU-508 de 2020").getAttribute("aria-pressed")).toBe("true");

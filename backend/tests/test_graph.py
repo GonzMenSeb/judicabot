@@ -17,11 +17,13 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.types import Command
 
+from corte_sintetica import csv_bytes
 from test_apoderados import ABOGADA, CC_ABOGADA, CC_ABOGADA_PLANA, CONTESTACION as CONTESTACION_CON_ABOGADA, EPS, PODER, certificado
 from test_citas import CUERPO_CERCANO, NEAR_77, NEAR_79, S_CORTA, S_GRAVE, S_INMINENTE, S_SIGUE, _pagina
 from test_llm import sse
 from tutela2 import api, apoderados, cli, contexto_documentos, eventos, graph, ingest, llm, prompts
 from tutela2 import citas as citas_real
+from tutela2.citas import cargar_dataset as cargar_dataset_real
 from tutela2.config import ApoderadosConfig, Config, LLMConfig
 from tutela2.llm import AnthropicClient, ErrorLLM, FakeClient
 from tutela2.models import (
@@ -2018,10 +2020,34 @@ def test_rehacer_las_consideraciones_tampoco_paga_si_el_dataset_desaparecio(tmp_
     assert len(cliente.llamadas) == antes
 
 
+def test_con_una_copia_reciente_pero_danada_la_redaccion_falla_antes_de_pagar_y_continuar_la_vuelve_a_descargar(tmp_path, monkeypatch):
+    cfg = _cfg_pagada(tmp_path)
+    ruta = cfg.cache_path() / "cc_sentencias.csv"
+    ruta.write_bytes(b"proceso,expediente_tipo\nfoo")
+    descargas: list = []
+
+    def sin_red(url):
+        descargas.append(url)
+        raise OSError("sin red")
+
+    monkeypatch.setattr(citas_real, "cargar_dataset", cargar_dataset_real)
+    monkeypatch.setattr(citas_real, "_descargar_dataset", sin_red)
+    cliente = FakeClient()
+    g = graph.construir(cfg, cliente, InMemorySaver())
+    with pytest.raises(citas_real.ErrorDataset) as e:
+        g.invoke(graph.estado_inicial(tmp_path / "caso-1", cfg, ingesta_sintetica()), hilo(), durability="sync")
+    assert str(e.value) == citas_real.MENSAJE_DATASET_ILEGIBLE and cliente.llamadas == [] and len(descargas) == 1
+    assert g.get_state(hilo()).next == ("apertura",)
+    monkeypatch.setattr(citas_real, "_descargar_dataset", lambda url: csv_bytes())
+    out = g.invoke(None, hilo(), durability="sync")
+    assert out["__interrupt__"] and [n for n, _ in cliente.llamadas][:1] == ["apertura"]
+    assert citas_real.dataset_vigente(cfg)
+
+
 def test_con_dataset_vigente_no_se_vuelve_a_cargar_antes_de_cada_paso_pagado(tmp_path, monkeypatch):
     cfg = _cfg_pagada(tmp_path)
     cache = cfg.cache_path()
-    (cache / "cc_sentencias.csv").write_text("sentencia\n", encoding="utf-8")
+    (cache / "cc_sentencias.csv").write_bytes(csv_bytes())
     cargas: list = []
     monkeypatch.setattr(citas_real, "cargar_dataset", lambda c: cargas.append(c) or {})
     cliente = FakeClient()
