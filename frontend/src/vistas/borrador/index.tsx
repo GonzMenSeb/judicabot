@@ -55,7 +55,7 @@ import type { EstadoCaso, PedidoAjuste, PedidoVisor, Pestana, Seleccion } from "
 import { useApoderados } from "./useApoderados";
 import { useEspia } from "./useEspia";
 import { sigueCorriendo, useEstadoVivo } from "./useEstadoVivo";
-import type { MotivoCambio } from "./useEstadoVivo";
+import type { AlCambiar } from "./useEstadoVivo";
 import type { PropsVisorEvidencia } from "./VisorEvidencia";
 
 type Fase = "cargando" | "listo" | "no_existe" | "error";
@@ -126,6 +126,7 @@ export default function Borrador({ caso }: PropsVista) {
   const [indiceAbierto, setIndiceAbierto] = useState(false);
   const [panelAbierto, setPanelAbierto] = useState(false);
   const [corrigiendo, setCorrigiendo] = useState(false);
+  const [sinActualizar, setSinActualizar] = useState(false);
   const [regenerando, setRegenerando] = useState(false);
   const [errorRegenerar, setErrorRegenerar] = useState<string | null>(null);
   const [pestana, setPestana] = useState<Pestana>("citas");
@@ -148,7 +149,8 @@ export default function Borrador({ caso }: PropsVista) {
   const recarga = useRef<AbortController | null>(null);
   // Vuelve a leer el borrador previo, las ediciones y el estado sin pasar por la pantalla de carga: tras guardar una
   // edición, resolver un conflicto, identificar a los apoderados de un caso anterior (el previo sale con los nombres marcados)
-  // o terminar una redacción. Dice si el estado del caso quedó al día.
+  // o terminar una redacción. El estado nuevo solo se adopta con un borrador que corresponda (leído, o que ya no existe): con otro
+  // fallo se queda lo anterior, para no mostrar un estado nuevo con un borrador viejo. Dice si todo quedó al día.
   const releer = useCallback(async (): Promise<boolean> => {
     if (!caso) return false;
     const base = `/api/casos/${encodeURIComponent(caso)}`;
@@ -162,17 +164,22 @@ export default function Borrador({ caso }: PropsVista) {
       api.get<EstadoCaso>(`${base}/estado`, { signal }),
     ]);
     if (signal.aborted) return false;
+    const sinBorrador = nueva.status === "rejected" && nueva.reason instanceof ErrorApi && nueva.reason.estado === 404;
     if (nueva.status === "fulfilled") {
       setVista(nueva.value);
       setFase("listo");
       setErrorVista(null);
+    } else if (sinBorrador) {
+      setErrorVista((nueva.reason as ErrorApi).message);
+      setFase("no_existe");
     }
     if (edicion.status === "fulfilled") setEdiciones(edicion.value);
-    if (actual.status === "fulfilled") {
+    const alDia = actual.status === "fulfilled" && (nueva.status === "fulfilled" || sinBorrador);
+    if (alDia) {
       setEstado(actual.value);
       setEstadoFallo(false);
     }
-    return actual.status === "fulfilled";
+    return alDia;
   }, [caso]);
   const recargar = useCallback(async (): Promise<void> => {
     await releer();
@@ -196,6 +203,7 @@ export default function Borrador({ caso }: PropsVista) {
     setFase("cargando");
     setErrorVista(null);
     setErrorRegenerar(null);
+    setSinActualizar(false);
     setEstado(null);
     setEstadoFallo(false);
     setSinCaso(false);
@@ -246,16 +254,17 @@ export default function Borrador({ caso }: PropsVista) {
   }, [caso, intento]);
 
   // Una redacción en curso (esta pestaña, otra o la línea de comandos) cambia el borrador al terminar: la pantalla lo vuelve a leer sola.
-  const alCambiarElCaso = useCallback(
-    (actual: EstadoCaso, motivo: MotivoCambio) => {
-      void releer().then((alDia) => {
-        if (!alDia) return;
-        if (motivo === "termino") {
-          if (actual.estado === "esperando_decision") mostrarToast("La redacción terminó: el borrador se actualizó.", { tipo: "ok" });
-        } else if (!sigueCorriendo(actual)) {
-          mostrarToast("El caso cambió mientras tenía esta pantalla abierta: se actualizó el borrador.", { tipo: "alerta" });
-        }
-      });
+  const alCambiarElCaso = useCallback<AlCambiar>(
+    async (actual, motivo) => {
+      const alDia = await releer();
+      setSinActualizar(!alDia);
+      if (!alDia) return false;
+      if (motivo === "termino") {
+        if (actual.estado === "esperando_decision") mostrarToast("La redacción terminó: el borrador se actualizó.", { tipo: "ok" });
+      } else if (!sigueCorriendo(actual)) {
+        mostrarToast("El caso cambió mientras tenía esta pantalla abierta: se actualizó el borrador.", { tipo: "alerta" });
+      }
+      return true;
     },
     [releer],
   );
@@ -631,6 +640,11 @@ export default function Borrador({ caso }: PropsVista) {
       </div>
       <Pasos caso={caso} actual="borrador" limite={limiteCaso(null, estado)} detalles={{ borrador: "Revise antes de decidir" }} hrefDecision={hrefDecision} />
       <AvisoInterrupcion caso={caso} estado={estado} />
+      {sinActualizar && (
+        <Aviso tipo="alerta" class="bor-aviso">
+          No se pudo actualizar el borrador: lo que ve puede estar desactualizado. Se vuelve a intentar solo.
+        </Aviso>
+      )}
     </>
   );
 
@@ -673,8 +687,7 @@ export default function Borrador({ caso }: PropsVista) {
                 </>
               }
             >
-              {errorVista ?? "El borrador existe, pero no tiene vista previa."} Puede generarla de nuevo con lo que ya está guardado del caso, sin llamar al modelo;
-              mientras tanto no se puede revisar el borrador aquí ni pedir correcciones.
+              {errorVista ?? "El borrador existe, pero no tiene vista previa."} Puede generarla de nuevo con lo ya guardado del caso, sin llamar al modelo.
             </Vacio>
             {errorRegenerar && (
               <Aviso tipo="error" class="bor-aviso" titulo="No se pudo generar la vista previa">

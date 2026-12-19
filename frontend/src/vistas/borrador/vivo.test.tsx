@@ -38,6 +38,8 @@ interface Servidor {
   vista: Vista | Falla;
   regenerar: () => Vista | Falla;
   llamadas: { metodo: string; ruta: string }[];
+  /** Mientras no se resuelva, la lectura del borrador no responde. */
+  esperaVista: Promise<void> | null;
 }
 
 function responder(cuerpo: unknown): Response {
@@ -48,7 +50,7 @@ function responder(cuerpo: unknown): Response {
 }
 
 function servidor(inicial: Partial<Servidor> = {}): Servidor {
-  const s: Servidor = { estado: esperando(HUELLA_1), vista: vistaCon(HUELLA_1), regenerar: () => new Falla(500, "No se pudo."), llamadas: [], ...inicial };
+  const s: Servidor = { estado: esperando(HUELLA_1), vista: vistaCon(HUELLA_1), regenerar: () => new Falla(500, "No se pudo."), llamadas: [], esperaVista: null, ...inicial };
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init?: RequestInit) => {
@@ -59,7 +61,10 @@ function servidor(inicial: Partial<Servidor> = {}): Servidor {
         if (!(nueva instanceof Falla)) s.vista = nueva;
         return responder(nueva);
       }
-      if (url.endsWith("/vista/borrador")) return responder(s.vista);
+      if (url.endsWith("/vista/borrador")) {
+        await s.esperaVista;
+        return responder(s.vista);
+      }
       if (url.endsWith("/estado")) return responder(s.estado);
       if (url.endsWith("/apoderados")) return responder(SIN_IDENTIFICACION);
       return responder(new Falla(404, "No hay."));
@@ -133,6 +138,58 @@ describe("el Borrador sigue una redacción en curso hasta que termina", () => {
     await screen.findByText("Su última corrección no se pudo aplicar");
     expect(screen.queryByText(/Hay una redacción en curso/)).toBeNull();
     expect(textosDeToasts()).toEqual([]);
+  });
+
+  it("una lectura del borrador más lenta que el sondeo no se cancela cada 3 s: termina y deja la pantalla al día", async () => {
+    let soltar: () => void = () => {};
+    const s = servidor({ estado: conEstado("corriendo", { job_activo: "j-1" }) });
+    render(<Borrador caso={CASO} />);
+    await aviso();
+    s.estado = esperando(HUELLA_2);
+    s.vista = vistaCon(HUELLA_2);
+    s.esperaVista = new Promise<void>((ok) => (soltar = ok));
+
+    await avanzar(MS_SONDEO_REDACCION * 4 + 300);
+    expect(cuantas(s, "/vista/borrador")).toBe(2);
+    expect(cuantas(s, "/estado")).toBe(3);
+    expect(hrefDeDecision()).toBeNull();
+
+    soltar();
+    await waitFor(() => expect(hrefDeDecision()).toBe(`#/segunda/${CASO}/decision?previo=${HUELLA_2}`));
+    expect(screen.queryByText(/Hay una redacción en curso para este caso/)).toBeNull();
+    expect(textosDeToasts()).toEqual(["La redacción terminó: el borrador se actualizó."]);
+  });
+
+  it("si el borrador nuevo no se pudo leer, no dice que se actualizó, avisa que puede estar desactualizado y lo reintenta solo", async () => {
+    const s = servidor({ estado: conEstado("corriendo", { job_activo: "j-1" }) });
+    render(<Borrador caso={CASO} />);
+    await aviso();
+    s.estado = esperando(HUELLA_2);
+    s.vista = new Falla(500, "Falla");
+
+    await avanzar(MS_SONDEO_REDACCION + 100);
+    await screen.findByText(/No se pudo actualizar el borrador: lo que ve puede estar desactualizado/);
+    expect(textosDeToasts()).toEqual([]);
+    expect(hrefDeDecision()).toBeNull();
+    expect((await aviso()).length).toBeGreaterThan(0);
+
+    s.vista = vistaCon(HUELLA_2);
+    await avanzar(MS_SONDEO_REDACCION + 100);
+    await waitFor(() => expect(hrefDeDecision()).toBe(`#/segunda/${CASO}/decision?previo=${HUELLA_2}`));
+    expect(screen.queryByText(/lo que ve puede estar desactualizado/)).toBeNull();
+    expect(screen.queryByText(/Hay una redacción en curso para este caso/)).toBeNull();
+    expect(textosDeToasts()).toEqual(["La redacción terminó: el borrador se actualizó."]);
+  });
+
+  it("si la redacción terminó sin dejar borrador, adopta el estado y lo dice en vez de quedarse en «en curso»", async () => {
+    const s = servidor({ estado: conEstado("corriendo", { job_activo: "j-1" }), vista: new Falla(404, "El borrador aún no existe.") });
+    render(<Borrador caso={CASO} />);
+    await screen.findByText("El borrador aún no está listo");
+    s.estado = conEstado("error", { error: "El proceso quedó a medias en la apertura.", resumen: { ...ESTADO_BORRADOR.resumen, decision: null } });
+    await avanzar(MS_SONDEO_REDACCION + 100);
+    await screen.findByText("La redacción quedó a medias");
+    expect(screen.queryByText(/Esta pantalla se actualiza sola/)).toBeNull();
+    expect(screen.queryByText(/No se pudo actualizar el borrador/)).toBeNull();
   });
 
   it("sin borrador todavía, la pantalla «aún no está listo» se actualiza sola cuando aparece", async () => {

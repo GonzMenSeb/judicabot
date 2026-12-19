@@ -154,10 +154,11 @@ export default function Formato() {
   };
   const etiquetaDe = (clave: string) => carga.campos.find((c) => c.clave === clave)?.etiqueta ?? clave;
   /** El servidor no guardó nada porque otra pestaña u otra persona guardó antes: se trae lo vigente y se conserva lo que quien edita cambió. */
-  const alCambiarElFormato = async (mensaje: string, vigenteEnPantalla: EstadoFormato) => {
+  const alCambiarElFormato = async (mensaje: string, alEnviar: EstadoFormato) => {
     try {
       const nueva = aCarga(await api.get<FormatoRespuesta>("/api/formato"));
-      const combinado = combinarConElVigente(carga.guardado, vigenteEnPantalla, nueva.guardado);
+      // El formulario sigue editable mientras se lee: se combina lo que hay al terminar, no lo que había al chocar.
+      const combinado = combinarConElVigente(carga.guardado, actualRef.current ?? alEnviar, nueva.guardado);
       setCarga(nueva);
       setActual(combinado.estado);
       setErrores(SIN_ERRORES);

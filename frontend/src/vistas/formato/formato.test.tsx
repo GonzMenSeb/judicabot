@@ -524,6 +524,38 @@ describe("campos obligatorios, líneas largas y avisos de guardado", () => {
       expect(toasts.value[0]?.tipo).toBe("ok");
     });
 
+    it("lo que se escribe mientras se trae el formato vigente tampoco se pierde", async () => {
+      let soltar: () => void = () => {};
+      const lectura = new Promise<void>((ok) => (soltar = ok));
+      const vigente = otraPestana({ juez: "JUEZ NUEVO DESDE PESTAÑA B" });
+      let chocado = false;
+      simular(async (l) => {
+        if (l.metodo === "PUT") {
+          chocado = true;
+          return json({ detail: { codigo: "formato_cambiado", mensaje: MENSAJE } }, 409);
+        }
+        if (chocado) {
+          await lectura;
+          return json(vigente);
+        }
+        return json(respuestaBase());
+      });
+      await montar();
+      escribir("Ciudad", "Pereira");
+      fireEvent.click(screen.getByRole("button", { name: "Guardar formato" }));
+      await waitFor(() => expect(llamadas.filter((l) => l.metodo === "GET")).toHaveLength(2));
+      escribir("Nombre del despacho (encabezado del fallo)", "DESPACHO ESCRITO MIENTRAS SE TRAE LO VIGENTE");
+      fireEvent.click(screen.getByRole("radio", { name: /Generación A/ }));
+
+      soltar();
+      await screen.findByText("El formato cambió desde otra pestaña");
+      expect(caja("Ciudad").value).toBe("Pereira");
+      expect(caja("Nombre del despacho (encabezado del fallo)").value).toBe("DESPACHO ESCRITO MIENTRAS SE TRAE LO VIGENTE");
+      expect((screen.getByRole("radio", { name: /Generación A/ }) as HTMLInputElement).checked).toBe(true);
+      expect(caja("Nombre del juez").value).toBe("JUEZ NUEVO DESDE PESTAÑA B");
+      expect(barra()).not.toBeNull();
+    });
+
     it("si las dos pestañas cambiaron el mismo dato, conserva el suyo y lo nombra", async () => {
       servidorConOtraPestana(otraPestana({ juez: "JUEZ DE LA OTRA PESTAÑA" }));
       await montar();
