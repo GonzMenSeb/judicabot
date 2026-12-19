@@ -50,10 +50,12 @@ test("fallo: un caso terminado antes de la vista previa se regenera con confirma
   expect(decision.estado).toBe("terminado");
   expect(decision.resumen.decision.accion).toBe("decidir");
   const otra = await request.post(`${base}/run`, { data: { cmd: "decidir", decision: { ...decisionSintetica(), resultado: "CONFIRMAR" } } });
-  const jobId = ((await otra.json()) as { job_id: string }).job_id;
-  await expect
-    .poll(async () => ((await (await request.get(`/api/jobs/${jobId}`)).json()) as { error: string | null }).error, { timeout: 30_000 })
-    .toContain("No hay una decisión pendiente");
+  expect(otra.status()).toBe(409);
+  expect(((await otra.json()) as { detail: { codigo: string; estado: string; mensaje: string } }).detail).toMatchObject({
+    codigo: "caso_cambiado",
+    estado: "terminado",
+    mensaje: expect.stringContaining("La suya no se aplicó"),
+  });
 
   const auto = join(casosDir(), id, "auto.json");
   writeFileSync(auto, "{no es json");
