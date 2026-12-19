@@ -137,7 +137,10 @@ def _indexar(texto: str) -> dict[str, dict]:
     faltan = [c for c in COLUMNAS_DATASET if c not in (lector.fieldnames or [])]
     if faltan:
         raise ValueError(f"Al CSV le faltan columnas: {', '.join(faltan)}.")
-    return {f["sentencia"].strip(): f for f in lector if f.get("sentencia")}
+    indice = {f["sentencia"].strip(): f for f in lector if f.get("sentencia")}
+    if not indice:
+        raise ValueError("El CSV no trae ninguna sentencia.")
+    return indice
 
 
 def _guardar(datos: bytes, destino: Path) -> None:
@@ -166,12 +169,37 @@ def ruta_dataset(cfg: Config) -> Path:
     return cfg.cache_dir_path() / "cc_sentencias.csv"
 
 
+@lru_cache(maxsize=4)
+def _legible(ruta: str, mtime_ns: int, tam: int) -> bool:
+    try:
+        _indexar(Path(ruta).read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError, csv.Error):
+        return False
+    return True
+
+
 def dataset_vigente(cfg: Config) -> bool:
+    """Hay una copia local reciente que se puede leer: una dañada no cuenta, para que se vuelva a descargar o a subir."""
     ruta = ruta_dataset(cfg)
     try:
-        return ruta.is_file() and time.time() - ruta.stat().st_mtime < EDAD_MAX_DATASET_S
+        st = ruta.stat()
+        return (
+            ruta.is_file()
+            and time.time() - st.st_mtime < EDAD_MAX_DATASET_S
+            and _legible(str(ruta), st.st_mtime_ns, st.st_size)
+        )
     except OSError:
         return False
+
+
+def _nota_dataset_vencido(cfg: Config) -> str:
+    try:
+        dias = int((time.time() - ruta_dataset(cfg).stat().st_mtime) // 86400)
+    except OSError:
+        return ""
+    if dias * 86400 < EDAD_MAX_DATASET_S:
+        return ""
+    return f" La copia local del dataset es de hace {dias} días y no se pudo actualizar, así que puede no incluir sentencias recientes."
 
 
 def motivo_sin_dataset(cfg: Config) -> str | None:
@@ -1393,6 +1421,17 @@ def _motivo_sin_relatoria(cv: CitaVerificada, relatoria: Relatoria) -> str:
     )
 
 
+def _motivo_identificador(sentencia: str) -> str:
+    m = RE_SENTENCIA.search(sentencia.strip().upper())
+    if m and m.group(3):
+        return (
+            f"La sentencia «{sentencia}» lleva una letra después del número ({m.group(1)}-{m.group(2)}{m.group(3)}) y esta "
+            "aplicación solo verifica sentencias sin letra, así que la cita no se pudo comprobar. Use otra sentencia o "
+            "compruébela a mano en la relatoría."
+        )
+    return f"No se pudo interpretar el identificador de la sentencia «{sentencia}»."
+
+
 def _contrastar(c: CitaPropuesta, cfg: Config, dataset: dict[str, dict], pagina) -> CitaVerificada:
     cv = CitaVerificada(
         id=c.id,
@@ -1403,7 +1442,7 @@ def _contrastar(c: CitaPropuesta, cfg: Config, dataset: dict[str, dict], pagina)
     )
     partes = normalizar_sentencia(c.sentencia)
     if partes is None:
-        cv.motivos.append(f"No se pudo interpretar el identificador de la sentencia «{c.sentencia}».")
+        cv.motivos.append(_motivo_identificador(c.sentencia))
         return cv
     tipo, numero, anio = partes
     cv.tipo, cv.numero, cv.anio = tipo, numero, anio
@@ -1414,6 +1453,7 @@ def _contrastar(c: CitaPropuesta, cfg: Config, dataset: dict[str, dict], pagina)
     if fila is None:
         cv.motivos.append(
             f"La sentencia {cv.sentencia_norm} no figura en el dataset oficial de la Corte Constitucional."
+            f"{_nota_dataset_vencido(cfg)}"
         )
         return cv
     cv.en_dataset = True

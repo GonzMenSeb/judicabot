@@ -22,6 +22,14 @@ DESCARTES = {
 }
 SENTIDOS: tuple[str, ...] = ("ampara", "niega", "improcedente", "carencia_actual_de_objeto", "otro")
 ROLES_IMPUGNANTE: tuple[str, ...] = ("accionante", "accionada", "vinculada", "otro")
+ETIQUETA_SENTIDO = {
+    "ampara": "ampara",
+    "niega": "niega el amparo",
+    "improcedente": "declara improcedente",
+    "carencia_actual_de_objeto": "carencia actual de objeto",
+    "otro": "otro o indeterminado",
+}
+ETIQUETA_ROL = {"accionante": "accionante", "accionada": "accionada", "vinculada": "vinculada", "otro": "otro"}
 
 _DESCRIPCION_SENTIDOS = {
     "ampara": "Concede el amparo: la acción de tutela prospera y se protegen derechos fundamentales de la parte accionante.",
@@ -108,6 +116,10 @@ def _estado(ing: Ingesta, ap: AperturaLLM, cfg: Config) -> dict[str, Any]:
     return estado
 
 
+def _una_linea(texto: str) -> str:
+    return " ".join(str(texto).split())
+
+
 def _confianza_valida(valor: Any) -> bool:
     return isinstance(valor, (int, float)) and not isinstance(valor, bool) and 0 <= valor <= 1
 
@@ -179,8 +191,9 @@ def verificar_apertura(
         coincide_sentido = fallo[0] == clausula[0]
         if not coincide_sentido:
             alertas.append(
-                f"{lint.ALERTA}Jev lee el sentido del fallo como {fallo[0]!r} ({fallo[1]:.0%}) y la cláusula "
-                f"decision_a_quo ({estado['clausula']!r}) como {clausula[0]!r} ({clausula[1]:.0%}); verifique decision_a_quo."
+                f"{lint.ALERTA}Jev lee el sentido del fallo de primera instancia como «{ETIQUETA_SENTIDO[fallo[0]]}» "
+                f"({fallo[1]:.0%}) y la frase del borrador sobre esa decisión («{_una_linea(estado['clausula'])}») como "
+                f"«{ETIQUETA_SENTIDO[clausula[0]]}» ({clausula[1]:.0%}); verifique esa frase."
             )
 
     coincide_rol = None
@@ -190,8 +203,8 @@ def verificar_apertura(
         coincide_rol = rol[0] == esperado
         if not coincide_rol:
             alertas.append(
-                f"{lint.ALERTA}Jev lee al impugnante como {rol[0]!r} ({rol[1]:.0%}) y los metadatos registran "
-                f"impugnante_rol {esperado!r}; verifique impugnante_rol."
+                f"{lint.ALERTA}Jev lee al impugnante como «{ETIQUETA_ROL[rol[0]]}» ({rol[1]:.0%}) y el borrador registra "
+                f"«{ETIQUETA_ROL.get(esperado, esperado)}»; verifique quién impugna."
             )
 
     jev_metadatos = (

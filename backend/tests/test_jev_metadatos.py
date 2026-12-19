@@ -86,7 +86,28 @@ def estado_con_apertura(cfg: Config) -> dict:
 def test_alerta_si_la_clausula_no_coincide_con_el_fallo():
     fake = FakeJev(respuestas(sentido_fallo=("ampara", 0.97), sentido_clausula=("niega", 0.96), rol_impugnante=("accionada", 0.95)))
     alertas, _, _ = verificar_apertura(ingesta(), apertura("accionada"), fake, CFG_SOMBRA)
-    assert any(a.startswith(lint.ALERTA) and "decision_a_quo" in a for a in alertas)
+    assert any(a.startswith(lint.ALERTA) and "frase del borrador" in a for a in alertas)
+
+
+def test_la_alerta_de_discrepancia_del_sentido_se_lee_sin_nombres_internos_ni_reprs_de_python():
+    fake = FakeJev(respuestas(sentido_fallo=("ampara", 0.97), sentido_clausula=("niega", 0.96), rol_impugnante=("accionada", 0.95)))
+    ap = apertura("accionada")
+    ap.metadatos.decision_a_quo = "declaró\nimprocedente  la acción de tutela"
+    (alerta,) = verificar_apertura(ingesta(), ap, fake, CFG_SOMBRA)[0]
+    assert alerta == (
+        f"{lint.ALERTA}Jev lee el sentido del fallo de primera instancia como «ampara» (97%) y la frase del borrador sobre "
+        "esa decisión («declaró improcedente la acción de tutela») como «niega el amparo» (96%); verifique esa frase."
+    )
+    assert not any(interno in alerta for interno in ("decision_a_quo", "impugnante_rol", "'", "\\n"))
+
+
+def test_la_alerta_de_discrepancia_del_rol_nombra_las_calidades_en_espanol():
+    ing = ingesta(impugnante_rol="accionante")
+    (alerta,) = verificar_apertura(ing, apertura(rol=""), FakeJev(RESP_OK), CFG_SOMBRA)[0]
+    assert alerta == (
+        f"{lint.ALERTA}Jev lee al impugnante como «accionada» (95%) y el borrador registra «accionante»; verifique quién impugna."
+    )
+    assert "impugnante_rol" not in alerta and "'" not in alerta
 
 
 def test_sin_alertas_si_todo_coincide():
@@ -97,7 +118,7 @@ def test_sin_alertas_si_todo_coincide():
 def test_alerta_si_el_rol_del_impugnante_difiere():
     fake = FakeJev(respuestas(sentido_fallo=("ampara", 0.97), sentido_clausula=("ampara", 0.96), rol_impugnante=("accionante", 0.95)))
     alertas, _, _ = verificar_apertura(ingesta(), apertura("accionada"), fake, CFG_SOMBRA)
-    assert len(alertas) == 1 and alertas[0].startswith(lint.ALERTA) and "impugnante_rol" in alertas[0]
+    assert len(alertas) == 1 and alertas[0].startswith(lint.ALERTA) and "quién impugna" in alertas[0]
 
 
 def test_baja_confianza_no_genera_alerta_y_queda_sin_comparar():
@@ -212,7 +233,7 @@ def test_sin_texto_de_fallo_no_se_pregunta_por_el_fallo():
     alertas, _, jev_md = verificar_apertura(ingesta(fallo=None), apertura("accionante"), fake, CFG_SOMBRA)
     estado, preguntas = fake.llamadas[0]
     assert "fallo_resolutivo" not in estado and list(preguntas) == ["sentido_clausula", "rol_impugnante"]
-    assert len(alertas) == 1 and "impugnante_rol" in alertas[0]
+    assert len(alertas) == 1 and "quién impugna" in alertas[0]
     assert set(jev_md["preguntas"]) == {"sentido_clausula", "rol_impugnante"}
     assert jev_md["coincide"]["sentido"] is None
 
@@ -287,7 +308,7 @@ def test_rol_sin_valor_en_ningun_lado_queda_sin_comparar():
 def test_rol_se_compara_con_la_ingesta_si_apertura_no_lo_trae():
     ing = ingesta(impugnante_rol="accionante")
     alertas, _, jev_md = verificar_apertura(ing, apertura(rol=""), FakeJev(RESP_OK), CFG_SOMBRA)
-    assert len(alertas) == 1 and "impugnante_rol" in alertas[0] and jev_md["coincide"]["rol_impugnante"] is False
+    assert len(alertas) == 1 and "quién impugna" in alertas[0] and jev_md["coincide"]["rol_impugnante"] is False
 
 
 def test_el_rol_de_apertura_prevalece_sobre_el_de_la_ingesta():
@@ -392,7 +413,7 @@ def test_nodo_suma_la_alerta_la_bitacora_y_jev_metadatos():
     estado = estado_con_apertura(CFG_SOMBRA)
     fake = FakeJev(respuestas(sentido_fallo=("ampara", 0.97), sentido_clausula=("niega", 0.96), rol_impugnante=("accionada", 0.95)))
     r = graph.nodo_validar_apertura(estado, CFG_SOMBRA, jev=fake)
-    assert any(a.startswith(lint.ALERTA) and "decision_a_quo" in a for a in r["alertas"]["apertura"])
+    assert any(a.startswith(lint.ALERTA) and "frase del borrador" in a for a in r["alertas"]["apertura"])
     assert len(r["bitacora"]) == 1 and r["bitacora"][0]["proveedor"] == "jev"
     assert r["jev_metadatos"]["coincide"]["sentido"] is False
     assert not any(e.startswith(lint.BLOQUEA) for e in r["errores"])
