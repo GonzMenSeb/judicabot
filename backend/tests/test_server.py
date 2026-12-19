@@ -1101,7 +1101,7 @@ def test_config_con_modo_de_jev_invalido_no_se_guarda(cliente, caso):
     cfg["jev"]["modo"] = "total"
     r = cliente.put(f"/api/casos/{caso}/config", json=cfg)
     assert r.status_code == 422
-    assert r.json()["detail"]["errores"][0] == {"campo": "jev.modo", "mensaje": "no es una de las opciones permitidas."}
+    assert r.json()["detail"]["errores"][0] == {"campo": "jev.modo", "mensaje": "debe ser uno de: apagado, sombra o relleno."}
     assert cliente.get(f"/api/casos/{caso}/config").json()["jev"]["modo"] == "apagado"
 
 

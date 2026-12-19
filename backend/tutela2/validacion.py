@@ -16,15 +16,26 @@ MENSAJES = {
     "extra_forbidden": "no es un campo reconocido.",
     "literal_error": "no es una de las opciones permitidas.",
     "enum": "no es una de las opciones permitidas.",
+    "float_type": "debe ser un número.",
+    "int_type": "debe ser un número entero.",
+    "bool_type": "debe ser Sí o No.",
+    "model_type": "debe ser un objeto.",
+    "finite_number": "debe ser un número finito.",
+    "string_too_short": "no puede estar vacío.",
 }
 
 
 def mensaje_campo(e: Any) -> str:
     """Mensaje en español para un error de validación de pydantic (un elemento de ``ValidationError.errors()``)."""
     tipo = e["type"]
+    ctx = e.get("ctx") or {}
+    if tipo == "literal_error" and ctx.get("expected"):
+        opciones = str(ctx["expected"]).replace("'", "").replace(" or ", " o ")
+        return f"debe ser uno de: {opciones}."
+    if tipo == "value_error" and ctx.get("error"):
+        return str(ctx["error"])
     if tipo in MENSAJES:
         return MENSAJES[tipo]
-    ctx = e.get("ctx") or {}
     if tipo in ("greater_than", "greater_than_equal") and ctx.get("gt", ctx.get("ge")) is not None:
         return f"debe ser {'mayor que' if tipo == 'greater_than' else 'al menos'} {ctx.get('gt', ctx.get('ge'))}."
     if tipo in ("string_too_long", "too_long") and ctx.get("max_length") is not None:
@@ -36,12 +47,7 @@ def mensaje_campo(e: Any) -> str:
 
 def motivos(exc: ValidationError) -> str:
     """Un motivo por campo, en una línea y en español; los validadores propios ya traen su texto (``value_error``)."""
-    partes = []
-    for e in exc.errors():
-        propio = (e.get("ctx") or {}).get("error")
-        texto = str(propio) if e["type"] == "value_error" and propio else mensaje_campo(e)
-        partes.append(f"{'.'.join(str(p) for p in e['loc'])}: {texto}")
-    return " ".join(partes)
+    return " ".join(f"{'.'.join(str(p) for p in e['loc'])}: {mensaje_campo(e)}" for e in exc.errors())
 
 
 def errores_por_campo(exc: ValidationError) -> list[dict[str, str]]:

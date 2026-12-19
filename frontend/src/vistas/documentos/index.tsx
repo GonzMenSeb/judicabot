@@ -592,6 +592,7 @@ function VistaDocumentos({ caso }: { caso: string }) {
           {estado.error}
         </Aviso>
       )}
+      {estado.error && estado.estado !== "error" && !trabajo && <Aviso tipo="error">{estado.error}</Aviso>}
       {trabajo && (
         <Aviso tipo="info" acciones={<Boton href={hrefEtapa(caso, "proceso")}>Ver el proceso</Boton>}>
           Hay una ejecución en curso para este caso.

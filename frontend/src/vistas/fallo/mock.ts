@@ -78,7 +78,7 @@ const PAGINAS: PaginaVista[] = [
     modelo("consideraciones", "De la mano de lo anterior, la jurisprudencia ha precisado que la continuidad de los tratamientos en curso hace parte del núcleo esencial del derecho ", cita("(sentencia SU-508 de 2020)", "c2"), ". Al respecto, el alto tribunal señaló:"),
     bloque("cita_bloque", "consideraciones", "modelo", { texto: "“la garantía de continuidad de los tratamientos en curso hace parte del núcleo esencial”", cita_id: "c2" }),
     bloque("encabezado", "consideraciones", "plantilla", "La subsidiariedad y la vía ante la Superintendencia Nacional de Salud"),
-    modelo("consideraciones", "El requisito de subsidiariedad exige verificar si el afectado dispone de otro mecanismo de defensa judicial idóneo y eficaz. La Corte ha sostenido que, en materia de salud, el mecanismo ante la Superintendencia no desplaza al juez de tutela cuando no resulta eficaz frente a las circunstancias particulares del caso ", cita("⟦CITA NO VERIFICADA: sentencia T-999 de 2019⟧", "c3"), "."),
+    modelo("consideraciones", "El requisito de subsidiariedad exige verificar si el afectado dispone de otro mecanismo de defensa judicial idóneo y eficaz. La Corte ha sostenido que, en materia de salud, el mecanismo ante la Superintendencia no desplaza al juez de tutela cuando no resulta eficaz frente a las circunstancias particulares del caso ", cita("⟦FALTA: cita rechazada sentencia T-999 de 2019; sustitúyala por una cita que sí se verifique⟧", "c3"), "."),
     bloque("encabezado", "consideraciones", "plantilla", "El mínimo vital"),
     modelo("consideraciones", "El mínimo vital se afecta cuando la persona no puede satisfacer sus necesidades básicas y las de su núcleo familiar."),
   ]),

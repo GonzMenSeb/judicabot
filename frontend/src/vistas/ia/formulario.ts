@@ -94,13 +94,22 @@ export const editaAnthropic = (p: PreferenciasIa): boolean => p.api_key && p.mod
 export const editaGemini = (p: PreferenciasIa): boolean => p.gemini_key && p.modelos_gemini.length > 0;
 
 export function aCuerpo(f: Formulario, p: PreferenciasIa): PreferenciasIaCuerpo {
+  const base = aFormulario(p);
+  const tokens = enteroConMiles(f.maxTokens) ?? 0;
+  const reintentos = entero(f.maxRetries) ?? 0;
+  const jev = {
+    ...(f.modo !== base.modo ? { modo: f.modo } : {}),
+    ...(f.umbral !== base.umbral ? { umbral: Math.round(f.umbral) / 100 } : {}),
+  };
+  const geminiCambio = f.modeloGemini !== base.modeloGemini || f.razonamiento !== base.razonamiento;
   return {
-    ...(f.proveedor !== p.proveedor ? { proveedor: f.proveedor } : {}),
-    ...(editaAnthropic(p) ? { modelo: f.modelo, effort: f.effort } : {}),
-    ...(editaGemini(p) ? { gemini: { modelo: f.modeloGemini, razonamiento: f.razonamiento } } : {}),
-    jev: { modo: f.modo, umbral: Math.round(f.umbral) / 100 },
-    max_tokens: enteroConMiles(f.maxTokens) ?? 0,
-    max_retries: entero(f.maxRetries) ?? 0,
+    ...(f.proveedor !== base.proveedor ? { proveedor: f.proveedor } : {}),
+    ...(editaAnthropic(p) && f.modelo !== base.modelo ? { modelo: f.modelo } : {}),
+    ...(editaAnthropic(p) && f.effort !== base.effort ? { effort: f.effort } : {}),
+    ...(editaGemini(p) && geminiCambio ? { gemini: { modelo: f.modeloGemini, razonamiento: f.razonamiento } } : {}),
+    ...(Object.keys(jev).length ? { jev } : {}),
+    ...(tokens !== p.max_tokens ? { max_tokens: tokens } : {}),
+    ...(reintentos !== p.max_retries ? { max_retries: reintentos } : {}),
   };
 }
 

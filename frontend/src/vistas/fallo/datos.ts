@@ -149,7 +149,7 @@ function textoCitas(citas: readonly CitaResumen[], hayInforme: boolean): string 
   const partes: string[] = [];
   if (rechazadas.length) {
     const n = rechazadas.length;
-    partes.push(`${n === 1 ? "una cita" : `${n} citas`} sin verificar (${lista(rechazadas)})`);
+    partes.push(`${n === 1 ? "una cita rechazada" : `${n} citas rechazadas`} (${lista(rechazadas)})`);
   }
   if (alertas.length) {
     const n = alertas.length;

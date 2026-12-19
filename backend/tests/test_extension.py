@@ -695,6 +695,27 @@ def test_consulta_relatoria_por_la_extension_queda_en_cache(cliente, relatoria_b
         assert not (relatoria_bloqueada / "SU319-26.htm").exists()
 
 
+def test_consulta_relatoria_con_una_pagina_larga_que_no_es_la_providencia_es_inaccesible(cliente, relatoria_bloqueada):
+    _iniciar_sesion(cliente)
+    bloqueo = b"<html><body>" + b"Su acceso ha sido bloqueado por el proxy institucional. " * 600 + b"</body></html>"
+    with _conectada(cliente) as ws, ThreadPoolExecutor() as hilos:
+        consulta = hilos.submit(cliente.get, "/api/relatoria", params={"sentencia": "T-200/22"})
+        pedido = ws.receive_json()
+        ws.send_bytes(_entrega(pedido["id"], 200, bloqueo))
+        r = consulta.result(timeout=10)
+    assert r.status_code == 200
+    assert r.json() == {
+        "sentencia": "T-200/22",
+        "url": URL,
+        "estado": "inaccesible",
+        "detalle": "la página recibida no es la providencia T-200/22",
+        "extension": "rechazo",
+        "caracteres": None,
+        "extension_conectada": True,
+    }
+    assert not relatoria_bloqueada.exists()
+
+
 def test_consulta_relatoria_sin_extension_es_inaccesible(cliente, relatoria_bloqueada):
     _iniciar_sesion(cliente)
     r = cliente.get("/api/relatoria", params={"sentencia": "T-200/22"})

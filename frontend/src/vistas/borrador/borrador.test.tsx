@@ -766,7 +766,24 @@ describe("Borrador interacción", () => {
     expect(await screen.findByText("El borrador está listo para su decisión")).toBeTruthy();
     expect(within(panel()).getByText("Nada pendiente en lo que el sistema pudo comprobar.")).toBeTruthy();
     expect(within(panel()).getByText("Todo salió bien")).toBeTruthy();
+    expect(within(panel()).getByText("Las citas se encontraron en la relatoría. Jev no hizo una segunda lectura de este borrador.")).toBeTruthy();
+    expect(within(panel()).queryByText(/Jev coincide/)).toBeNull();
     expect(screen.getByText("Todas las comprobaciones salieron bien.")).toBeTruthy();
+  });
+
+  it("con Jev que coincide en todo, el panel lo afirma", async () => {
+    const vista = structuredClone(VISTA_BORRADOR);
+    vista.citas = vista.citas.filter((c) => c.estado === "verificada");
+    const estado = structuredClone(ESTADO_BORRADOR);
+    if (estado.resumen?.jev_metadatos?.preguntas) {
+      estado.resumen.alertas = {};
+      estado.resumen.jev_metadatos.coincide = { sentido: true, rol_impugnante: true };
+      estado.resumen.jev_metadatos.preguntas.sentido_clausula = { choice: "niega", confidence: 0.91 };
+    }
+    simularRed({ vista, estado });
+    await abrir();
+    expect(await screen.findByText("El borrador está listo para su decisión")).toBeTruthy();
+    expect(within(panel()).getByText("Las citas se encontraron en la relatoría. Jev coincide con el borrador.")).toBeTruthy();
   });
 
   it("si /estado falla no afirma que todo salió bien ni que está listo", async () => {

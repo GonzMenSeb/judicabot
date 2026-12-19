@@ -10,7 +10,7 @@ type Citas = Map<string, CitaVista>;
 const AVISO_CITA: Record<CitaVista["estado"], string> = {
   verificada: "",
   revisar: " (cita con alerta)",
-  rechazada: " (cita sin verificar)",
+  rechazada: " (cita rechazada)",
 };
 
 function ConFaltas({ texto }: { texto: string }) {

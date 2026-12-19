@@ -124,6 +124,7 @@ _MARCA = re.compile(r"(⟦[^⟧]*⟧)")
 
 _MAX_TEXTO_CITA = 220
 _MAX_PALABRAS_CITA_CASO = 80
+_MAX_CHARS_MOTIVO_RECHAZO = 200
 _FIN_FRASE = re.compile(r"(?<=[.!?])\s+(?=[A-ZÁÉÍÓÚÑ“\"¿¡(\[])")
 _SECCION_ES = {"mayoria": "mayoría", "salvamento": "salvamento", "desconocida": "desconocida"}
 _AVISO_SALVAMENTO = "el pasaje está en un salvamento de voto, no en la decisión mayoritaria"
@@ -194,6 +195,15 @@ def _referencia(cv: CitaVerificada) -> str:
     except ImportError:
         return _referencia_local(cv)
     return formatear_referencia(cv)
+
+
+def _rechazada(nombre: str, cv: CitaVerificada | None) -> str:
+    """Marcador de una cita que se comprobó y no cumple: distinto del de una que no se pudo comprobar (``_sin_relatoria``)."""
+    motivo = " ".join(cv.motivos[0].split()).replace("⟦", "").replace("⟧", "").rstrip(".") if cv and cv.motivos else ""
+    if len(motivo) > _MAX_CHARS_MOTIVO_RECHAZO:
+        motivo = motivo[:_MAX_CHARS_MOTIVO_RECHAZO].rstrip() + "…"
+    razon = f" ({motivo})" if motivo else " (no corresponde a ninguna cita propuesta)" if cv is None else ""
+    return _falta(f"cita rechazada {nombre}{razon}; sustitúyala por una cita que sí se verifique")
 
 
 def _sin_relatoria(cv: CitaVerificada) -> str:
@@ -624,7 +634,7 @@ class _Docx:
         cv = self.citas.get(id_)
         if cv is None or cv.estado == "rechazada":
             nombre = id_ if cv is None else cv.sentencia_original
-            return _falta(f"cita verificada {nombre}") if self.en_caso else f"⟦CITA NO VERIFICADA: {nombre}⟧"
+            return _falta(f"cita verificada {nombre}") if self.en_caso else _rechazada(nombre, cv)
         return f"{_referencia(cv)} {_sin_relatoria(cv)}" if cv.relatoria else _referencia(cv)
 
     def _bloques_citados(self, texto: str) -> None:

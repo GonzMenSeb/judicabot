@@ -5,11 +5,13 @@ import json
 import threading
 import time
 from collections import deque
+from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from datetime import datetime, timezone
 from itertools import islice
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
+INTERVALO_ESPERA_S = 20.0
 MAX_EVENTOS = 2000
 MAX_TEXTO = 2000
 MAX_DATOS = 8000
@@ -158,6 +160,43 @@ def emitir(etapa: str, tipo: str, texto: str, datos: Any = None) -> None:
         )
     except Exception:
         pass
+
+
+@contextmanager
+def esperando(
+    etapa: str,
+    tipo: str,
+    texto: str,
+    texto_espera: Callable[[int], str],
+    datos: Any = None,
+    cada_s: float = INTERVALO_ESPERA_S,
+) -> Iterator[None]:
+    """Avisa que se va a esperar una respuesta lenta y, mientras el bloque siga sin terminar, repite el aviso cada ``cada_s`` segundos.
+
+    ``texto`` sale al entrar; ``texto_espera(segundos)`` sale cada vez que pasan ``cada_s`` segundos más. Sin un proceso
+    activo (la consulta suelta de ``/api/relatoria``) no emite nada.
+    """
+    buffer = _ACTUAL.get()
+    emitir(etapa, tipo, texto, datos)
+    if buffer is None:
+        yield
+        return
+    terminado = threading.Event()
+    inicio = time.monotonic()
+
+    def avisar() -> None:
+        while not terminado.wait(cada_s):
+            try:
+                buffer.agregar(etapa, tipo, str(texto_espera(round(time.monotonic() - inicio)))[:MAX_TEXTO], _datos(datos))
+            except Exception:
+                return
+
+    hilo = threading.Thread(target=avisar, name="eventos-espera", daemon=True)
+    hilo.start()
+    try:
+        yield
+    finally:
+        terminado.set()
 
 
 def finalizar(buffer: Buffer, cmd: str, estado: str, error: str | None) -> None:

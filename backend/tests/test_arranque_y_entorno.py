@@ -93,6 +93,7 @@ def _subida(nombre: str = "expediente") -> dict:
 @pytest.fixture
 def arranque(monkeypatch, casos):
     llamadas: list[dict] = []
+    monkeypatch.delenv("FORWARDED_ALLOW_IPS", raising=False)
     monkeypatch.setattr(server.uvicorn, "run", lambda app, **kwargs: llamadas.append(kwargs))
     return llamadas
 
@@ -113,7 +114,7 @@ def test_el_puerto_vacio_o_ausente_usa_el_de_siempre(monkeypatch, arranque, valo
     if valor is not None:
         monkeypatch.setenv("PORT", valor)
     server.main()
-    assert arranque == [{"host": "127.0.0.1", "port": esperado}]
+    assert arranque == [{"host": "127.0.0.1", "port": esperado, "proxy_headers": False, "forwarded_allow_ips": []}]
 
 
 def test_un_host_vacio_cuenta_como_no_definido_y_no_abre_todas_las_interfaces(monkeypatch, arranque):
@@ -528,39 +529,38 @@ def test_subir_el_dataset_sin_espacio_en_disco_lo_dice(cliente, tmp_path, monkey
     assert r.status_code == 503 and "No hay espacio libre en el disco" in r.json()["detail"]
 
 
-def test_cargar_el_dataset_sin_poder_guardarlo_ni_tener_copia_dice_que_es_la_cache(tmp_path, denegar, monkeypatch):
+def test_cargar_el_dataset_descargado_sin_poder_guardarlo_se_usa_igual_y_lo_avisa(tmp_path, denegar, monkeypatch, caplog):
     cfg = Config(cache_dir=str(tmp_path / "cache"))
     denegar(tmp_path / "cache")
-    monkeypatch.setattr(citas, "_descargar_dataset", lambda url, destino: citas.guardar_dataset(csv_bytes(), destino))
-    with pytest.raises(citas.ErrorDataset) as error:
-        citas.cargar_dataset(cfg)
-    assert "No se pudo guardar el dataset de sentencias" in str(error.value) and "Revise la carpeta de caché" in str(error.value)
+    monkeypatch.setattr(citas, "_descargar_dataset", lambda url: csv_bytes())
+    with caplog.at_level(logging.WARNING, logger="tutela2"):
+        assert "T-200/22" in citas.cargar_dataset(cfg)
+    assert any("se usa sin guardarlo" in r.getMessage() and "Revise la carpeta de caché" in r.getMessage() for r in caplog.records)
+    assert not citas.ruta_dataset(cfg).exists()
 
 
-def test_cargar_el_dataset_con_una_copia_vieja_y_la_cache_sin_permiso_usa_la_copia(tmp_path, denegar, monkeypatch, caplog):
+def test_cargar_el_dataset_con_una_copia_vieja_y_la_cache_sin_permiso_usa_lo_recien_descargado(tmp_path, denegar, monkeypatch):
     cfg = Config(cache_dir=str(tmp_path / "cache"))
     ruta = citas.ruta_dataset(cfg)
-    citas.guardar_dataset(csv_bytes(), ruta)
+    ruta.parent.mkdir(parents=True)
+    ruta.write_text("sentencia,magistrado_a,fecha_sentencia\nT-001/20,Ana Ejemplo,2020-01-01\n", encoding="utf-8")
     vieja = time.time() - 40 * 24 * 3600
     os.utime(ruta, (vieja, vieja))
     denegar(tmp_path / "cache")
-    monkeypatch.setattr(citas, "_descargar_dataset", lambda url, destino: citas.guardar_dataset(csv_bytes(), destino))
-    with caplog.at_level(logging.WARNING, logger="tutela2"):
-        assert "T-200/22" in citas.cargar_dataset(cfg)
-    assert any("se usa la copia local" in r.getMessage() for r in caplog.records)
+    monkeypatch.setattr(citas, "_descargar_dataset", lambda url: csv_bytes())
+    dataset = citas.cargar_dataset(cfg)
+    assert "T-200/22" in dataset and "T-001/20" not in dataset
 
 
-def test_iniciar_no_llama_a_la_ia_si_el_dataset_no_se_puede_guardar(caso, tmp_path, denegar, monkeypatch):
+def test_iniciar_con_la_cache_sin_permiso_sigue_si_el_dataset_se_descarga(caso, tmp_path, denegar, monkeypatch):
     assert api.nuevo(caso)["ok"]
     cache = tmp_path / "cache"
     cache.mkdir()
     denegar(cache)
-    llamadas = []
-    monkeypatch.setattr(llm, "cliente_para", lambda cfg: llamadas.append(cfg))
+    monkeypatch.setattr(citas, "_descargar_dataset", lambda url: csv_bytes())
     r = api.iniciar(caso)
-    assert r["ok"] is False and r["estado"] == "revision"
-    assert r["error"].startswith("No se puede guardar el dataset de sentencias: la carpeta de caché ") and str(cache) in r["error"]
-    assert llamadas == [] and not (caso / "hilo.sqlite").exists()
+    assert r["ok"] is True and r["estado"] == "esperando_decision"
+    assert not citas.ruta_dataset(Config(cache_dir=str(cache))).exists()
 
 
 def test_motivo_sin_dataset_solo_aparece_si_no_hay_ninguna_copia_y_la_cache_no_se_puede_escribir(tmp_path, denegar):

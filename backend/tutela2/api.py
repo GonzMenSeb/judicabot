@@ -316,6 +316,8 @@ def _fallo(caso_dir: Path, e: Exception) -> dict:
         log.error("Falló la operación sobre %s: %s", caso_dir.name, del_disco)
     elif isinstance(e, ArchivoIlegible):
         log.error("Falló la operación sobre %s: %s (%s)", caso_dir.name, e, e.__cause__)
+    elif isinstance(e, cfgmod.ConfigInvalida):
+        log.error("Falló la operación sobre %s: %s", caso_dir.name, e)
     else:
         log.exception("Falló la operación sobre %s", caso_dir.name)
     if _hilo_ilegible(e):
@@ -356,6 +358,16 @@ def _respuesta_revision(caso_dir: Path, ing: Ingesta, cfg: Config) -> dict:
     plan = contexto_documentos.apertura(ing, cfg.max_chars_documento)
     resumen["avisos_contexto"] = [r.aviso(previo=True) for r in plan.recortes]
     return _respuesta(estado, caso_dir, resumen=resumen)
+
+
+def _revision_con_config(caso_dir: Path, ing: Ingesta) -> dict:
+    """Los documentos por revisar aunque el config.json no se pueda usar: la pantalla avisa antes de iniciar y no oculta lo ya leído."""
+    try:
+        return _respuesta_revision(caso_dir, ing, cfgmod.cargar(caso_dir))
+    except cfgmod.ConfigInvalida as e:
+        respuesta = _respuesta_revision(caso_dir, ing, Config())
+        respuesta.update(ok=False, error=str(e))
+        return respuesta
 
 
 def _generar_previos(caso_dir: Path, ing: Ingesta, cfg: Config, efectivo: DatosAuto, guardar_auto: DatosAuto | None = None) -> None:
@@ -553,9 +565,6 @@ def iniciar(caso_dir: str | Path, descartar: bool = False, confirmar_sin_texto: 
         if aviso := ingest.aviso_sin_texto(ing, confirmar_sin_texto):
             return _respuesta("revision", caso_dir, ok=False, resumen=_resumen_ingesta(caso_dir, ing), error=aviso)
         cfg = cfgmod.cargar(caso_dir)
-        # Antes de la primera llamada a la IA: sin dataset ni dónde guardarlo, la verificación de citas fallaría después de pagarlas.
-        if motivo := citas.motivo_sin_dataset(cfg):
-            return _respuesta("revision", caso_dir, ok=False, resumen=_resumen_ingesta(caso_dir, ing), error=motivo)
         cliente = llm.cliente_para(cfg)
         respaldo = None
         if perdido:
@@ -596,10 +605,7 @@ def estado(caso_dir: str | Path) -> dict:
             if descarte.hilo_con_datos(caso_dir):
                 raise hilos.HistorialNoReconocido()
         ing = _cargar_ingesta(caso_dir)
-        respuesta = (
-            _respuesta("sin_iniciar", caso_dir)
-            if ing is None else _respuesta_revision(caso_dir, ing, cfgmod.cargar(caso_dir))
-        )
+        respuesta = _respuesta("sin_iniciar", caso_dir) if ing is None else _revision_con_config(caso_dir, ing)
         # Salidas o decisión sin un hilo que las respalde: el historial se perdió y «Iniciar redacción» las descartaría.
         perdido = descarte.trabajo_huerfano(caso_dir)
         if perdido:
