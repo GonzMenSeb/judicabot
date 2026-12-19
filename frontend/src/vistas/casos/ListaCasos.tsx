@@ -115,6 +115,13 @@ export function ListaCasos({ casos, proceso, aviso, vacio, alEliminado, desactua
   const cuerpo = useRef<HTMLDivElement>(null);
   /** El botón que abrió el diálogo ya no existe (o la recarga tras un 409 lo quitará): el foco pasa al encabezado de la lista. */
   const enfocarTitulo = useRef(false);
+  const sinLista = Boolean(aviso) || casos.length === 0;
+  const eraSinLista = useRef(sinLista);
+  if (eraSinLista.current !== sinLista) {
+    // Con la lista vacía (o cargando) el encabezado es otro elemento que con casos: si lo tiene el foco, pasa al nuevo y no cae en <body>.
+    if (document.activeElement === document.getElementById(id)) enfocarTitulo.current = true;
+    eraSinLista.current = sinLista;
+  }
 
   useEffect(() => {
     if (!enfocarTitulo.current) return;
@@ -177,7 +184,7 @@ export function ListaCasos({ casos, proceso, aviso, vacio, alEliminado, desactua
 
   return (
     <section class="trabajo" aria-labelledby={id}>
-      {aviso || casos.length === 0 ? (
+      {sinLista ? (
         <>
           <div class="cabeza-trabajo">
             <h2 id={id} tabIndex={-1}>

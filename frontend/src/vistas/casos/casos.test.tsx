@@ -133,6 +133,41 @@ describe("lista de casos", () => {
     ]);
   });
 
+  it("eliminar el único caso y Deshacer: el foco pasa al encabezado de la lista que vuelve, no cae en <body>", async () => {
+    const arango = casosMock.find((c) => c.id === "arango-londono")!;
+    const entrada = "arango-londono@20261117T150000000000Z";
+    let eliminado = false;
+    simularFetch({
+      "GET /api/casos": () => json(eliminado ? [] : [arango]),
+      "DELETE /api/casos/arango-londono": () => {
+        eliminado = true;
+        return json({ id: "arango-londono", papelera: entrada });
+      },
+      [`POST /api/papelera/${encodeURIComponent(entrada)}/restaurar`]: () => {
+        eliminado = false;
+        return json({ id: "arango-londono" });
+      },
+    });
+    render(
+      <>
+        <main id="contenido" tabIndex={-1}>
+          <Casos />
+        </main>
+        <Toasts />
+      </>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: `Eliminar: ${arango.nombre}` }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "¿Eliminar este caso?" })).getByRole("button", { name: "Eliminar caso" }));
+    await screen.findByText("Aún no hay casos");
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { level: 2, name: "Casos" })));
+
+    const deshacer = screen.getByRole("button", { name: "Deshacer" });
+    deshacer.focus();
+    fireEvent.click(deshacer);
+    expect(await screen.findByText(arango.nombre)).toBeTruthy();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { level: 2, name: "Casos" })));
+  });
+
   it("una recarga que salió antes de eliminar no devuelve el caso eliminado, y las siguientes mandan", async () => {
     const arango = "Arango Londoño c. EPS Ceiba Salud";
     const quintero = "Quintero Bedoya c. EPS Horizonte Salud";
