@@ -43,6 +43,8 @@ export type VerificacionContrato = [
   CasoEliminadoDelete: Afirmar<Igual<paths["/api/casos/{caso_id}"]["delete"]["responses"][200]["content"]["application/json"], C.CasoEliminado>>,
   CasoRestaurado: Afirmar<Igual<C.CasoRestaurado, S["CasoRestaurado"]>>,
   CasoRestauradoPost: Afirmar<Igual<paths["/api/papelera/{entrada}/restaurar"]["post"]["responses"][200]["content"]["application/json"], C.CasoRestaurado>>,
+  SalidasRespuesta: Afirmar<Igual<C.SalidasRespuesta, S["SalidasRespuesta"]>>,
+  SalidasGet: Afirmar<Igual<paths["/api/casos/{caso_id}/salidas"]["get"]["responses"][200]["content"]["application/json"], C.SalidasRespuesta>>,
   CampoFormato: Afirmar<Igual<C.CampoFormato, S["CampoFormato"]>>,
   Despacho: Afirmar<Igual<C.Despacho, S["Despacho"]>>,
   FormatoRespuesta: Afirmar<Igual<C.FormatoRespuesta, S["FormatoRespuesta"]>>,

@@ -42,12 +42,14 @@ test("decisión CONFIRMAR de punta a punta usando solo el teclado", async ({ pag
   await teclear(page, "Enviar decisión y redactar", "button");
   const dialogo = page.getByRole("dialog", { name: "¿Enviar la decisión?" });
   await expect(dialogo).toBeVisible();
-  await expect(dialogo.getByRole("button", { name: "Enviar decisión" })).toBeFocused();
-  await page.keyboard.press("Tab");
   await expect(dialogo.getByRole("button", { name: "Revisar" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(dialogo.getByRole("button", { name: "Enviar decisión" })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(dialogo).toBeHidden();
   await teclear(page, "Enviar decisión y redactar", "button");
+  await expect(dialogo.getByRole("button", { name: "Revisar" })).toBeFocused();
+  await page.keyboard.press("Tab");
   await expect(dialogo.getByRole("button", { name: "Enviar decisión" })).toBeFocused();
   await page.keyboard.press("Enter");
 

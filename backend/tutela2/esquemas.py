@@ -142,6 +142,19 @@ class CasoRestaurado(BaseModel):
     id: str
 
 
+class SalidasRespuesta(BaseModel):
+    """GET /api/casos/{id}/salidas: los archivos generados y qué documentos .docx traen datos sin completar."""
+
+    archivos: list[str]
+    pendientes: dict[str, list[str]] = Field(
+        description="Por cada .docx generado con marcadores ⟦FALTA: …⟧ (ruta dentro de salidas/), esos marcadores. "
+        "No incluye el informe de verificación ni los borradores de trabajo, que los citan o no se firman.",
+    )
+    sin_revisar: list[str] = Field(
+        description="Los .docx generados que no se pudieron abrir para buscar marcadores: no se sabe si tienen datos sin completar.",
+    )
+
+
 # --- vista del RESUELVE (B5) ---
 
 

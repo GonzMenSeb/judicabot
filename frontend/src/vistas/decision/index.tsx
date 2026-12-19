@@ -478,10 +478,10 @@ function Editor({ caso, payload, proveedor, config, bloqueado, base, avisosConte
         }}
         acciones={
           <>
-            <Boton disabled={enviando} onClick={() => setConfirmar(false)}>
+            <Boton disabled={enviando} onClick={() => setConfirmar(false)} data-enfoque>
               Revisar
             </Boton>
-            <Boton variante="sello" cargando={enviando} disabled={Boolean(problemaVersion) || hallazgos.length > 0} onClick={() => void enviar()} data-enfoque>
+            <Boton variante="sello" cargando={enviando} disabled={Boolean(problemaVersion) || hallazgos.length > 0} onClick={() => void enviar()}>
               Enviar decisión
             </Boton>
           </>

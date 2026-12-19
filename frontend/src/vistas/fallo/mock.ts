@@ -227,7 +227,7 @@ export const mocks: MockRuta[] = [
     metodo: "GET",
     ruta: /^\/api\/casos\/[^/]+\/salidas$/,
     respuesta: ({ ruta }) => {
-      return { archivos: CON_FALLO.has(idDe(ruta)) ? ARCHIVOS : ARCHIVOS.slice(0, 2) };
+      return { archivos: CON_FALLO.has(idDe(ruta)) ? ARCHIVOS : ARCHIVOS.slice(0, 2), pendientes: {}, sin_revisar: [] };
     },
   },
   {

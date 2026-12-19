@@ -62,7 +62,11 @@ export function urlSalida(caso: string, ruta: string): string {
 
 export const urlZip = (caso: string): string => `/api/casos/${encodeURIComponent(caso)}/zip`;
 
-export function agruparSalidas(archivos: readonly string[], principal: string | null): GrupoSalidas[] {
+export function agruparSalidas(
+  archivos: readonly string[],
+  principal: string | null,
+  pendientes?: Readonly<Record<string, readonly string[]>> | null,
+): GrupoSalidas[] {
   const grupos = new Map<string, GrupoSalidas>();
   for (const { carpeta, titulo } of GRUPOS) grupos.set(carpeta, { clave: carpeta, titulo, salidas: [] });
   for (const ruta of [...archivos].sort()) {
@@ -73,7 +77,7 @@ export function agruparSalidas(archivos: readonly string[], principal: string | 
       grupo = { clave: carpeta, titulo: carpeta || "Otros archivos", salidas: [] };
       grupos.set(carpeta, grupo);
     }
-    const salida: Salida = { ruta, archivo: nombreArchivo(ruta), nombre: nombreLegible(ruta) };
+    const salida: Salida = { ruta, archivo: nombreArchivo(ruta), nombre: nombreLegible(ruta), faltas: pendientes?.[ruta] ?? [] };
     grupo.salidas.push(salida);
   }
   return [...grupos.values()].filter((g) => g.salidas.length > 0);
@@ -193,6 +197,33 @@ export interface EntradaAvisos {
   archivos: readonly string[];
   /** Los marcadores `⟦FALTA: …⟧` que trae el fallo; `null` si no hay vista para leerlos y `undefined` si no se pregunta por ellos. */
   faltas?: readonly string[] | null;
+  /** Los marcadores de los demás .docx (`/salidas`), por ruta; `null` si no se pudieron consultar y `undefined` si no se pregunta por ellos. */
+  pendientes?: Readonly<Record<string, readonly string[]>> | null;
+  /** Los .docx que el servidor no pudo abrir para buscar marcadores. */
+  sinRevisar?: readonly string[];
+}
+
+function avisoPendientesDeOtros(pendientes: Readonly<Record<string, readonly string[]>>, principal: string | null): AvisoFallo | null {
+  const documentos = Object.entries(pendientes)
+    .filter(([ruta, marcas]) => ruta !== principal && marcas.length > 0)
+    .sort(([a], [b]) => a.localeCompare(b));
+  if (documentos.length === 0) return null;
+  const total = documentos.reduce((n, [, marcas]) => n + marcas.length, 0);
+  const nombres = documentos.map(([ruta]) => nombreLegible(ruta)).join(", ");
+  return {
+    clave: "faltas-otros",
+    texto: `Hay ${plural(total, "dato")} por completar en ${plural(documentos.length, "documento")} (${nombres}). Están marcados como ⟦FALTA: …⟧ en cada .docx; complételos antes de firmar o enviar.`,
+    detalle: documentos.flatMap(([ruta, marcas]) => marcas.map((marca) => `${nombreLegible(ruta)}: ${marca}`)),
+  };
+}
+
+function avisoSinRevisar(rutas: readonly string[]): AvisoFallo | null {
+  if (rutas.length === 0) return null;
+  const nombres = rutas.map(nombreLegible).join(", ");
+  return {
+    clave: "faltas-sin-revisar",
+    texto: `No se pudo comprobar si ${rutas.length === 1 ? "este documento tiene" : "estos documentos tienen"} datos por completar (${nombres}). Ábralo${rutas.length === 1 ? "" : "s"} en Word y busque los marcadores ⟦FALTA …⟧ antes de firmar o enviar.`,
+  };
 }
 
 function avisoFaltas(faltas: readonly string[]): AvisoFallo | null {
@@ -206,7 +237,7 @@ function avisoFaltas(faltas: readonly string[]): AvisoFallo | null {
   };
 }
 
-export function calcularAvisos({ citas, alertas, reglas, archivos, faltas }: EntradaAvisos): AvisosFallo {
+export function calcularAvisos({ citas, alertas, reglas, archivos, faltas, pendientes, sinRevisar }: EntradaAvisos): AvisosFallo {
   const descargables = archivos.filter(esDescargable);
   const hayInforme = descargables.some((r) => /^informe_verificacion\./.test(nombreArchivo(r)));
   const revise: AvisoFallo[] = [];
@@ -218,6 +249,16 @@ export function calcularAvisos({ citas, alertas, reglas, archivos, faltas }: Ent
     recuerde.push({
       clave: "faltas",
       texto: "Sin vista previa no se pueden listar los datos por completar: busque en el .docx los marcadores ⟦FALTA …⟧, resaltados en amarillo.",
+    });
+
+  const deOtros = pendientes ? avisoPendientesDeOtros(pendientes, rutaFallo(archivos)) : null;
+  if (deOtros) revise.push(deOtros);
+  const sinComprobar = avisoSinRevisar(sinRevisar ?? []);
+  if (sinComprobar) revise.push(sinComprobar);
+  if (pendientes === null)
+    recuerde.push({
+      clave: "faltas-otros",
+      texto: "No se pudo comprobar si los demás documentos tienen datos por completar: busque en cada .docx los marcadores ⟦FALTA …⟧ antes de firmar o enviar.",
     });
 
   const textoDeCitas = citas ? textoCitas(citas, hayInforme) : null;

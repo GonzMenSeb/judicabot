@@ -221,6 +221,32 @@ def contraer(prep: Literal["a", "de"], texto: str) -> str:
     return f"{prep} {texto}"
 
 
+_A_ARTICULO = re.compile(r"a\s+((?:el|la|los|las)\s.*)", re.IGNORECASE | re.DOTALL)
+_AL = re.compile(r"al\s+(.*)", re.IGNORECASE | re.DOTALL)
+_DE_ARTICULO = re.compile(r"de\s+((?:el|la|los|las)\s.*)", re.DOTALL)
+_DEL = re.compile(r"del\s+(.*)", re.DOTALL)
+
+
+def destinatario(texto: str) -> str:
+    """El destinatario escrito por el juez sin la «a» ni el «al» que ya traiga, para que ``contraer('a', …)`` no la repita."""
+    texto = texto.strip()
+    if m := _A_ARTICULO.fullmatch(texto):
+        return m.group(1)
+    if m := _AL.fullmatch(texto):
+        return f"el {m.group(1)}"
+    return texto
+
+
+def respecto_de(texto: str) -> str:
+    """«de» + la persona de la compulsa; respeta el «de la» o «del» que ya traiga, escrito en minúscula (un «De la Hoz» es un apellido)."""
+    texto = texto.strip()
+    if m := _DE_ARTICULO.fullmatch(texto):
+        texto = m.group(1)
+    elif m := _DEL.fullmatch(texto):
+        texto = f"el {m.group(1)}"
+    return contraer("de", texto)
+
+
 def ordinal(i: int) -> str:
     if i < 10:
         return _ORDINALES[i - 1]
@@ -325,7 +351,7 @@ def _sustitutiva(d: Decision, md: Metadatos) -> Numeral:
 
 
 def _orden(i: int, o: Orden) -> Numeral:
-    dest = o.destinatario.strip()
+    dest = destinatario(o.destinatario)
     conducta = o.conducta.strip().rstrip(" .:;,")
     if o.condicion.strip():
         conducta += f", {_sin_punto(o.condicion)}"
@@ -366,20 +392,20 @@ def _estandar(d: Decision, md: Metadatos) -> dict[str, Numeral]:
     if d.prevenir:
         vuelva = "vuelva" if len(d.prevenir) == 1 else "vuelvan"
         texto = (
-            f"PREVENIR {_lista_y([contraer('a', x) for x in d.prevenir])} para que, en lo sucesivo, no {vuelva} a incurrir "
+            f"PREVENIR {_lista_y([contraer('a', destinatario(x)) for x in d.prevenir])} para que, en lo sucesivo, no {vuelva} a incurrir "
             "en las acciones u omisiones que dieron lugar a la presente acción de tutela."
         )
         por_clave["prevenir"] = Numeral("prevenir", texto, ["PREVENIR"])
     if d.desvincular:
         texto = (
-            f"DESVINCULAR de la presente acción de tutela {_lista_y([contraer('a', x) for x in d.desvincular])}, por las "
+            f"DESVINCULAR de la presente acción de tutela {_lista_y([contraer('a', destinatario(x)) for x in d.desvincular])}, por las "
             "razones expuestas en la parte motiva de esta providencia."
         )
         por_clave["desvincular"] = Numeral("desvincular", texto, ["DESVINCULAR"])
     if d.compulsa:
         texto = (
             f"COMPULSAR COPIAS ante {con_articulo_definido(d.compulsa.organo)} para que, de estimarlo pertinente, adelante las "
-            f"actuaciones a que haya lugar respecto {contraer('de', d.compulsa.respecto_de)}, conforme a lo "
+            f"actuaciones a que haya lugar respecto {respecto_de(d.compulsa.respecto_de)}, conforme a lo "
             "indicado en el acápite de otras determinaciones de este proveído."
         )
         por_clave["compulsa"] = Numeral("compulsa", texto, ["COMPULSAR COPIAS"])
@@ -410,5 +436,5 @@ def cierre_otras_determinaciones(c: Compulsa) -> str:
     return (
         "Por lo anterior, en cumplimiento del deber legal que le asiste a este funcionario, se dispondrá a "
         f"compulsar copias de lo actuado ante {con_articulo_definido(c.organo)} para que, dentro del marco de sus competencias, "
-        f"evalúe las situaciones descritas respecto {contraer('de', c.respecto_de)}."
+        f"evalúe las situaciones descritas respecto {respecto_de(c.respecto_de)}."
     )

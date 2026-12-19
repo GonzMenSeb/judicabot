@@ -61,6 +61,7 @@ mark.falta { padding: 0 0.15em; border-radius: 2px; background: #fff200; color: 
 .otros { display: grid; gap: 0.3rem; }
 .otros h3 { margin: 0.9rem 0 0.1rem; color: var(--suave); font-size: 0.95rem; font-weight: 600; }
 .otro { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0.6rem; padding: 0.35rem 0; border-bottom: 1px solid var(--linea); font-size: 0.9rem; }
+.otro .chip { margin-left: 0.5rem; vertical-align: 1px; }
 .otro small { display: block; overflow: hidden; color: var(--tenue); font-size: 0.78rem; text-overflow: ellipsis; white-space: nowrap; }
 .otro .btn { padding: 0.25rem 0.7rem; font-size: 0.85rem; }
 
