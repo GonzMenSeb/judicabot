@@ -532,6 +532,7 @@ function VistaDocumentos({ caso }: { caso: string }) {
       {repetidos.length > 0 && (
         <Aviso
           tipo="alerta"
+          class="aviso-repetidos"
           titulo="Este radicado ya está en otro caso"
           acciones={repetidos.map((otro) => (
             <Boton key={otro.id} href={hrefEtapa(otro.id, "documentos")}>

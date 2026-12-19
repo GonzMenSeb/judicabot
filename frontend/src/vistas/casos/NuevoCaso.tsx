@@ -282,6 +282,7 @@ export function NuevoCaso() {
             {repetidos !== null && repetidos.length > 0 && (
               <Aviso
                 tipo="alerta"
+                class="aviso-repetidos"
                 titulo="Parece que este expediente ya está cargado"
                 acciones={repetidos.map((r) => (
                   <Boton key={r.id} href={`#/segunda/${encodeURIComponent(r.id)}/documentos`}>

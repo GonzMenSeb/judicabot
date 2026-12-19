@@ -133,6 +133,9 @@ test("subir otra vez el mismo expediente avisa, ofrece abrir el existente y solo
   await expect(aviso).toBeVisible();
   await expect(aviso).toContainText("los mismos archivos");
   await expect(aviso.getByRole("link", { name: `Abrir «${nombre}»` })).toHaveAttribute("href", `#/segunda/${primero}/documentos`);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(aviso.getByRole("link", { name: `Abrir «${nombre}»` })).toBeInViewport();
+  await page.setViewportSize({ width: 1440, height: 900 });
   expect((await nombresDeCasos(request)).length).toBe(antes);
 
   await page.getByRole("button", { name: "Crear otro caso de todos modos" }).click();
