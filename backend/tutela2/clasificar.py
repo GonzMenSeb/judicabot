@@ -717,6 +717,7 @@ def resolver_caso(
         if len(ajenos) < len(fallos):
             for d in fallos:
                 if d.doc_id in ajenos:
+                    d.rol_si_es_del_caso = d.rol
                     d.rol, d.evidencia = (
                         "otro",
                         f"Sentencia de otro radicado ({', '.join(ajenos[d.doc_id])}); hay otra del caso."[:MAX_EVIDENCIA],

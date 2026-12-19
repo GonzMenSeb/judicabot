@@ -604,7 +604,7 @@ class _PaginaFalsa:
 def test_cache_de_ocr_por_sha_y_pagina(tmp_path, monkeypatch):
     llamadas: list[str] = []
     falso = types.SimpleNamespace(
-        image_to_string=lambda imagen, lang, config=None: (
+        image_to_string=lambda imagen, lang, config=None, timeout=0: (
             llamadas.append(imagen),
             "  texto reconocido  ",
         )[1]
@@ -629,7 +629,7 @@ def test_ocr_usa_la_cache_al_releer(tmp_path, monkeypatch):
     pdf_en_blanco(tmp_path / "insumos" / P1 / "004EscritoTutela.pdf", paginas=1)
     llamadas: list[str] = []
     falso = types.SimpleNamespace(
-        image_to_string=lambda imagen, lang, config=None: (
+        image_to_string=lambda imagen, lang, config=None, timeout=0: (
             llamadas.append(imagen),
             "texto del ocr " * 4,
         )[1]
@@ -701,7 +701,11 @@ def test_pdf_corrupto_no_rompe(tmp_path):
     ruta.write_bytes(b"esto no es un pdf")
     ing = ingerir(tmp_path, Config())
     assert ing.documentos[0].paginas == []
-    assert any("no se pudo leer" in a for a in ing.alertas)
+    [alerta] = [a for a in ing.alertas if "No se pudo leer" in a]
+    assert alerta.startswith("No se pudo leer «004EscritoTutela.pdf»: no es un PDF válido o está dañado")
+    assert "Vuelva a descargarlo" not in alerta and "guárdelo de nuevo como PDF" in alerta
+    assert str(tmp_path) not in alerta and "Stream" not in alerta and "1a-001" not in alerta
+    assert ing.documentos[0].motivo_ilegible.startswith("no es un PDF válido")
 
 
 def test_formatos(tmp_path):
@@ -1621,7 +1625,7 @@ def test_ocr_usa_psm_1_y_descarta_pagina_ilegible(tmp_path, monkeypatch):
     configs: list[str | None] = []
     basura = "9/L1Gv 1 0Ge695-99G8-PAPp-3P|9-LZ0DPOGa " * 10
     falso = types.SimpleNamespace(
-        image_to_string=lambda imagen, lang, config=None: (
+        image_to_string=lambda imagen, lang, config=None, timeout=0: (
             configs.append(config),
             basura,
         )[1]
@@ -1651,7 +1655,7 @@ class OcrFalso:
     def texto(imagen: str) -> str:
         return " ".join([f"texto reconocido {imagen}"] * 3)
 
-    def reconocer(self, imagen, lang, config=None):
+    def reconocer(self, imagen, lang, config=None, timeout=0):
         with self.candado:
             self.llamadas.append(imagen)
             self.omp.add(os.environ.get("OMP_THREAD_LIMIT"))
@@ -1776,7 +1780,8 @@ def test_si_falla_una_pagina_solo_se_conservan_las_anteriores_y_hay_una_alerta(t
     assert [(p.ocr, p.sin_texto) for p in escrito.paginas] == [(True, False), (False, True), (False, True)]
     assert [(p.ocr, p.sin_texto) for p in fallo.paginas] == [(True, False)] * 2
     fallos = [a for a in ing.alertas if "el OCR falló" in a]
-    assert len(fallos) == 1 and "004Escrito.pdf" in fallos[0] and "tesseract murió" in fallos[0]
+    assert len(fallos) == 1 and "«004Escrito.pdf»" in fallos[0] and "página 2" in fallos[0]
+    assert "tesseract murió" not in fallos[0] and "Volver a leer el expediente" in fallos[0]
 
 
 def test_la_segunda_lectura_sale_de_la_cache_sin_reconocer(tmp_path, ocr_falso):
@@ -1945,7 +1950,7 @@ def test_reaplicar_alerta_con_dos_fallos(tmp_path):
     ing = ingerir(tmp_path, Config())
     notif = por_nombre(ing, "007NotificaFallo.txt")
     nuevo = reaplicar(ing, {notif.doc_id: "fallo_a_quo"})
-    assert any("más de un documento con rol fallo_a_quo" in a for a in nuevo.alertas)
+    assert any("más de un documento con el rol «Fallo de primera instancia»" in a for a in nuevo.alertas)
 
 
 def test_fecha_de_notificacion_e_impugnacion_por_contenido(tmp_path):
@@ -2058,7 +2063,7 @@ def test_ocr_con_pdf_que_pdfium_no_abre_genera_alerta(tmp_path, monkeypatch):
     pdf_en_blanco(tmp_path / "insumos" / "x.pdf", paginas=2)
     ing = ingerir(tmp_path, Config(ocr=True, cache_dir=str(tmp_path / "cache")))
     alertas = [a for a in ing.alertas if "el OCR falló" in a]
-    assert len(alertas) == 1 and "x.pdf" in alertas[0] and "Data format error" in alertas[0]
+    assert len(alertas) == 1 and "«x.pdf»" in alertas[0] and "Data format error" not in alertas[0]
     assert all(p.sin_texto and not p.ocr for p in ing.documentos[0].paginas)
 
 
@@ -2300,7 +2305,7 @@ def test_correo_de_notificacion_con_de_enviado_el_para_asunto(tmp_path):
         "notificaciones@entidadprueba.ejemplo.test",
     ]
     assert not alertas_de(ing, "No se encontró el correo con que el juzgado notificó")
-    assert not alertas_de(ing, "Hay más de un documento con rol auto_concede_impugnacion")
+    assert not alertas_de(ing, "Hay más de un documento con el rol «Auto que concede la impugnación»")
 
 
 def test_sin_correo_de_notificacion_se_avisa_que_los_borradores_saldran_sin_destinatarios(tmp_path):
@@ -2322,7 +2327,7 @@ def test_correo_de_la_accionada_que_solo_se_pronuncia_no_cuenta_como_impugnacion
     )
     ing = ingerir(tmp_path, Config())
     assert por_nombre(ing, "010Pronuncia.txt").rol == "correo"
-    assert not alertas_de(ing, "Hay más de un documento con rol impugnacion")
+    assert not alertas_de(ing, "Hay más de un documento con el rol «Impugnación»")
 
 
 def test_dos_impugnaciones_se_avisan_con_el_remitente_de_cada_una(tmp_path):
@@ -2334,7 +2339,7 @@ def test_dos_impugnaciones_se_avisan_con_el_remitente_de_cada_una(tmp_path):
         "Para: pmpal33med@cendoj.ramajudicial.gov.co\nAsunto: IMPUGNACIÓN fallo\n\nAdjunto escrito de impugnación.\n",
     )
     ing = ingerir(tmp_path, Config())
-    aviso = alertas_de(ing, "Hay más de un documento con rol impugnacion")
+    aviso = alertas_de(ing, "Hay más de un documento con el rol «Impugnación»")
     assert len(aviso) == 1
     assert "(de Maria Prueba)" in aviso[0] and "(de Otra Persona)" in aviso[0] and "revise cada uno" in aviso[0]
 
@@ -2359,6 +2364,9 @@ def test_autos_con_informe_secretarial_se_reconocen_y_no_duplican_el_escrito_de_
     assert not alertas_de(ing, "Hay más de un documento")
 
 
+ROTULOS = {"escrito_tutela": "Escrito de tutela", "auto_admisorio": "Auto admisorio", "auto_concede_impugnacion": "Auto que concede la impugnación"}
+
+
 @pytest.mark.parametrize("rol", ["escrito_tutela", "auto_admisorio", "auto_concede_impugnacion"])
 def test_dos_documentos_con_el_mismo_rol_de_pieza_unica_se_avisan(tmp_path, rol):
     caso_sintetico(tmp_path)
@@ -2370,7 +2378,7 @@ def test_dos_documentos_con_el_mismo_rol_de_pieza_unica_se_avisan(tmp_path, rol)
     escribir(tmp_path, P1 + "012Repetido.txt", segundo)
     ing = ingerir(tmp_path, Config())
     assert por_nombre(ing, "012Repetido.txt").rol == rol
-    assert len(alertas_de(ing, f"Hay más de un documento con rol {rol}", "012Repetido.txt")) == 1
+    assert len(alertas_de(ing, f"Hay más de un documento con el rol «{ROTULOS[rol]}»", "012Repetido.txt")) == 1
 
 
 @pytest.mark.parametrize(
@@ -2448,7 +2456,7 @@ def test_el_unico_fallo_con_otro_cui_se_conserva_y_se_avisa(tmp_path):
     d = por_nombre(ing, "004Fallo.txt")
     assert d.rol == "fallo_a_quo" and d.doc_id not in ing.docs_ajenos
     assert ing.faltantes == [] and ing.completo
-    aviso = alertas_de(ing, d.doc_id, "es fallo_a_quo", OTRO_CUI, "revisar")
+    aviso = alertas_de(ing, d.doc_id, "figura como «Fallo de primera instancia»", OTRO_CUI, "revisar")
     assert len(aviso) == 1 and "cámbiele el rol" in aviso[0]
 
 
@@ -2480,7 +2488,7 @@ def test_documentos_de_otro_proceso_sin_cui_de_23_digitos_no_entran_como_si_fuer
     assert alertas_de(ing, segundo.doc_id, "sus radicados (2026-00992)", "se trata como ajeno")
     llm = texto_para_llm(ing, max_chars=100000)
     assert "JUAN OTRO" not in llm and "OTRA EPS" not in llm
-    assert not alertas_de(ing, "Hay más de un documento con rol auto_admisorio")
+    assert not alertas_de(ing, "Hay más de un documento con el rol «Auto admisorio»")
 
 
 def test_documento_de_otro_radicado_corto_que_nombra_a_las_partes_del_caso_queda_para_revisar(tmp_path):
