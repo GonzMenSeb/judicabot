@@ -1,5 +1,6 @@
 import type { ApoderadoVista, Bloque, CitaVista, Segmento, Vista } from "../../api/contrato";
 import { nombreModelo, porcentaje } from "../../estado";
+import { explicarAlerta } from "../reglas";
 import type {
   AlertasApi,
   EntradaIndice,
@@ -273,7 +274,10 @@ export function humanizarAlerta(nodo: string, mensaje: string, bloquea: boolean)
     };
   }
 
-  return { nivel: bloquea ? "mal" : "alerta", origen: origenNodo, titulo: mensaje, linea: null, lineaCompleta: false, detalle: null };
+  const explicada = explicarAlerta(nodo, mensaje, bloquea);
+  if (explicada) return { origen: origenNodo, ...explicada };
+
+  return { nivel: "alerta", origen: origenNodo, titulo: mensaje, linea: null, lineaCompleta: false, detalle: null };
 }
 
 export function seccionesDeCitas(vista: Vista): Record<string, string> {

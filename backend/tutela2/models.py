@@ -20,6 +20,26 @@ from pydantic_core import PydanticCustomError
 
 from tutela2 import fechas
 
+_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff￾￿]")
+
+
+def limpiar_control(v: Any) -> Any:
+    if isinstance(v, str):
+        return _CONTROL.sub("", v)
+    if isinstance(v, dict):
+        return {k: limpiar_control(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [limpiar_control(x) for x in v]
+    return v
+
+
+class _SinControl(BaseModel):
+    @model_validator(mode="before")
+    @classmethod
+    def _sin_control(cls, v: Any) -> Any:
+        return limpiar_control(v) if isinstance(v, dict) else v
+
+
 Rol = Literal[
     "acta_reparto_1a",
     "acta_reparto_2a",
@@ -40,7 +60,7 @@ Rol = Literal[
 ]
 
 
-class Pagina(BaseModel):
+class Pagina(_SinControl):
     n: int
     texto: str
     ocr: bool = False
@@ -79,7 +99,7 @@ class Fechas(BaseModel):
     reparto_2a: Optional[str] = None
 
 
-class Metadatos(BaseModel):
+class Metadatos(_SinControl):
     cui_1a: Optional[str] = None
     cui_2a: Optional[str] = None
     juzgado_a_quo: Optional[str] = None
@@ -227,7 +247,7 @@ class MetadatosLLM(BaseModel):
         return v
 
 
-class AperturaLLM(BaseModel):
+class AperturaLLM(_SinControl):
     metadatos: MetadatosLLM
     cronologia: list[Evento]
     antecedentes_hechos: str = Field(description="Hechos y pretensiones en prosa corrida, tercera persona; párrafos separados por línea en blanco")
@@ -252,7 +272,7 @@ class BloqueLLM(BaseModel):
     banco_id: Optional[str] = None
 
 
-class ConsideracionesLLM(BaseModel):
+class ConsideracionesLLM(_SinControl):
     procedibilidad: str = Field(description="Marco doctrinal de procedibilidad elegido según los reparos, sin aplicarlo al caso")
     bloques: list[BloqueLLM]
     citas: list[CitaPropuesta]
@@ -459,7 +479,7 @@ class ParrafoLLM(BaseModel):
     texto: str = Field(description="Prosa argumentativa; solo puede citar con marcadores [[CITA:id]] de citas ya verificadas")
 
 
-class CasoConcretoLLM(BaseModel):
+class CasoConcretoLLM(_SinControl):
     problema_juridico: str
     parrafos: list[ParrafoLLM]
     conclusion: str
@@ -499,26 +519,6 @@ class Compulsa(BaseModel):
     organo: str = "Comisión Seccional de Disciplina Judicial de Antioquia"
     respecto_de: str
     hechos_ref: str = ""
-
-
-_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff￾￿]")
-
-
-def limpiar_control(v: Any) -> Any:
-    if isinstance(v, str):
-        return _CONTROL.sub("", v)
-    if isinstance(v, dict):
-        return {k: limpiar_control(x) for k, x in v.items()}
-    if isinstance(v, list):
-        return [limpiar_control(x) for x in v]
-    return v
-
-
-class _SinControl(BaseModel):
-    @model_validator(mode="before")
-    @classmethod
-    def _sin_control(cls, v: Any) -> Any:
-        return limpiar_control(v) if isinstance(v, dict) else v
 
 
 class DatosAuto(_SinControl):
@@ -563,6 +563,14 @@ MSG_MISMO_TERMINO = (
     "Desmárquelo y fije un plazo propio, o revise el orden de los numerales."
 )
 MSG_DERECHOS_AMPARAR = "Al amparar, deje al menos un derecho en «Ampara» (si no hay ninguno, agréguelo en «Otro derecho»)."
+MSG_CONFIRMA_CON_REPAROS_ACOGIDOS = (
+    "Con «Confirmar» la impugnación no prospera, pero {reparos} {estan} acogido{s} (disposición «Acoge» o «Acoge parcialmente»): "
+    "el fallo diría que {prospera}. Cambie {cambie} o el resultado."
+)
+MSG_REVOCA_CON_TODOS_DESESTIMADOS = (
+    "Con «Revocar» la impugnación prospera, pero {reparos} {estan} desestimado{s}: el fallo diría que {ninguno}. "
+    "Revise las disposiciones o el resultado."
+)
 MSG_DERECHOS_NEGAR_AMPARA = (
     "Con «Negar el amparo» no aparecen en el RESUELVE los derechos en «Ampara»: {lista}. "
     "Para amparar unos derechos y negar otros, elija «Amparar» y marque «Niega» en los que se niegan."
@@ -611,6 +619,10 @@ SustitutivaDecision = Literal[
     "CARENCIA_DANO_CONSUMADO",
     "CARENCIA_SOBREVINIENTE",
 ]
+
+
+def _lista_ids(ids: list[str]) -> str:
+    return ", ".join(ids[:-1]) + f" y {ids[-1]}" if len(ids) > 1 else ids[0]
 
 
 class Decision(_SinControl):
@@ -667,7 +679,36 @@ class Decision(_SinControl):
             amparados = [x.derecho for x in self.derechos if x.disposicion == "AMPARA"]
             if amparados and any(x.disposicion == "NIEGA" for x in self.derechos):
                 avisos.append(MSG_DERECHOS_NEGAR_AMPARA.format(lista=", ".join(amparados)))
+        avisos += self._reparos_contra_el_resultado()
         return avisos
+
+    def _reparos_contra_el_resultado(self) -> list[str]:
+        """Avisa cuando la disposición de los reparos contradice el sentido de la decisión; el juez puede enviarla igual."""
+        if self.resultado == "CONFIRMAR":
+            acogidos = [x.reparo_id for x in self.por_reparo if x.disposicion in ("ACOGE", "ACOGE_PARCIAL")]
+            if acogidos:
+                uno = len(acogidos) == 1
+                return [
+                    MSG_CONFIRMA_CON_REPAROS_ACOGIDOS.format(
+                        reparos=f"el reparo {acogidos[0]}" if uno else f"los reparos {_lista_ids(acogidos)}",
+                        estan="está" if uno else "están",
+                        s="" if uno else "s",
+                        prospera="prospera" if uno else "prosperan",
+                        cambie="su disposición" if uno else "sus disposiciones",
+                    )
+                ]
+        if self.resultado == "REVOCAR" and self.por_reparo and all(x.disposicion == "DESESTIMA" for x in self.por_reparo):
+            ids = [x.reparo_id for x in self.por_reparo]
+            uno = len(ids) == 1
+            return [
+                MSG_REVOCA_CON_TODOS_DESESTIMADOS.format(
+                    reparos=f"el único reparo ({ids[0]})" if uno else f"todos los reparos ({_lista_ids(ids)})",
+                    estan="está" if uno else "están",
+                    s="" if uno else "s",
+                    ninguno="no prospera" if uno else "ninguno prospera",
+                )
+            ]
+        return []
 
     def _clave_valida(self, k: str) -> bool:
         if k in CLAVES_NUMERAL:
@@ -768,7 +809,7 @@ class Decision(_SinControl):
         return avisos
 
 
-class LlamadaIA(BaseModel):
+class LlamadaIA(_SinControl):
     nodo: str
     intento: int
     proveedor: str
@@ -806,4 +847,5 @@ class Estado(TypedDict, total=False):
     ediciones_humanas: list[str]
     decision_previa_correccion: Optional[dict[str, Any]]
     restauracion_correccion: Optional[dict[str, Any]]
+    rehacer_pedido: Optional[str]
     fallos_anteriores_al_descarte: int

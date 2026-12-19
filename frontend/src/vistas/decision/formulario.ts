@@ -151,6 +151,20 @@ export function ordenNueva(id: number): OrdenForm {
   };
 }
 
+/** La disposición con la que se propone un reparo: al confirmar la impugnación no prospera; en cualquier otro caso se acoge. */
+export const disposicionDeReparo = (resultado: Formulario["resultado"]): DisposicionReparo => (resultado === "CONFIRMAR" ? "DESESTIMA" : "ACOGE");
+
+/**
+ * Cambia el resultado y, con él, la disposición de los reparos que el juez no ha elegido (los que siguen en la propuesta del
+ * resultado anterior): confirmar no puede dejar «el reparo prospera» por una elección que nadie hizo.
+ */
+export function elegirResultado(f: Formulario, resultado: Resultado): Formulario {
+  const anterior = disposicionDeReparo(f.resultado);
+  const nueva = disposicionDeReparo(resultado);
+  const reparos = f.reparos.map((r) => (!r.tocada && r.disposicion === anterior ? { ...r, disposicion: nueva } : r));
+  return { ...f, resultado, reparos };
+}
+
 export function derechoExtraido(id: number, nombre: string, disposicion: DisposicionDerecho = "AMPARA"): DerechoForm {
   return { id, nombre, disposicion, propio: false };
 }
@@ -458,7 +472,7 @@ export function sanear(crudo: unknown, payload: PayloadDecision | null, reinicia
   const listas = [f.reparos, f.derechos, f.ordenes, f.libres, f.orden];
   if (!listas.every(Array.isArray) || typeof f.eje !== "string" || typeof f.siguienteId !== "number") return null;
   const reparos = (payload?.reparos ?? []).map(
-    (r) => (!reiniciarReparos ? f.reparos.find((x) => x.id === r.id) : undefined) ?? { id: r.id, disposicion: "ACOGE" as const, nota: "" },
+    (r) => (!reiniciarReparos ? f.reparos.find((x) => x.id === r.id) : undefined) ?? { id: r.id, disposicion: disposicionDeReparo(f.resultado), nota: "" },
   );
   const causal = CAUSALES.some(([c]) => c === f.causal) ? f.causal : "";
   return { ...f, causal, reparos, ...reconciliarDerechos(f, payload) };

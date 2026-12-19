@@ -73,3 +73,9 @@ mark.falta { padding: 0 0.15em; border-radius: 2px; background: #fff200; color: 
 @media (prefers-reduced-motion: reduce) {
   .fallo * { scroll-behavior: auto; }
 }
+
+.fallo-revision { margin-bottom: 1.4rem; }
+.fallo-revision p { margin: 0.4rem 0 0; }
+.fallo-revision h3 { margin: 0.8rem 0 0.2rem; font-size: 0.95rem; font-weight: 600; }
+.fallo-revision ul { display: grid; gap: 0.25rem; margin: 0; padding-left: 1.2rem; }
+.fallo-revision .fallo-revision-nota { margin-top: 0.8rem; font-size: 0.9rem; }

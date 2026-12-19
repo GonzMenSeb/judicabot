@@ -139,6 +139,7 @@ def _resumen(valores: dict) -> dict:
         "decision": decisiones[-1] if decisiones else None,
         "alertas": valores.get("alertas") or {},
         "errores": valores.get("errores") or [],
+        "reglas_sin_cumplir": graph.reglas_sin_cumplir(valores.get("alertas")),
         "bitacora": valores.get("bitacora") or [],
         "salidas": valores.get("salidas") or {},
     }
@@ -842,7 +843,43 @@ def continuar(caso_dir: str | Path, forzar: bool = False) -> dict:
                     return respuesta
             if actual == "error":
                 g.invoke(None, hilo, durability="sync")
-            return _leer_estado(g, hilo, cfg, caso_dir, regenerar_previo=actual == "error")
+            sin_previo = actual == "esperando_decision" and not (salidas.trabajo(caso_dir) / "previo.docx").is_file()
+            return _leer_estado(g, hilo, cfg, caso_dir, regenerar_previo=actual == "error" or sin_previo)
+    except Exception as e:
+        return _fallo(caso_dir, e)
+
+
+@resumen_caso.tras_transicion
+def rehacer_caso_concreto(caso_dir: str | Path) -> dict:
+    """Vuelve a redactar el caso concreto de un fallo que se generó con reglas de calidad sin cumplir.
+
+    Es una acción pedida por quien revisa: envía otra vez el expediente al proveedor de IA (con el caso concreto anterior y las
+    reglas que no se cumplieron), repite el ciclo de validación completo y vuelve a generar los documentos finales. No se llama
+    nunca por sí sola.
+    """
+    caso_dir = Path(caso_dir).resolve()
+    try:
+        if not (caso_dir / "hilo.sqlite").exists():
+            return _respuesta("sin_iniciar", caso_dir, ok=False, error="El caso no tiene un hilo; use nuevo.")
+        cfg = cfgmod.cargar(caso_dir)
+        with _grafo(caso_dir, cfg, llm.cliente_para(cfg)) as (g, hilo):
+            snap = g.get_state(hilo)
+            actual, _, _ = _clasificar(snap)
+            if actual != "terminado":
+                return _respuesta(
+                    actual, caso_dir, ok=False, error=f"Solo se puede rehacer el caso concreto de un fallo ya generado (estado: {actual})."
+                )
+            valores = dict(snap.values)
+            if not graph.reglas_sin_cumplir(valores.get("alertas")).get("caso_concreto"):
+                return _respuesta(
+                    actual, caso_dir, ok=False, error="El caso concreto no tiene reglas de calidad sin cumplir: no hay nada que rehacer."
+                )
+            intentos = {**(valores.get("intentos") or {}), "caso_concreto": 0}
+            g.update_state(
+                hilo, {"intentos": intentos, "errores": [], "rehacer_pedido": "rehacer_caso_concreto"}, as_node="decision"
+            )
+            g.invoke(None, hilo, durability="sync")
+            return _leer_estado(g, hilo, cfg, caso_dir)
     except Exception as e:
         return _fallo(caso_dir, e)
 

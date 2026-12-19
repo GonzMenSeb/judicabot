@@ -36,6 +36,7 @@ from tutela2.models import (
     Ingesta,
     LlamadaIA,
     Metadatos,
+    limpiar_control,
 )
 
 if TYPE_CHECKING:
@@ -444,7 +445,7 @@ class _Docx:
         tam: float | None = None,
         resaltar: bool = False,
     ) -> None:
-        for trozo in _MARCA.split(texto):
+        for trozo in _MARCA.split(limpiar_control(texto)):
             if not trozo:
                 continue
             run = par.add_run(trozo)
@@ -491,7 +492,7 @@ class _Docx:
         esc: int = 100,
         negritas=(),
     ) -> None:
-        for segmento, resaltado in _negritas_en(texto, negritas):
+        for segmento, resaltado in _negritas_en(limpiar_control(texto), negritas):
             for trozo in _MARCA.split(segmento):
                 if not trozo:
                     continue

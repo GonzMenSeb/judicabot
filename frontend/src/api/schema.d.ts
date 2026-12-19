@@ -1746,7 +1746,7 @@ export interface components {
              * Cmd
              * @enum {string}
              */
-            cmd: "nuevo" | "iniciar" | "decidir" | "continuar";
+            cmd: "nuevo" | "iniciar" | "decidir" | "continuar" | "rehacer_caso";
             /**
              * Confirmar Sin Texto
              * @description Al iniciar, doc_id de las piezas obligatorias que se acepta no poder leer.

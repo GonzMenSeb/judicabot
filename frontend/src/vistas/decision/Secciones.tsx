@@ -13,6 +13,7 @@ import {
   fechaLarga,
   DISPOSICIONES_DERECHO,
   DISPOSICIONES_REPARO,
+  elegirResultado,
   elegirSustitutiva,
   conTerminoPrevio,
   SUSTITUTIVAS,
@@ -113,7 +114,7 @@ export function QueDecide({ f, cambiar, err }: PropsSeccion) {
       <div class="dec-seg" role="radiogroup" aria-label="Resultado" id="dec-resultado" aria-invalid={errResultado ? "true" : undefined} aria-describedby={errResultado ? "dec-resultado-error" : undefined}>
         {RESULTADOS.map(([valor, texto]) => (
           <label key={valor} class={f.resultado === valor ? "activa" : ""}>
-            <input type="radio" name="dec-resultado" class="solo-lectura" value={valor} checked={f.resultado === valor} onChange={() => cambiar((x) => ({ ...x, resultado: valor }))} />
+            <input type="radio" name="dec-resultado" class="solo-lectura" value={valor} checked={f.resultado === valor} onChange={() => cambiar((x) => elegirResultado(x, valor))} />
             {texto}
           </label>
         ))}
@@ -193,7 +194,11 @@ export function Reparos({ f, cambiar, payload }: PropsSeccion & { payload: Paylo
   const editar = (id: string, parche: Partial<Formulario["reparos"][number]>) =>
     cambiar((x) => ({ ...x, reparos: x.reparos.map((r) => (r.id === id ? { ...r, ...parche } : r)) }));
   return (
-    <Seccion id="dec-reparos" titulo="Reparos de la impugnación" sub="Qué hace con cada uno.">
+    <Seccion
+      id="dec-reparos"
+      titulo="Reparos de la impugnación"
+      sub="Qué hace con cada uno. Si no los cambia, se proponen según el resultado: «Desestima» al confirmar y «Acoge» en los demás casos."
+    >
       {f.reparos.length === 0 && <p class="dec-vacio">No se recibieron reparos extraídos.</p>}
       {f.reparos.map((r) => (
         <div class="dec-reparo" key={r.id}>
@@ -201,7 +206,7 @@ export function Reparos({ f, cambiar, payload }: PropsSeccion & { payload: Paylo
             <div class="quien">{r.id}</div>
             <div class="que">{sintesis.get(r.id)}</div>
           </div>
-          <select aria-label={`Disposición del reparo ${r.id}`} value={r.disposicion} onChange={(e) => editar(r.id, { disposicion: e.currentTarget.value as typeof r.disposicion })}>
+          <select aria-label={`Disposición del reparo ${r.id}`} value={r.disposicion} onChange={(e) => editar(r.id, { disposicion: e.currentTarget.value as typeof r.disposicion, tocada: true })}>
             {DISPOSICIONES_REPARO.map(([v, t]) => (
               <option key={v} value={v}>
                 {t}

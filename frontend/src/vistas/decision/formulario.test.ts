@@ -10,6 +10,8 @@ import {
   clavesOrdenadas,
   clavesVigentes,
   combinar,
+  disposicionDeReparo,
+  elegirResultado,
   elegirSustitutiva,
   esPlaceholderDecididoPor,
   fechaLarga,
@@ -651,5 +653,45 @@ describe("utilidades", () => {
     expect(sanear(anterior, payload)?.causal).toBe("");
     expect(sanear({ ...inicial(), causal: "OTRA" }, payload)?.causal).toBe("");
     expect(sanear({ ...inicial(), causal: "COSA_JUZGADA" }, payload)?.causal).toBe("COSA_JUZGADA");
+  });
+});
+
+describe("disposición de los reparos según el resultado (#54)", () => {
+  const disposiciones = (f: Formulario) => f.reparos.map((r) => r.disposicion);
+
+  it("la propuesta es «Desestima» al confirmar y «Acoge» en cualquier otro caso", () => {
+    expect(disposicionDeReparo("CONFIRMAR")).toBe("DESESTIMA");
+    expect(disposicionDeReparo("REVOCAR")).toBe("ACOGE");
+    expect(disposicionDeReparo("MODIFICAR")).toBe("ACOGE");
+    expect(disposicionDeReparo("")).toBe("ACOGE");
+  });
+
+  it("al confirmar, los reparos que nadie tocó pasan a «Desestima» y se envían así", () => {
+    const f = elegirResultado(inicial(), "CONFIRMAR");
+    expect(disposiciones(f)).toEqual(["DESESTIMA", "DESESTIMA"]);
+    expect(aDecision(f).por_reparo.map((r) => r.disposicion)).toEqual(["DESESTIMA", "DESESTIMA"]);
+  });
+
+  it("cambiar de resultado de nuevo los vuelve a acoger si siguen sin tocarse", () => {
+    const f = elegirResultado(elegirResultado(inicial(), "CONFIRMAR"), "REVOCAR");
+    expect(disposiciones(f)).toEqual(["ACOGE", "ACOGE"]);
+  });
+
+  it("una disposición que el juez eligió no la pisa el cambio de resultado, ni siquiera si coincide con la propuesta", () => {
+    let f = inicial();
+    f = { ...f, reparos: [{ ...f.reparos[0]!, disposicion: "ACOGE", tocada: true }, { ...f.reparos[1]!, disposicion: "REFORMULA", tocada: true }] };
+    expect(disposiciones(elegirResultado(f, "CONFIRMAR"))).toEqual(["ACOGE", "REFORMULA"]);
+  });
+
+  it("un reparo con una disposición distinta de la propuesta (borrador anterior sin marca) se conserva", () => {
+    const f = inicial();
+    const guardado = { ...f, reparos: [{ ...f.reparos[0]!, disposicion: "ABSORBIDO" as const }, f.reparos[1]!] };
+    expect(disposiciones(elegirResultado(guardado, "CONFIRMAR"))).toEqual(["ABSORBIDO", "DESESTIMA"]);
+  });
+
+  it("un reparo que aparece después, con el resultado ya elegido, nace según ese resultado", () => {
+    const confirmando = elegirResultado({ ...inicial(), reparos: [] }, "CONFIRMAR");
+    const f = sanear(confirmando, payload);
+    expect(f?.reparos.map((r) => [r.id, r.disposicion])).toEqual([["R1", "DESESTIMA"], ["R2", "DESESTIMA"]]);
   });
 });

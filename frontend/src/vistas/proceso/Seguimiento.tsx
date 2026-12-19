@@ -256,7 +256,7 @@ export function Seguimiento(props: PropsSeguimiento) {
           La ejecución terminó. Use los pasos del caso para continuar.
         </Aviso>
       )}
-      {completo && fin && !errorFin && final && <AccionFinal caso={completo.caso} estado={final.estado} />}
+      {completo && fin && !errorFin && final && <AccionFinal caso={completo.caso} estado={final.estado} reglas={final.resumen?.reglas_sin_cumplir} />}
       {completo && fin && !errorFin && final && final.estado !== "esperando_decision" && final.estado !== "terminado" && (
         <div class="tz-fin" role="status">
           <b>La ejecución terminó.</b>
@@ -287,7 +287,7 @@ export function Seguimiento(props: PropsSeguimiento) {
               : "La ejecución puede seguir en el servidor."}
         </Aviso>
       )}
-      {completo && fallido && !fin && final && <AccionFinal caso={completo.caso} estado={final.estado} />}
+      {completo && fallido && !fin && final && <AccionFinal caso={completo.caso} estado={final.estado} reglas={final.resumen?.reglas_sin_cumplir} />}
 
       <div class="tz">
         <ol class="tz-izq" aria-label="Etapas del proceso">

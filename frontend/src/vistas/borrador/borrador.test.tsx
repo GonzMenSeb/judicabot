@@ -189,7 +189,7 @@ describe("Borrador con datos", () => {
     simularRed();
     await abrir();
     const lateral = within(panel());
-    expect(resumenPanel()).toBe("Lleva 0 de 7 revisados. Nada de esto bloquea la decisión.");
+    expect(resumenPanel()).toBe("Lleva 0 de 7 revisados. Nada de esto impide decidir, pero lo de «Corregir antes de firmar» debe resolverse antes de firmar.");
     expect(lateral.getByRole("progressbar", { name: "Puntos revisados" }).getAttribute("aria-valuemax")).toBe("7");
     const grupo = (nombre: string) => lateral.getByRole("heading", { name: nombre }).parentElement as HTMLElement;
     expect(grupo("Corregir antes de firmar").textContent).toContain("1 de 1");
@@ -393,7 +393,7 @@ describe("Borrador con fallos", () => {
     simularRed({ estado: 500 });
     await abrir();
     expect(within(panel()).getByText("No se pudieron leer las alertas del caso; se muestran solo las citas.")).toBeTruthy();
-    expect(resumenPanel()).toBe("Lleva 0 de 2 revisados. Nada de esto bloquea la decisión.");
+    expect(resumenPanel()).toBe("Lleva 0 de 2 revisados. Nada de esto impide decidir, pero lo de «Corregir antes de firmar» debe resolverse antes de firmar.");
     expect(within(panel()).queryByText("Sentido del fallo de primera instancia")).toBeNull();
     expect((screen.getByRole("button", { name: "Pedir correcciones" }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText("No se pudo comprobar el estado del caso.")).toBeTruthy();
@@ -418,7 +418,7 @@ describe("Revisión y panel", () => {
     simularRed();
     await abrir();
     expect(screen.getByText("Quedan 7 puntos por revisar")).toBeTruthy();
-    expect(screen.getByText("Lleva 0 de 7. No bloquean la decisión.")).toBeTruthy();
+    expect(screen.getByText("Lleva 0 de 7. No impiden decidir, pero 1 punto debe corregirse antes de firmar.")).toBeTruthy();
     const marca = marcaRevisado("Sentencia T-999 de 2019");
     expect(marca.getAttribute("aria-pressed")).toBe("false");
     fireEvent.click(marca);
@@ -870,10 +870,10 @@ describe("Apoderados en el borrador", () => {
     simularRed({ apoderados });
     await abrir();
     expect(await screen.findByText("Quedan 8 puntos por revisar")).toBeTruthy();
-    expect(screen.getByText("Lleva 1 de 9. No bloquean la decisión.")).toBeTruthy();
+    expect(screen.getByText("Lleva 1 de 9. No impiden decidir, pero 1 punto debe corregirse antes de firmar.")).toBeTruthy();
     expect(screen.getByRole("button", { name: /^Revisión/ }).textContent).toContain("8");
     expect(screen.getByRole("link", { name: "Pasar a la decisión" })).toBeTruthy();
-    expect(resumenPanel()).toBe("Lleva 0 de 7 revisados. Nada de esto bloquea la decisión.");
+    expect(resumenPanel()).toBe("Lleva 0 de 7 revisados. Nada de esto impide decidir, pero lo de «Corregir antes de firmar» debe resolverse antes de firmar.");
     fireEvent.click(pestanaApoderados());
     expect(marcaRevisado("CARLOS EDUARDO PINEDA RUIZ").getAttribute("aria-pressed")).toBe("true");
     expect(resumenPanel()).toBe("3 apoderados · 1 verificado · 1 por revisar · 1 no verificado");

@@ -205,7 +205,7 @@ describe("PanelRevision: cabecera y grupos", () => {
     expect(aside?.getAttribute("aria-labelledby")).toBeTruthy();
     expect(screen.getByRole("heading", { level: 2, name: "Antes de decidir" })).toBeTruthy();
     const resumen = container.querySelector(".bor-panel-resumen");
-    expect(resumen?.textContent).toBe("Lleva 0 de 7 revisados. Nada de esto bloquea la decisión.");
+    expect(resumen?.textContent).toBe("Lleva 0 de 7 revisados. Nada de esto impide decidir, pero lo de «Corregir antes de firmar» debe resolverse antes de firmar.");
     expect(resumen?.querySelector("b")?.textContent).toBe("0 de 7");
   });
 
@@ -848,7 +848,7 @@ describe("PanelRevision: bloqueo de la decisión", () => {
     const datos = structuredClone(APODERADOS_BORRADOR);
     datos.apoderados = datos.apoderados.map((a) => ({ ...a, bloquea: false }));
     const { container } = render(<PanelRevision {...conApoderados(datos)} />);
-    expect(container.querySelector(".bor-panel-resumen")?.textContent).toBe("Lleva 0 de 7 revisados. Nada de esto bloquea la decisión.");
+    expect(container.querySelector(".bor-panel-resumen")?.textContent).toBe("Lleva 0 de 7 revisados. Nada de esto impide decidir, pero lo de «Corregir antes de firmar» debe resolverse antes de firmar.");
     expect(screen.queryByRole("alert")).toBeNull();
     expect(container.querySelector(".bor-tab .punto")).toBeNull();
   });
