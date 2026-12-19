@@ -50,6 +50,16 @@ function Confianza({ doc, rol, tocado, editable, onAceptar }: { doc: DocResumen;
   const bajo = doc.jev_umbral !== null && doc.jev_confianza < doc.jev_umbral;
   const titulo = bajo ? "Por debajo del umbral configurado: Jev no actúa." : undefined;
   const nota = usuario ? <small class="docs-origen">Asignado por usted</small> : null;
+  if (propuesto === rol && doc.rol_origen === "jev" && !usuario) {
+    return (
+      <span
+        class={cx("docs-jev", "sugerido", bajo ? "bajo" : "alto")}
+        title="El código no halló rasgos de ningún rol en este documento; el rol lo asignó Jev. Revíselo y cámbielo si no corresponde."
+      >
+        <span class="docs-jev-q">Sugerido por Jev</span> · <span class="docs-pct">{pct}</span>
+      </span>
+    );
+  }
   if (propuesto === rol) {
     return (
       <span class={cx("docs-jev", bajo ? "bajo" : "alto")} title={titulo}>
@@ -83,6 +93,8 @@ function Confianza({ doc, rol, tocado, editable, onAceptar }: { doc: DocResumen;
 export function FilaDoc({ doc, rol, tocado, editable, abierto, onRol, onConservar, onAlternar }: PropsFila) {
   const idPanel = `ev-${doc.doc_id}`;
   const sinTexto = doc.paginas_sin_texto;
+  const ilegible = Boolean(doc.motivo_ilegible) || (doc.paginas > 0 && sinTexto === doc.paginas);
+  const recupera = doc.rol_si_es_del_caso && !tocado ? etiquetaRol(doc.rol_si_es_del_caso) : null;
   return (
     <li class={cx("docs-doc", abierto && "abierto")}>
       <div class="docs-fila">
@@ -90,15 +102,33 @@ export function FilaDoc({ doc, rol, tocado, editable, abierto, onRol, onConserva
         <div class="docs-nombre">
           <b>{doc.nombre}</b>
           <small>
-            {plural(doc.paginas, "página")}
-            {sinTexto > 0 && (
+            {doc.motivo_ilegible ? (
+              <span class="docs-sin-texto">No se pudo leer: {doc.motivo_ilegible}</span>
+            ) : (
               <>
-                , <span class="docs-sin-texto">{sinTexto} sin texto</span>
+                {plural(doc.paginas, "página")}
+                {sinTexto > 0 && (
+                  <>
+                    , <span class="docs-sin-texto">{sinTexto} sin texto</span>
+                  </>
+                )}
               </>
             )}
           </small>
-          {(doc.ajeno || doc.ruido || doc.revisar) && (
+          {(doc.ajeno || doc.ruido || doc.revisar || ilegible) && (
             <span class="docs-etiquetas">
+              {ilegible && (
+                <Chip
+                  tono="alerta"
+                  title={
+                    doc.motivo_ilegible
+                      ? "El archivo no se pudo abrir; no se usa. Si es una pieza del expediente, pida una copia que se abra."
+                      : "Todas sus páginas son imagen o el OCR no pudo leerlas: su contenido no llega al modelo. Si es una pieza del expediente, pida una versión con texto."
+                  }
+                >
+                  {doc.motivo_ilegible ? "No se pudo leer" : "Sin texto legible"}
+                </Chip>
+              )}
               {doc.ajeno && (
                 <Chip tono="mal" title="Sus CUIs no corresponden a este caso; no se usa.">
                   Ajeno
@@ -121,6 +151,9 @@ export function FilaDoc({ doc, rol, tocado, editable, abierto, onRol, onConserva
                 : "Su encabezado es de otro radicado, pero el texto nombra a las partes de este caso: se entrega al modelo con una marca."}
             </small>
           )}
+          {recupera && (
+            <small class="docs-motivo">Por su contenido es «{recupera}»: al confirmarlo recupera ese rol (puede cambiarlo antes de guardar).</small>
+          )}
         </div>
         <div class="docs-rol-col">
           <select
@@ -136,10 +169,10 @@ export function FilaDoc({ doc, rol, tocado, editable, abierto, onRol, onConserva
               </option>
             ))}
           </select>
-          {(doc.ajeno || doc.revisar) && editable && (
+          {(doc.ajeno || doc.revisar || doc.rol_origen === "jev") && editable && (
             <label class="docs-conservar">
               <input type="checkbox" checked={tocado} onChange={(e) => onConservar(doc, e.currentTarget.checked)} />{" "}
-              {doc.revisar ? "Es de este caso: confirmar" : "No es ajeno: conservar"}
+              {doc.revisar ? "Es de este caso: confirmar" : doc.ajeno ? "No es ajeno: conservar" : "Confirmar el rol sugerido por Jev"}
             </label>
           )}
         </div>

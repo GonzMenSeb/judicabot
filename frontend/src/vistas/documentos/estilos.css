@@ -32,6 +32,7 @@
 .docs-pct { font-variant-numeric: tabular-nums; font-weight: 600; }
 .docs-jev.alto .docs-pct { color: var(--ok); }
 .docs-jev.bajo .docs-pct { color: var(--suave); }
+.docs-jev.sugerido .docs-jev-q { color: var(--tinta); }
 .docs-jev.discrepa { color: var(--alerta); }
 .docs-jev.discrepa .btn { padding: 0.1rem 0.5rem; font-size: 0.85rem; }
 .docs-origen { display: block; color: var(--suave); }

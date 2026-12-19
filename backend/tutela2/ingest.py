@@ -7,9 +7,10 @@ import re
 import shutil
 import subprocess
 import threading
+import time
 import unicodedata
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import date
@@ -47,6 +48,8 @@ log = logging.getLogger("tutela2")
 
 MIN_CHARS_PAGINA = 30
 OCR_DPI = 300
+OCR_TIMEOUT_PAGINA_S = 120.0
+OCR_TIMEOUT_EXPEDIENTE_S = 1800.0
 EXTENSIONES = {".pdf", ".docx", ".txt"}
 ROLES_OBLIGATORIOS = ("escrito_tutela", "fallo_a_quo", "impugnacion")
 ROLES_ESPERADOS = ("auto_admisorio", "auto_concede_impugnacion", "acta_reparto_2a")
@@ -272,6 +275,18 @@ def _de_cache(f: Path) -> str | None:
         return None
 
 
+class OcrTiempoAgotado(Exception):
+    """El OCR de una página pasó del tiempo máximo y se cortó, o la fase de OCR del expediente se quedó sin tiempo."""
+
+    def __init__(self, causa: str) -> None:
+        super().__init__(causa)
+        self.causa = causa
+
+
+def _es_tiempo_agotado(e: BaseException) -> bool:
+    return isinstance(e, OcrTiempoAgotado) or (isinstance(e, RuntimeError) and "timeout" in str(e).lower())
+
+
 def _ocr_pagina(pdf, n: int, sha: str, dir_cache: Path) -> str:
     import pytesseract
 
@@ -280,9 +295,13 @@ def _ocr_pagina(pdf, n: int, sha: str, dir_cache: Path) -> str:
     if en_cache is not None:
         return en_cache
     imagen = _renderizar(pdf, n)
-    texto = _limpiar(
-        pytesseract.image_to_string(imagen, lang="spa", config="--psm 1")
-    )
+    try:
+        crudo = pytesseract.image_to_string(imagen, lang="spa", config="--psm 1", timeout=OCR_TIMEOUT_PAGINA_S)
+    except RuntimeError as e:
+        if _es_tiempo_agotado(e):
+            raise OcrTiempoAgotado("pagina") from e
+        raise
+    texto = _limpiar(crudo)
     try:
         f.parent.mkdir(parents=True, exist_ok=True)
         tmp = f.with_name(f"{f.name}.{os.getpid()}.{threading.get_ident()}.tmp")
@@ -293,13 +312,45 @@ def _ocr_pagina(pdf, n: int, sha: str, dir_cache: Path) -> str:
     return texto
 
 
-def _leer_documento(ruta: Path, doc_id: str) -> tuple[list[Pagina], list[str]]:
+_VOLVER_A_DESCARGAR = "Vuelva a descargarlo o pida otra copia y cree el caso de nuevo."
+_GUARDAR_DE_NUEVO = "Ábralo y guárdelo de nuevo como PDF, o pida otra copia, y cree el caso de nuevo."
+
+
+def _causa_de_lectura(ruta: Path, e: Exception) -> tuple[str, str]:
+    """Qué le pasó a un archivo que no se pudo abrir y qué puede hacer quien lo subió, en español y sin rutas del servidor.
+
+    El detalle técnico de la excepción (que puede ser inglés y traer la ruta del disco) va solo al registro."""
+    tamano = ruta.stat().st_size if ruta.exists() else -1
+    if tamano == 0:
+        return "el archivo está vacío (0 bytes)", _VOLVER_A_DESCARGAR
+    ext = ruta.suffix.lower()
+    if ext == ".pdf":
+        if type(e).__name__ in ("FileNotDecryptedError", "WrongPasswordError"):
+            return (
+                "el PDF está protegido con contraseña",
+                "Quite la protección (ábralo y guárdelo sin contraseña) o pida una copia sin protección, y cree el caso de nuevo.",
+            )
+        return (
+            "no es un PDF válido o está dañado (por ejemplo, una descarga cortada o una página web guardada como PDF)",
+            _GUARDAR_DE_NUEVO,
+        )
+    if ext == ".docx":
+        return (
+            "no es un documento de Word válido o está dañado",
+            "Ábralo en Word y guárdelo de nuevo como .docx o PDF, o pida otra copia, y cree el caso de nuevo.",
+        )
+    return "no se pudo abrir el archivo", "Compruebe que se abre en su equipo o pida otra copia, y cree el caso de nuevo."
+
+
+def _leer_documento(ruta: Path, doc_id: str) -> tuple[list[Pagina], list[str], str]:
+    """(páginas, alertas, por qué no se pudo abrir el archivo; vacío si se abrió)."""
     alertas: list[str] = []
     try:
         textos = _textos(ruta)
     except Exception as e:
         log.warning("No se pudo leer %s: %s", ruta, e)
-        return [], [f"{doc_id} {ruta.name}: no se pudo leer el archivo ({e})."]
+        causa, accion = _causa_de_lectura(ruta, e)
+        return [], [f"No se pudo leer «{ruta.name}»: {causa}. {accion}"], causa
     paginas = []
     for i, t in enumerate(textos, 1):
         t = _limpiar(t)
@@ -308,7 +359,7 @@ def _leer_documento(ruta: Path, doc_id: str) -> tuple[list[Pagina], list[str]]:
         alertas.append(
             f"{doc_id} {ruta.name}: el Word no tiene texto extraíble; conviértalo a PDF."
         )
-    return paginas, alertas
+    return paginas, alertas, ""
 
 
 def _necesita_ocr(ruta: Path, paginas: list[Pagina]) -> bool:
@@ -319,7 +370,7 @@ def _cuenta(n: int, uno: str, varios: str) -> str:
     return f"{n} {uno if n == 1 else varios}"
 
 
-def _emitir_documento(d: Doc, paginas: list[Pagina], alertas: list[str], n_hecho: int, n_total: int) -> None:
+def _emitir_documento(d: Doc, paginas: list[Pagina], alertas: list[str], _motivo: str, n_hecho: int, n_total: int) -> None:
     n_ocr = sum(1 for p in paginas if p.ocr)
     n_sin = sum(1 for p in paginas if p.sin_texto)
     eventos.emitir(
@@ -344,7 +395,7 @@ def _emitir_documento(d: Doc, paginas: list[Pagina], alertas: list[str], n_hecho
 
 def _leer_expediente(
     archivos: list[Path], docs: list[Doc], dir_cache: Path | None
-) -> list[tuple[list[Pagina], list[str]]]:
+) -> list[tuple[list[Pagina], list[str], str]]:
     leidos: list = [None] * len(docs)
     terminados = 0
 
@@ -376,7 +427,7 @@ def _leer_con_ocr(
     indices: list[int],
     archivos: list[Path],
     docs: list[Doc],
-    leidos: list[tuple[list[Pagina], list[str]]],
+    leidos: list[tuple[list[Pagina], list[str], str]],
     dir_cache: Path,
     terminar,
 ) -> None:
@@ -408,6 +459,8 @@ def _leer_con_ocr(
     pendientes = Counter(i for i, _ in cola)
     candado = threading.Lock()
     primer_fallo: dict[int, int] = {}
+    plazo = time.monotonic() + OCR_TIMEOUT_EXPEDIENTE_S
+    sin_tiempo: list[tuple[int, int]] = []
 
     def reconocer(i: int, n: int) -> str | None:
         with candado:
@@ -415,6 +468,8 @@ def _leer_con_ocr(
         if tope is not None and n > tope:
             return None
         try:
+            if time.monotonic() > plazo:
+                raise OcrTiempoAgotado("expediente")
             return _ocr_pagina(pdfs[i], n, docs[i].sha256, dir_cache)
         except Exception:
             with candado:
@@ -422,14 +477,27 @@ def _leer_con_ocr(
             raise
 
     def cerrar(i: int) -> None:
-        paginas, alertas = leidos[i]
+        paginas, alertas, _ = leidos[i]
+        nombre = archivos[i].name
         for p in paginas:
             if not p.sin_texto:
                 continue
             if p.n in fallos[i]:
                 e = fallos[i][p.n]
-                log.warning("OCR falló en %s: %s", archivos[i].name, e)
-                alertas.append(f"{docs[i].doc_id} {archivos[i].name}: el OCR falló ({e}).")
+                log.warning("OCR falló en %s, página %s: %r", nombre, p.n, e.__cause__ or e)
+                if isinstance(e, OcrTiempoAgotado) and e.causa == "expediente":
+                    sin_tiempo.append((i, sum(1 for q in paginas if q.sin_texto and q.n >= p.n)))
+                elif _es_tiempo_agotado(e):
+                    alertas.append(
+                        f"«{nombre}»: el OCR de la página {p.n} tardó más de {OCR_TIMEOUT_PAGINA_S:g} s y se cortó; esa página y las siguientes "
+                        f"quedan sin leer. Use «Volver a leer el expediente» para intentarlo de nuevo (lo ya leído queda guardado) "
+                        "o pida una versión del archivo con texto."
+                    )
+                else:
+                    alertas.append(
+                        f"«{nombre}»: el OCR falló en la página {p.n}; esa página y las siguientes quedan sin leer. "
+                        "Use «Volver a leer el expediente» para intentarlo de nuevo o pida una versión del archivo con texto."
+                    )
                 break
             texto = textos[i][p.n]
             if len(texto) >= MIN_CHARS_PAGINA and _legible(texto):
@@ -448,6 +516,13 @@ def _leer_con_ocr(
             error = futuro.exception()
             if error is not None:
                 fallos[i][n] = error
+                if _es_tiempo_agotado(error) and not (isinstance(error, OcrTiempoAgotado) and error.causa == "expediente"):
+                    eventos.emitir(
+                        "ingesta",
+                        "lee",
+                        f"OCR: {docs[i].ruta}, la página {n} tardó más de {OCR_TIMEOUT_PAGINA_S:g} s y se omitió.",
+                        {"doc_id": docs[i].doc_id, "archivo": docs[i].ruta, "pagina": n, "ocr_tiempo_agotado": True},
+                    )
             elif (texto := futuro.result()) is not None:
                 textos[i][n] = texto
                 eventos.emitir(
@@ -470,6 +545,21 @@ def _leer_con_ocr(
     finally:
         for pdf in pdfs.values():
             pdf.close()
+    if sin_tiempo:
+        sin_tiempo.sort()
+        nombres = [archivos[i].name for i, _ in sin_tiempo]
+        quienes = ", ".join(f"«{n}»" for n in nombres[:3]) + (f" y {len(nombres) - 3} más" if len(nombres) > 3 else "")
+        leidos[sin_tiempo[0][0]][1].append(
+            f"Se agotó el tiempo máximo del OCR del expediente ({OCR_TIMEOUT_EXPEDIENTE_S / 60:g} min): quedaron sin leer "
+            f"{_cuenta(sum(n for _, n in sin_tiempo), 'página', 'páginas')} de {_cuenta(len(sin_tiempo), 'documento escaneado', 'documentos escaneados')} "
+            f"({quienes}). Lo ya leído queda guardado: use «Volver a leer el expediente» para continuar desde ahí."
+        )
+        eventos.emitir(
+            "ingesta",
+            "lee",
+            "OCR: se agotó el tiempo máximo del expediente; se deja sin leer lo que falta.",
+            {"ocr_tiempo_agotado": True, "ocr_documentos_sin_leer": len(sin_tiempo)},
+        )
 
 
 _CERTIFICADO = "certificado de existencia y representacion legal"
@@ -887,7 +977,7 @@ _FILA_PARTE = re.compile(
 _CABECERA_PARTES = re.compile(r"\bNOMBRE[ \t]+APELLIDO[ \t]+PARTE\b", re.I)
 _FIN_PARTES = re.compile(r"^\s*(?:GENERADO\b|SERVIDOR JUDICIAL\b|OBSERVACIONES?\b|FIRMA\b|P[ÁA]GINA\b)", re.I)
 _CELDA = re.compile(r"\S.*?(?=[ \t]{2,}|$)")
-_ID = re.compile(r"\b[A-Z]{0,3}\d{5,}\b")
+_ID = re.compile(r"(?<![\w.])[A-Z]{0,3}(?:\d{1,3}(?:\.\d{3})+|\d{5,})(?: ?- ?\d)?(?!\w)")
 _TIPO_ID = re.compile(
     r"^(?:C[ÉE]DULA\s+DE\s+(?:CIUDADAN[ÍI]A|EXTRANJER[ÍI]A)|NIT|SIN\s+DOCUMENTO|PASAPORTE|TARJETA\s+DE\s+IDENTIDAD|REGISTRO\s+CIVIL|PERMISO\s+\w+(?:\s+\w+){0,3}?)\s+"
 )
@@ -909,11 +999,15 @@ def _nombre_fila(contenido: str) -> str:
     return resto.lstrip()
 
 
+_NUMERO_INICIAL = re.compile(r"[\d.\-–]*\d[\d.\-–]*(?:\s|$)")
+
+
 def _nombre_dudoso(nombre: str) -> bool:
     palabras = _plano(nombre).split()
     return (
         not palabras
         or palabras[-1].rstrip(".,;:") in {"de", "del", "la", "las", "los", "y"}
+        or _NUMERO_INICIAL.match(nombre) is not None
         or bool(re.search(r"\b(?:DEMANDANTE|DEMANDADO|INDICIADO|CAUSANTE|ACCIONANTE|ANTE)\b|[/:⟦�]", nombre, re.I))
     )
 
@@ -1181,7 +1275,8 @@ def clasificar_rutas(rutas: Iterable[tuple[str, ...]]) -> RutasClasificadas:
 def _recolectar(base: Path) -> tuple[list[Path], list[str], list[str]]:
     clasificadas = clasificar_rutas(p.relative_to(base).parts for p in base.rglob("*") if p.is_file())
     alertas = [
-        f"{'/'.join(r)}: formato no soportado ({Path(r[-1]).suffix or 'sin extensión'}); se omite."
+        f"{'/'.join(r)}: formato no soportado ({Path(r[-1]).suffix or 'sin extensión'}); se omite. "
+        "Solo se leen PDF, Word (.docx) y texto (.txt): si es parte del expediente, conviértalo a PDF y cree el caso de nuevo."
         for r in clasificadas.omitidos
     ]
     return [base.joinpath(*r) for r in clasificadas.leidos], alertas, clasificadas.ignorados
@@ -1450,7 +1545,7 @@ def _pertenencia(
                 continue
             if d.rol in ROLES_OBLIGATORIOS:
                 alertas.append(
-                    f"{d.doc_id} {d.nombre}: es {d.rol} pero sus {_rotulo_ids(cabecera)} ({', '.join(cabecera)}) no corresponden al caso {prefijo}; revisar. "
+                    f"{d.doc_id} {d.nombre}: figura como «{ETIQUETAS_ROL[d.rol]}» pero sus {_rotulo_ids(cabecera)} ({', '.join(cabecera)}) no corresponden al caso {prefijo}; revisar. "
                     "Se usa como tal; si no es de este caso, cámbiele el rol."
                 )
                 continue
@@ -1485,6 +1580,25 @@ ETIQUETAS_ROL = {
     "producto_despacho": "Producto del despacho",
     "otro": "Otro",
 }
+_ID_DOC = re.compile(r"(?<![\w-])\d[a-z]-\d{3,}(?![\w-])")
+
+
+def con_nombres_de_archivo(ing: Ingesta) -> Callable[[str], str]:
+    """Cambia en un texto el identificador interno de cada documento («1a-004», «1a-004 004.pdf») por el nombre de su archivo.
+
+    Las alertas y la evidencia se guardan con el identificador porque el resto del sistema lo usa; quien las lee en pantalla
+    conoce los documentos por su nombre."""
+    nombres = {d.doc_id: d.nombre for d in ing.documentos}
+
+    def cambiar(texto: str) -> str:
+        for doc_id, nombre in nombres.items():
+            for unido in (f"{doc_id} · {nombre}", f"{doc_id} {nombre}"):
+                texto = texto.replace(unido, f"«{nombre}»")
+        return _ID_DOC.sub(lambda m: f"«{nombres[m.group()]}»" if m.group() in nombres else m.group(), texto)
+
+    return cambiar
+
+
 PIEZAS_UNICAS = (
     "escrito_tutela",
     "auto_admisorio",
@@ -1527,8 +1641,11 @@ def _alerta_repetidos(rol: str, varios: list[Doc]) -> str:
     elif rol == "escrito_tutela":
         sigue = "el modelo los recibe todos; verifique que sean del mismo caso"
     else:
-        sigue = "los metadatos salen del primero; verifique que sean del mismo caso y cámbiele el rol al que no corresponda"
-    return f"Hay más de un documento con rol {rol} ({lista}); {sigue}."
+        sigue = (
+            "los metadatos (partes, juzgado y fechas) se leen del primero de la lista. Deje el rol solo en el que corresponde "
+            "y cámbiele el rol a los demás"
+        )
+    return f"Hay más de un documento con el rol «{ETIQUETAS_ROL[rol]}» ({lista}); {sigue}."
 
 
 def _derivar(
@@ -1536,6 +1653,7 @@ def _derivar(
     ignorados: list[str],
     alertas_lectura: list[str],
     llamadas_jev: list[dict] | None = None,
+    alertas_servidor: list[str] | None = None,
 ) -> Ingesta:
     derivadas = [
         f"Se ignoró la carpeta {carpeta}: corresponde a segunda instancia y no se lee."
@@ -1580,7 +1698,8 @@ def _derivar(
         ciegas = [p.n for p in d.paginas if p.sin_texto]
         if d.rol in ROLES_OBLIGATORIOS and ciegas:
             derivadas.append(
-                f"{d.doc_id} {d.nombre} ({d.rol}): páginas sin texto legible: {', '.join(map(str, ciegas))}."
+                f"{d.doc_id} {d.nombre} ({ETIQUETAS_ROL[d.rol]}): páginas sin texto legible: {', '.join(map(str, ciegas))}. "
+                "El modelo no las leerá: pida una versión legible de esas páginas."
             )
 
     for d in docs:
@@ -1633,6 +1752,7 @@ def _derivar(
         **_juzgado_a_quo(legibles, cui_1a_, derivadas),
     )
     derivadas += _alertas_fechas(legibles, metadatos.fechas)
+    derivadas += alertas_jev(docs)
     return Ingesta(
         documentos=docs,
         docs_ajenos=list(ajenos),
@@ -1641,6 +1761,7 @@ def _derivar(
         esperados_faltantes=esperados,
         alertas=alertas_lectura + derivadas,
         alertas_lectura=alertas_lectura,
+        alertas_servidor=list(alertas_servidor or []),
         ignorados=ignorados,
         metadatos=metadatos,
         llamadas_jev=list(llamadas_jev or []),
@@ -1661,7 +1782,8 @@ def reaplicar(ing: Ingesta, roles: dict[str, Rol]) -> Ingesta:
     fijados = {d.doc_id: d.rol for d in docs if d.rol_origen == "usuario"}
     if fijados:
         eventos.emitir("ingesta", "lee", f"Se conservan {len(fijados)} roles fijados por el usuario.", {"roles": fijados})
-    nueva = _derivar(docs, list(ing.ignorados), list(ing.alertas_lectura), ing.llamadas_jev)
+    sin_jev_viejas = [a for a in ing.alertas_lectura if "Jev sugiere el rol" not in a]
+    nueva = _derivar(docs, list(ing.ignorados), sin_jev_viejas, ing.llamadas_jev, ing.alertas_servidor)
     if fijados:
         _emitir_faltantes(nueva)
     return nueva
@@ -1686,6 +1808,30 @@ def _opiniones_conservadas(docs: list[Doc], previa: Ingesta | None) -> dict[str,
         for d in docs
         if (anterior := anteriores.get((d.sha256, d.nombre))) is not None
     }
+
+
+def alertas_jev(docs: list[Doc]) -> list[str]:
+    """Las opiniones de Jev que llegan al umbral y discrepan del rol vigente de un documento que el usuario no ha fijado.
+
+    Se calculan del estado actual de cada documento, no al leerlo: si el usuario acepta la sugerencia o fija otro rol,
+    la alerta se retira en lugar de seguir diciendo cómo «quedó» el documento al ingerir."""
+    alertas = []
+    for d in docs:
+        if (
+            d.rol_origen == "usuario"
+            or d.jev_rol is None
+            or d.jev_confianza is None
+            or d.jev_umbral is None
+            or d.jev_confianza < d.jev_umbral
+            or d.jev_rol == d.rol
+        ):
+            continue
+        alertas.append(
+            f"«{d.nombre}»: Jev sugiere el rol «{ETIQUETAS_ROL.get(d.jev_rol, d.jev_rol)}» ({round(d.jev_confianza * 100)} % de confianza) "
+            f"y el documento quedó como «{ETIQUETAS_ROL.get(d.rol, d.rol)}». Si Jev tiene razón, use «Aceptar» en su fila; "
+            "si no, fije el rol que corresponde y guarde."
+        )
+    return alertas
 
 
 def _segunda_opinion_jev(
@@ -1715,7 +1861,8 @@ def _segunda_opinion_jev(
     ajenos = None
     if opiniones and cfg.jev.modo == "relleno":
         ajenos, _, _ = _pertenencia(docs, _prefijo_caso(docs))
-    return alertas + aplicar(docs, opiniones, cfg, ajenos=ajenos), llamadas
+    aplicar(docs, opiniones, cfg, ajenos=ajenos)
+    return alertas, llamadas
 
 
 def ingerir(caso_dir: Path, cfg: Config, jev: JevClient | None = None, previa: Ingesta | None = None) -> Ingesta:
@@ -1765,46 +1912,53 @@ def ingerir(caso_dir: Path, cfg: Config, jev: JevClient | None = None, previa: I
             os.environ.pop("OMP_THREAD_LIMIT", None)
         else:
             os.environ["OMP_THREAD_LIMIT"] = previo
-    for d, (paginas, alertas_pagina) in zip(docs, leidos):
+    for d, (paginas, alertas_pagina, motivo) in zip(docs, leidos):
         d.paginas = paginas
+        d.motivo_ilegible = motivo
         alertas_lectura += alertas_pagina
+    alertas_servidor: list[str] = []
     if not shutil.which("pdftotext") and any(
         r.suffix.lower() == ".pdf" for r in archivos
     ):
-        alertas_lectura.append(
-            "pdftotext (poppler-utils) no está instalado: se usa pypdf, que ordena peor el texto y puede fallar con PDF cifrados."
+        alertas_servidor.append(
+            "El servidor no tiene instalado pdftotext (poppler-utils): se usa un lector de PDF alternativo que ordena peor el texto "
+            "y puede fallar con PDF cifrados. Avise a quien administra el servidor."
         )
     if dir_cache is not None and any(p.ocr for d in docs for p in d.paginas):
         if problema := almacenamiento.problema_carpeta(dir_cache):
-            alertas_lectura.append(
-                f"La caché del OCR no se puede escribir: {problema} El OCR se repetirá en cada lectura; revise la carpeta de caché ({VARIABLE_CACHE} o cache_dir)."
+            alertas_servidor.append(
+                f"La caché del OCR no se puede escribir: {problema} El OCR se repetirá en cada lectura. Avise a quien administra el servidor "
+                f"para que revise la carpeta de caché ({VARIABLE_CACHE} o cache_dir)."
             )
     if cfg.ocr and not ocr and any(p.sin_texto for d in docs for p in d.paginas):
-        alertas_lectura.append(
-            "OCR no disponible (falta tesseract o el extra 'ocr'): las páginas escaneadas no se pueden leer."
+        alertas_servidor.append(
+            "OCR no disponible en el servidor (falta tesseract o el extra «ocr»): las páginas escaneadas no se pueden leer. "
+            "Avise a quien administra el servidor; mientras tanto, pida versiones de esos documentos con texto."
         )
+    alertas_lectura += alertas_servidor
 
     for d in docs:
         d.rol, d.evidencia = clasificar(d)
     prefijo = _prefijo_caso(docs)
     resolver_caso(docs, prefijo, _fecha_fallo)
-    alertas_jev, llamadas_jev = _segunda_opinion_jev(docs, cfg, jev, previa)
-    alertas_lectura += alertas_jev
+    avisos_jev, llamadas_jev = _segunda_opinion_jev(docs, cfg, jev, previa)
+    alertas_lectura += avisos_jev
     if cfg.jev.modo != "apagado":
         con_opinion = sum(1 for d in docs if d.jev_rol)
+        del_modo = avisos_jev + alertas_jev(docs)
         eventos.emitir(
             "ingesta",
             "verifica",
             f"Segunda opinión de Jev (modo {cfg.jev.modo}): {len(llamadas_jev)} consultas, "
-            f"{con_opinion} de {len(docs)} documentos con rol propuesto, {len(alertas_jev)} alertas.",
-            {"jev": "listo", "modo": cfg.jev.modo, "consultas": len(llamadas_jev), "con_opinion": con_opinion, "alertas": alertas_jev},
+            f"{con_opinion} de {len(docs)} documentos con rol propuesto, {len(del_modo)} alertas.",
+            {"jev": "listo", "modo": cfg.jev.modo, "consultas": len(llamadas_jev), "con_opinion": con_opinion, "alertas": del_modo},
         )
     if cfg.jev.modo == "relleno":
         resolver_caso(docs, prefijo, _fecha_fallo)
         for d in docs:
             if d.rol_origen == "jev" and d.rol != d.jev_rol:
                 d.rol_origen = "contenido"
-    ing = _derivar(docs, ignorados, alertas_lectura, llamadas_jev)
+    ing = _derivar(docs, ignorados, alertas_lectura, llamadas_jev, alertas_servidor)
     for d in ing.documentos:
         jev_txt = (
             f"; Jev propone {d.jev_rol} ({d.jev_confianza:.0%})"
