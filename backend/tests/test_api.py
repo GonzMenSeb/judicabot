@@ -5,6 +5,8 @@ import sqlite3
 from datetime import datetime
 
 import pytest
+from docx import Document
+from fastapi.testclient import TestClient
 from langgraph.types import Command
 from test_graph import AUTO, DECISION, FALLO_DOCX, Verificador, ingesta_sintetica
 
@@ -20,6 +22,7 @@ from tutela2 import (
     ingest,
     llm,
     registro_apoderados,
+    server,
     termino,
 )
 from tutela2 import citas as citas_real
@@ -870,6 +873,74 @@ def test_fecha_reparto_se_persiste_y_propone_fecha_habil(caso):
     assert json.loads((caso / "auto.json").read_text(encoding="utf-8"))["fecha_reparto"] == "2026-10-09"
     r = api.revisar(caso, {}, {"fecha": "2026-10-14"})
     assert r["resumen"]["auto"]["fecha"] == "2026-10-14" and r["resumen"]["auto"]["fecha_reparto"] == "2026-10-09"
+
+
+def _texto_del_auto(caso) -> str:
+    return "\n".join(p.text for p in Document(str(caso / "salidas" / AUTO)).paragraphs)
+
+
+def test_revisar_rechaza_una_fecha_fuera_de_la_politica_sin_guardar_nada(caso):
+    api.nuevo(caso)
+    caso_json = (caso / "caso.json").read_bytes()
+    previo = _texto_del_auto(caso)
+    r = api.revisar(caso, {"1a-003": "anexo"}, {"fecha_reparto": "0026-10-07", "firmante": "Ana"})
+    motivo = "El año de la fecha de reparto debe estar entre 2000 y 2100 (indicó 0026)."
+    assert r["ok"] is False and r["estado"] == "revision"
+    assert r["errores"] == [{"campo": "auto.fecha_reparto", "mensaje": motivo}] and r["error"] == motivo
+    assert (caso / "caso.json").read_bytes() == caso_json
+    assert not (caso / "auto.json").exists() and _texto_del_auto(caso) == previo
+    assert next(d for d in r["resumen"]["documentos"] if d["doc_id"] == "1a-003")["rol"] == "contestacion"
+
+
+@pytest.mark.parametrize(
+    "auto",
+    [
+        {"fecha": "2026-10-01"},
+        {"fecha": "0001-01-01", "fecha_reparto": "0001-01-01"},
+        {"fecha_reparto": "9999-12-31"},
+        {"fecha": "2026-13-01"},
+        {"fecha": "26-10-08"},
+    ],
+)
+def test_revisar_rechaza_las_fechas_invalidas_como_datos_y_no_como_un_fallo_de_ejecucion(caso, auto):
+    api.nuevo(caso)
+    r = api.revisar(caso, None, auto)
+    assert r["ok"] is False and r["estado"] == "revision" and r["errores"]
+    assert all(e["campo"] in ("auto.fecha", "auto.fecha_reparto") for e in r["errores"])
+    assert not (caso / "auto.json").exists()
+
+
+def test_revisar_conserva_las_fechas_explicitas_validas_en_el_documento(caso):
+    api.nuevo(caso)
+    r = api.revisar(caso, None, {"fecha_reparto": "2026-10-05", "fecha": "2026-10-05", "firmante": "Ana"})
+    assert r["ok"], r["error"]
+    assert r["resumen"]["auto"]["fecha"] == "2026-10-05" and r["resumen"]["auto"]["fecha_reparto"] == "2026-10-05"
+    assert "cinco (05) de octubre de dos mil veintiséis (2026)" in _texto_del_auto(caso)
+    r = api.revisar(caso, None, {"fecha": "2026-12-01"})
+    assert r["ok"] and json.loads((caso / "auto.json").read_text(encoding="utf-8"))["fecha"] == "2026-12-01"
+
+
+def test_un_auto_guardado_antes_con_fechas_absurdas_sigue_abriendo_y_se_corrige_al_guardar(caso):
+    api.nuevo(caso)
+    (caso / "auto.json").write_text(json.dumps({"fecha": "0026-10-08", "fecha_reparto": "0026-10-07"}), encoding="utf-8")
+    assert api.estado(caso)["resumen"]["auto"]["fecha"] == "2026-10-06"
+    r = api.revisar(caso, None, {"firmante": "Ana"})
+    assert r["ok"], r["error"]
+    assert json.loads((caso / "auto.json").read_text(encoding="utf-8"))["fecha"] is None
+    assert "seis (06) de octubre de dos mil veintiséis (2026)" in _texto_del_auto(caso)
+
+
+def test_la_ruta_de_revision_responde_422_con_el_motivo_por_campo(caso, monkeypatch):
+    monkeypatch.setenv("CASOS_DIR", str(caso.parent))
+    api.nuevo(caso)
+    cliente = TestClient(server.app, base_url="http://127.0.0.1")
+    r = cliente.put(f"/api/casos/{caso.name}/revision", json={"auto": {"fecha": "0026-10-08", "fecha_reparto": "2026-10-07"}})
+    assert r.status_code == 422
+    motivo = "El año de la fecha del auto debe estar entre 2000 y 2100 (indicó 0026)."
+    assert r.json()["detail"] == {"mensaje": motivo, "errores": [{"campo": "auto.fecha", "mensaje": motivo}]}
+    assert not (caso / "auto.json").exists()
+    r = cliente.put(f"/api/casos/{caso.name}/revision", json={"auto": {"fecha_reparto": "2026-10-07", "fecha": "2026-10-08"}})
+    assert r.status_code == 200 and r.json()["resumen"]["auto"]["fecha"] == "2026-10-08"
 
 
 def _ingesta_con_opinion_de_jev() -> Ingesta:

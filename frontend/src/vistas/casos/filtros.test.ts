@@ -43,6 +43,8 @@ import {
   elegirEstado,
   elegirProceso,
   elegirPreset,
+  errorDeRango,
+  fechasDescartadas,
   fijar,
   fijarRango,
   inicial,
@@ -420,12 +422,12 @@ describe("Trabajado", () => {
   });
 
   it("describe la fecha elegida", () => {
-    expect(textoFecha(inicial())).toBe("");
-    expect(textoFecha(elegirPreset(inicial(), "semana"))).toBe("Últimos 7 días");
-    expect(textoFecha(fijarRango(inicial(), "2026-11-12", "2026-11-12"))).toBe("12 nov.");
-    expect(textoFecha(fijarRango(inicial(), "2026-10-19", "2026-11-03"))).toBe("19 oct. – 3 nov.");
-    expect(textoFecha(fijarRango(inicial(), "2026-11-16", ""))).toBe("Desde 16 nov.");
-    expect(textoFecha(fijarRango(inicial(), "", "2026-11-16"))).toBe("Hasta 16 nov.");
+    expect(textoFecha(inicial(), HOY)).toBe("");
+    expect(textoFecha(elegirPreset(inicial(), "semana"), HOY)).toBe("Últimos 7 días");
+    expect(textoFecha(fijarRango(inicial(), "2026-11-12", "2026-11-12"), HOY)).toBe("12 nov.");
+    expect(textoFecha(fijarRango(inicial(), "2026-10-19", "2026-11-03"), HOY)).toBe("19 oct. – 3 nov.");
+    expect(textoFecha(fijarRango(inicial(), "2026-11-16", ""), HOY)).toBe("Desde 16 nov.");
+    expect(textoFecha(fijarRango(inicial(), "", "2026-11-16"), HOY)).toBe("Hasta 16 nov.");
   });
 
   it("actividad cuenta por día local en la ventana", () => {
@@ -501,15 +503,15 @@ describe("limpiar, deshacer y sugerencia", () => {
   it("lista los filtros aplicados con sus nombres", () => {
     const facetas = generales("segunda", CASOS);
     const f = alternar(sucio, "juzgado", juzgadoId(J9));
-    expect(activos(f, defaults, facetas)).toEqual([
+    expect(activos(f, defaults, facetas, HOY)).toEqual([
       { clave: "estado", texto: "Estado" },
       { clave: "fecha", texto: "Trabajado: Últimos 7 días" },
       { clave: "juzgado", texto: `Juzgado de primera instancia: ${J9}` },
       { clave: "alertas", texto: "Alertas: Con alertas" },
       { clave: "q", texto: "Búsqueda «ceiba»" },
     ]);
-    expect(activos(defaults, defaults, facetas)).toEqual([]);
-    expect(activos({ ...defaults, proceso: "segunda" }, defaults, facetas)).toEqual([]);
+    expect(activos(defaults, defaults, facetas, HOY)).toEqual([]);
+    expect(activos({ ...defaults, proceso: "segunda" }, defaults, facetas, HOY)).toEqual([]);
   });
 
   it("quitarFiltro vuelve cada filtro a su defecto", () => {
@@ -715,7 +717,7 @@ describe("facetas propias de segunda instancia", () => {
 
   it("los filtros aplicados se nombran con la etiqueta de la faceta y de sus opciones", () => {
     const f = elegir(elegir(ABIERTOS, "aquo", "niega", "sin_dato"), "pruebas", "con");
-    expect(activos(f, ABIERTOS, propias("segunda", CASOS))).toEqual([
+    expect(activos(f, ABIERTOS, propias("segunda", CASOS), HOY)).toEqual([
       { clave: "segunda.aquo", texto: "Decisión de primera instancia: Negó el amparo, Sin dato" },
       { clave: "segunda.pruebas", texto: "Pruebas nuevas en segunda instancia: Con pruebas nuevas" },
     ]);
@@ -855,7 +857,7 @@ describe("plazos", () => {
   it("el filtro deja los casos de las cubetas elegidas y se nombra en los filtros aplicados", () => {
     const f = fijar(defaults, "plazo", ["vencido", "pronto"]);
     expect(visiblesPlz(f)).toEqual(["zuluaga", "cardenas", "arango"]);
-    expect(activos(f, defaults, [])).toEqual([{ clave: "plazo", texto: "Plazo: Vencidos, Vencen hoy o en 1 día" }]);
+    expect(activos(f, defaults, [], HOY)).toEqual([{ clave: "plazo", texto: "Plazo: Vencidos, Vencen hoy o en 1 día" }]);
     expect(quitarFiltro(f, "plazo", defaults).sel).toEqual({});
     expect(limpiar(f, defaults).filtros.sel).toEqual({});
     expect(visiblesPlz(fijar(defaults, "plazo", ["sin"]))).toEqual(["nuevo"]);
@@ -906,5 +908,72 @@ describe("plazos", () => {
     expect(deserializar("pl=zzz", contexto).sel).toEqual({});
     expect(deserializar("pl=", contexto).sel).toEqual({});
     expect(deserializar("o=vence&g=plazo", { defaults: inicial("segunda") })).toMatchObject({ orden: "vence", agrupar: "plazo" });
+  });
+});
+
+
+describe("Trabajado: fechas escritas a mano", () => {
+  const base = inicial();
+  const invalidas = ["0026-11-17", "0006-11-17", "20266-11-17", "1999-12-31", "2101-01-01", "2026-02-30", "2026-13-01", "17/11/2026", "abc"];
+
+  it("un lado que no es una fecha válida no se aplica: el estado vivo y la URL nunca lo guardan", () => {
+    for (const mala of invalidas) {
+      expect(fijarRango(base, "", mala), mala).toMatchObject({ fecha: "todo", desde: "", hasta: "" });
+      expect(fijarRango(base, mala, ""), mala).toMatchObject({ fecha: "todo", desde: "", hasta: "" });
+      expect(fijarRango(base, "2026-11-10", mala), mala).toMatchObject({ fecha: "rango", desde: "2026-11-10", hasta: "" });
+      expect(serializar(fijarRango(base, mala, mala), base), mala).toBe("");
+    }
+  });
+
+  it("las fechas válidas se conservan tal cual, también los extremos del rango y el mismo día", () => {
+    for (const buena of ["2000-01-01", "2100-12-31", "2026-11-17", "2028-02-29"]) {
+      const f = fijarRango(base, buena, buena);
+      expect(f).toMatchObject({ fecha: "rango", desde: buena, hasta: buena });
+      expect(deserializar(serializar(f, base), { defaults: base })).toEqual(f);
+    }
+    expect(fijarRango(base, "2026-11-17", "2026-11-10")).toMatchObject({ desde: "2026-11-10", hasta: "2026-11-17" });
+  });
+
+  it("lo que se aplica en pantalla es lo que se restaura al recargar: serializar y deserializar coinciden", () => {
+    for (const [desde, hasta] of [["2026-11-10", "2026-11-17"], ["2025-01-05", ""], ["", "2062-11-17"], ["2026-11-17", "2026-11-17"]] as const) {
+      const f = fijarRango(base, desde, hasta);
+      expect(deserializar(serializar(f, base), { defaults: base }), `${desde} ${hasta}`).toEqual(f);
+    }
+  });
+
+  it("una URL con un año de dos cifras o de cinco no aplica esa fecha y se pueden listar las descartadas", () => {
+    expect(deserializar("h=0026-11-17", { defaults: base })).toMatchObject({ fecha: "todo", desde: "", hasta: "" });
+    expect(deserializar("d=20266-11-17", { defaults: base })).toMatchObject({ fecha: "todo", desde: "", hasta: "" });
+    expect(deserializar("d=2026-11-01&h=0026-11-17", { defaults: base })).toMatchObject({ fecha: "rango", desde: "2026-11-01", hasta: "" });
+    expect(fechasDescartadas("h=0026-11-17")).toEqual([
+      { lado: "hasta", valor: "0026-11-17", motivo: "El año de la fecha «Hasta» debe estar entre 2000 y 2100 (indicó 0026)." },
+    ]);
+    expect(fechasDescartadas("d=20266-11-17&h=2026-02-30&q=ceiba")).toEqual([
+      { lado: "desde", valor: "20266-11-17", motivo: "El año de la fecha «Desde» debe estar entre 2000 y 2100 (indicó 20266)." },
+      { lado: "hasta", valor: "2026-02-30", motivo: "La fecha «Hasta» no es válida." },
+    ]);
+    expect(fechasDescartadas("d=2026-11-01&h=2026-11-17")).toEqual([]);
+    expect(fechasDescartadas("")).toEqual([]);
+    expect(fechasDescartadas("d=&h=")).toEqual([]);
+    expect(fechasDescartadas("f=hoy&h=0026-11-17")).toEqual([]);
+  });
+
+  it("los motivos son los mismos que dice el servidor", () => {
+    expect(errorDeRango("0026-11-17", "desde")).toBe("El año de la fecha «Desde» debe estar entre 2000 y 2100 (indicó 0026).");
+    expect(errorDeRango("2026-11-17", "hasta")).toBeNull();
+  });
+
+  it("la pastilla escribe el año cuando alguna fecha no es del año de hoy", () => {
+    expect(textoFecha(fijarRango(base, "2025-11-17", "2025-11-17"), HOY)).toBe("17 nov. 2025");
+    expect(textoFecha(fijarRango(base, "", "2062-11-17"), HOY)).toBe("Hasta 17 nov. 2062");
+    expect(textoFecha(fijarRango(base, "2025-12-30", "2026-01-02"), HOY)).toBe("30 dic. 2025 – 2 ene. 2026");
+    expect(textoFecha(fijarRango(base, "2026-01-02", "2026-11-17"), HOY)).toBe("2 ene. – 17 nov.");
+    expect(textoFecha(elegirPreset(base, "mes"), HOY)).toBe("Este mes");
+  });
+
+  it("fechaCorta con año conserva el año del día, sin desfase de zona, y sin él no cambia", () => {
+    expect(fechaCorta("2025-11-17", true)).toBe("17 nov. 2025");
+    expect(fechaCorta("2025-11-17")).toBe("17 nov.");
+    expect(fechaCorta("", true)).toBe("");
   });
 });

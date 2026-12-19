@@ -1,0 +1,144 @@
+{
+  "etiquetas": {
+    "auto": "la fecha del auto",
+    "reparto": "la fecha de reparto",
+    "recibido": "la fecha «Recibido el»",
+    "fallo": "la fecha del fallo",
+    "oficio": "la fecha del oficio",
+    "desde": "la fecha «Desde»",
+    "hasta": "la fecha «Hasta»"
+  },
+  "error_de_fecha": [
+    {
+      "valor": "0026-10-07",
+      "etiqueta": "reparto",
+      "mensaje": "El año de la fecha de reparto debe estar entre 2000 y 2100 (indicó 0026)."
+    },
+    {
+      "valor": "0001-01-01",
+      "etiqueta": "auto",
+      "mensaje": "El año de la fecha del auto debe estar entre 2000 y 2100 (indicó 0001)."
+    },
+    {
+      "valor": "9999-12-31",
+      "etiqueta": "auto",
+      "mensaje": "El año de la fecha del auto debe estar entre 2000 y 2100 (indicó 9999)."
+    },
+    {
+      "valor": "20266-11-17",
+      "etiqueta": "recibido",
+      "mensaje": "El año de la fecha «Recibido el» debe estar entre 2000 y 2100 (indicó 20266)."
+    },
+    {
+      "valor": "02026-10-07",
+      "etiqueta": "recibido",
+      "mensaje": "El año de la fecha «Recibido el» debe estar entre 2000 y 2100 (indicó 02026)."
+    },
+    {
+      "valor": "1999-12-31",
+      "etiqueta": "recibido",
+      "mensaje": "El año de la fecha «Recibido el» debe estar entre 2000 y 2100 (indicó 1999)."
+    },
+    {
+      "valor": "2101-01-01",
+      "etiqueta": "fallo",
+      "mensaje": "El año de la fecha del fallo debe estar entre 2000 y 2100 (indicó 2101)."
+    },
+    {
+      "valor": "0026-11-17",
+      "etiqueta": "desde",
+      "mensaje": "El año de la fecha «Desde» debe estar entre 2000 y 2100 (indicó 0026)."
+    },
+    {
+      "valor": "2026-02-30",
+      "etiqueta": "auto",
+      "mensaje": "La fecha del auto no es válida."
+    },
+    {
+      "valor": "2026-13-01",
+      "etiqueta": "oficio",
+      "mensaje": "La fecha del oficio no es válida."
+    },
+    {
+      "valor": "2026-02-29",
+      "etiqueta": "reparto",
+      "mensaje": "La fecha de reparto no es válida."
+    },
+    {
+      "valor": "abc",
+      "etiqueta": "fallo",
+      "mensaje": "La fecha del fallo no es válida."
+    },
+    {
+      "valor": "",
+      "etiqueta": "reparto",
+      "mensaje": "La fecha de reparto no es válida."
+    },
+    {
+      "valor": "26-11-17",
+      "etiqueta": "hasta",
+      "mensaje": "El año de la fecha «Hasta» debe estar entre 2000 y 2100 (indicó 26)."
+    },
+    {
+      "valor": " 2026-10-07",
+      "etiqueta": "auto",
+      "mensaje": "La fecha del auto no es válida."
+    },
+    {
+      "valor": "٢٠٢٦-١١-١٧",
+      "etiqueta": "recibido",
+      "mensaje": "La fecha «Recibido el» no es válida."
+    },
+    {
+      "valor": "２０２６-１１-１７",
+      "etiqueta": "fallo",
+      "mensaje": "La fecha del fallo no es válida."
+    },
+    {
+      "valor": "2000-01-01",
+      "etiqueta": "reparto",
+      "mensaje": null
+    },
+    {
+      "valor": "2100-12-31",
+      "etiqueta": "reparto",
+      "mensaje": null
+    },
+    {
+      "valor": "2026-10-07",
+      "etiqueta": "auto",
+      "mensaje": null
+    },
+    {
+      "valor": "2028-02-29",
+      "etiqueta": "fallo",
+      "mensaje": null
+    },
+    {
+      "valor": "2062-11-17",
+      "etiqueta": "recibido",
+      "mensaje": null
+    }
+  ],
+  "auto_anterior_al_reparto": [
+    {
+      "auto": "2026-10-01",
+      "reparto": "2026-10-05",
+      "mensaje": "La fecha del auto (1 de octubre de 2026) no puede ser anterior a la fecha de reparto (5 de octubre de 2026)."
+    }
+  ],
+  "posterior_a_hoy": [
+    {
+      "etiqueta": "recibido",
+      "dia": "2062-11-17",
+      "hoy": "2026-12-18",
+      "mensaje": "La fecha «Recibido el» (17 de noviembre de 2062) es posterior a hoy (18 de diciembre de 2026): revise que sea correcta."
+    },
+    {
+      "etiqueta": "fallo",
+      "dia": "2027-01-05",
+      "hoy": "2026-12-18",
+      "mensaje": "La fecha del fallo (5 de enero de 2027) es posterior a hoy (18 de diciembre de 2026): revise que sea correcta."
+    }
+  ]
+}

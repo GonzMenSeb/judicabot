@@ -680,7 +680,10 @@ def revisar(caso_id: str, body: RevisionBody) -> dict[str, Any]:
             raise HTTPException(500, f"No se pudo guardar la revisión: {exc}") from exc
     if resultado.get("ok") is False:
         con_hilo = resultado.get("estado") in ("esperando_decision", "error", "terminado")
-        raise HTTPException(409 if con_hilo else 422, resultado.get("error") or "No se pudo guardar la revisión.")
+        mensaje = resultado.get("error") or "No se pudo guardar la revisión."
+        if errores := resultado.get("errores"):
+            raise HTTPException(422, {"mensaje": mensaje, "errores": errores})
+        raise HTTPException(409 if con_hilo else 422, mensaje)
     return resultado
 
 

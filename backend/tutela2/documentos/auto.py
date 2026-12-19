@@ -8,7 +8,7 @@ from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_COLOR_INDEX
 from docx.shared import Pt
 
-from tutela2 import formato_b
+from tutela2 import fechas, formato_b
 from tutela2.festivos import siguiente_habil
 from tutela2.config import Config
 from tutela2.letras import MESES, _a_fecha, fecha_larga, numero_titulo
@@ -52,7 +52,7 @@ def corridas(par, texto: str, fuente: str, tam: float, *, negrita=None, cursiva=
 
 
 def auto_por_defecto(md: Metadatos) -> DatosAuto:
-    reparto = _a_fecha(md.fechas.reparto_2a)
+    reparto = fechas.en_rango(_a_fecha(md.fechas.reparto_2a))
     return DatosAuto(
         fecha=siguiente_habil(reparto).isoformat() if reparto else None,
         fecha_reparto=reparto.isoformat() if reparto else None,

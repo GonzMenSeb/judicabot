@@ -450,7 +450,9 @@ def test_revision_con_una_fecha_invalida_responde_422_en_espanol(cliente, caso):
     assert api.nuevo(caso)["ok"]
     r = cliente.put("/api/casos/caso-1/revision", json={"auto": {"fecha": "mañana"}})
     assert r.status_code == 422
-    assert r.json()["detail"] == "Datos del auto no válidos: fecha: no es una fecha ISO válida: 'mañana'"
+    motivo = "La fecha del auto no es válida."
+    assert r.json()["detail"] == {"mensaje": motivo, "errores": [{"campo": "auto.fecha", "mensaje": motivo}]}
+    assert not (caso / "auto.json").exists()
 
 
 def test_revision_con_una_clave_del_auto_desconocida_responde_422_con_las_validas(cliente, caso):

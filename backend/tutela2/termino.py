@@ -36,8 +36,8 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from tutela2 import festivos
-from tutela2.esquemas import INICIO_MAX, INICIO_MIN, Termino
+from tutela2 import fechas, festivos
+from tutela2.esquemas import Termino
 from tutela2.letras import _a_fecha
 
 log = logging.getLogger("tutela2.termino")
@@ -117,9 +117,8 @@ def guardar_termino(caso_dir: Path, termino: Termino) -> None:
 
 
 def _fecha_de_inicio(valor: Any) -> date | None:
-    """Una fecha que un Termino aceptaría como inicio (INICIO_MIN..INICIO_MAX), o None."""
-    dia = _a_fecha(valor)
-    return dia if dia is not None and INICIO_MIN <= dia <= INICIO_MAX else None
+    """Una fecha que un Termino aceptaría como inicio (año dentro de la política de fechas.py), o None."""
+    return fechas.en_rango(_a_fecha(valor))
 
 
 def _override_reparto(caso_dir: Path) -> date | None:

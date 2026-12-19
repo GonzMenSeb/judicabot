@@ -557,6 +557,134 @@ describe("ListaCasos", () => {
   });
 });
 
+describe("ListaCasos: fechas de «Trabajado» escritas a mano", () => {
+  const abrir = () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 10, 17, 15, 0));
+    render(<ListaCasos casos={FECHADOS} />);
+    fireEvent.click(boton("Trabajado"));
+    return panel("Trabajado (última actividad en el caso)");
+  };
+  const campo = (dialogo: HTMLElement, nombre: "Desde" | "Hasta") => within(dialogo).getByLabelText(nombre) as HTMLInputElement;
+  const motivoHasta = "El año de la fecha «Hasta» debe estar entre 2000 y 2100 (indicó 0026). No se aplicó.";
+
+  it("un año de dos cifras en «Hasta» se explica junto al campo y no se aplica ni llega a la URL", () => {
+    const dialogo = abrir();
+    expect(campo(dialogo, "Hasta").min).toBe("2000-01-01");
+    fireEvent.change(campo(dialogo, "Hasta"), { target: { value: "0026-11-17" } });
+
+    const mensaje = within(dialogo).getByText(motivoHasta);
+    expect(campo(dialogo, "Hasta").getAttribute("aria-invalid")).toBe("true");
+    expect(campo(dialogo, "Hasta").getAttribute("aria-describedby")).toBe(mensaje.id);
+    expect(campo(dialogo, "Hasta").value).toBe("0026-11-17");
+    expect(campo(dialogo, "Desde").getAttribute("aria-invalid")).toBeNull();
+    expect(nombres()).toHaveLength(5);
+    expect(cuenta()).toBe("5 casos abiertos");
+    expect(boton("Trabajado")).toBeTruthy();
+    expect(location.hash).toBe("");
+    expect(consulta.value).toBe("");
+
+    fireEvent.change(campo(dialogo, "Hasta"), { target: { value: "2026-11-17" } });
+    expect(within(dialogo).queryByText(motivoHasta)).toBeNull();
+    expect(campo(dialogo, "Hasta").getAttribute("aria-invalid")).toBeNull();
+    expect(campo(dialogo, "Hasta").getAttribute("aria-describedby")).toBeNull();
+    expect(boton("Trabajado: Hasta 17 nov.")).toBeTruthy();
+    expect(location.hash).toBe("#/?h=2026-11-17");
+  });
+
+  it("un dígito de más en «Desde» se rechaza y conserva el filtro anterior", () => {
+    const dialogo = abrir();
+    fireEvent.change(campo(dialogo, "Desde"), { target: { value: "2026-11-13" } });
+    expect(boton("Trabajado: Desde 13 nov.")).toBeTruthy();
+    const antes = nombres();
+    fireEvent.change(campo(dialogo, "Desde"), { target: { value: "20266-11-13" } });
+    expect(within(dialogo).getByText("El año de la fecha «Desde» debe estar entre 2000 y 2100 (indicó 20266). No se aplicó.")).toBeTruthy();
+    expect(boton("Trabajado: Desde 13 nov.")).toBeTruthy();
+    expect(nombres()).toEqual(antes);
+    expect(location.hash).toBe("#/?d=2026-11-13");
+
+    fireEvent.change(campo(dialogo, "Desde"), { target: { value: "" } });
+    expect(within(dialogo).queryByText(/No se aplicó/)).toBeNull();
+    expect(boton("Trabajado")).toBeTruthy();
+    expect(location.hash).toBe("#/");
+  });
+
+  it("elegir un preset o un día del histograma descarta lo inválido que se había tecleado", () => {
+    const dialogo = abrir();
+    fireEvent.change(campo(dialogo, "Hasta"), { target: { value: "0026-11-17" } });
+    expect(within(dialogo).getByText(motivoHasta)).toBeTruthy();
+    fireEvent.click(within(dialogo).getByRole("button", { name: "Hoy" }));
+    expect(within(dialogo).queryByText(/No se aplicó/)).toBeNull();
+    expect(campo(dialogo, "Hasta").value).toBe("2026-11-17");
+    expect(campo(dialogo, "Hasta").getAttribute("aria-invalid")).toBeNull();
+    expect(boton("Trabajado: Hoy")).toBeTruthy();
+  });
+
+  it("la pastilla muestra el año cuando no es el de hoy", () => {
+    const dialogo = abrir();
+    fireEvent.change(campo(dialogo, "Desde"), { target: { value: "2025-11-17" } });
+    expect(boton("Trabajado: Desde 17 nov. 2025")).toBeTruthy();
+    fireEvent.change(campo(dialogo, "Hasta"), { target: { value: "2026-11-17" } });
+    expect(boton("Trabajado: 17 nov. 2025 – 17 nov. 2026")).toBeTruthy();
+    expect(location.hash).toBe("#/?d=2025-11-17&h=2026-11-17");
+  });
+
+  it("un enlace con una fecha de año inválido avisa, no la aplica y deja la URL igual a lo aplicado", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 10, 17, 15, 0));
+    history.replaceState(null, "", "#/?d=2026-11-13&h=0026-11-17");
+    consulta.value = "d=2026-11-13&h=0026-11-17";
+    const { unmount } = render(<ListaCasos casos={FECHADOS} />);
+
+    const aviso = screen.getByText(/El año de la fecha «Hasta» debe estar entre 2000 y 2100 \(indicó 0026\)\. El enlace traía «0026-11-17»\./);
+    expect(aviso.closest("[role=status]")?.textContent).toContain("No se aplicó una fecha de «Trabajado»");
+    expect(boton("Trabajado: Desde 13 nov.")).toBeTruthy();
+    expect(location.hash).toBe("#/?d=2026-11-13");
+    expect(consulta.value).toBe("d=2026-11-13");
+
+    fireEvent.click(boton("Cerrar"));
+    expect(screen.queryByText(/El enlace traía/)).toBeNull();
+    unmount();
+
+    render(<ListaCasos casos={FECHADOS} />);
+    expect(screen.queryByText(/El enlace traía/)).toBeNull();
+    expect(boton("Trabajado: Desde 13 nov.")).toBeTruthy();
+  });
+
+  it("un cambio de la consulta (Atrás) con una fecha inválida también avisa y corrige la URL", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 10, 17, 15, 0));
+    render(<ListaCasos casos={FECHADOS} />);
+    expect(screen.queryByText(/El enlace traía/)).toBeNull();
+    act(() => {
+      consulta.value = "h=0026-11-17";
+    });
+    expect(screen.getByText(/El enlace traía «0026-11-17»/)).toBeTruthy();
+    expect(consulta.value).toBe("");
+    expect(boton("Trabajado")).toBeTruthy();
+  });
+
+  it("cambiar el filtro de fecha retira el aviso del enlace", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 10, 17, 15, 0));
+    history.replaceState(null, "", "#/?h=0026-11-17");
+    consulta.value = "h=0026-11-17";
+    render(<ListaCasos casos={FECHADOS} />);
+    expect(screen.getByText(/El enlace traía/)).toBeTruthy();
+    fireEvent.click(boton("Trabajado"));
+    fireEvent.click(within(panel("Trabajado (última actividad en el caso)")).getByRole("button", { name: "Hoy" }));
+    expect(screen.queryByText(/El enlace traía/)).toBeNull();
+  });
+
+  it("el chip «Vence mañana» cuenta el día de Colombia aunque el navegador ya esté en el día siguiente", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-18T03:00:00Z"));
+    const casos = FECHADOS.map((c) => (c.id === "quintero-bedoya" ? { ...c, vence: "2026-11-18", dias_restantes: 1 } : c));
+    render(<ListaCasos casos={casos} />);
+    expect(screen.getByText("Vence mañana")).toBeTruthy();
+  });
+});
+
 describe("ListaCasos: eliminar un caso", () => {
   const ARANGO = "Arango Londoño c. EPS Ceiba Salud";
   const ENTRADA = "arango-londono@20261117T150000000000Z";

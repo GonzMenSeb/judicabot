@@ -613,6 +613,28 @@ def test_put_termino_invalido_es_422_y_no_toca_el_archivo(cliente, cuerpo):
     assert _archivo(caso_id).read_bytes() == antes
 
 
+@pytest.mark.parametrize(
+    ("inicio", "anio"),
+    [("0202-11-17", "0202"), ("0026-11-17", "0026"), ("20266-10-07", "20266"), ("1999-12-31", "1999"), ("2101-01-01", "2101")],
+)
+def test_put_termino_con_el_anio_fuera_de_rango_explica_el_motivo_en_el_campo(cliente, inicio, anio):
+    caso_id = _subir(cliente)
+    r = cliente.put(f"/api/casos/{caso_id}/termino", json={"inicio": inicio, "dias": 20, "unidad": "habiles"})
+    assert r.status_code == 422
+    [error] = r.json()["detail"]
+    assert error["loc"] == ["body", "inicio"]
+    assert error["msg"] == f"El año de la fecha «Recibido el» debe estar entre 2000 y 2100 (indicó {anio})."
+
+
+def test_put_termino_acepta_un_recibido_posterior_a_hoy_dentro_del_rango(cliente, monkeypatch):
+    monkeypatch.setattr(termino, "hoy", lambda: VIE_13)
+    caso_id = _subir(cliente)
+    cuerpo = _termino("2062-11-17", 20)
+    r = cliente.put(f"/api/casos/{caso_id}/termino", json=cuerpo)
+    assert r.status_code == 200 and r.json()["termino"] == cuerpo
+    assert termino.leer(server.casos_dir() / caso_id)["termino"] == cuerpo
+
+
 def test_put_termino_con_cuerpo_que_no_es_json_es_422(cliente):
     caso_id = _subir(cliente)
     assert cliente.put(f"/api/casos/{caso_id}/termino", content=b"no es json", headers={"content-type": "application/json"}).status_code == 422

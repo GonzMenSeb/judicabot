@@ -361,8 +361,6 @@ _CAMPO_POR_ERROR = (
     ("Al amparar, deje", "derechos"),
     ("Con «Negar el amparo»", "derechos"),
     ("Clave de numeral inválida", "orden_numerales"),
-    ("fecha_fallo", "fecha_fallo"),
-    ("fecha_oficio", "fecha_oficio"),
     ("Decidido por", "decidido_por"),
 )
 
@@ -375,6 +373,9 @@ def _campos_del_error(mensaje: str, dec: Decision) -> list[str]:
         return [f"numerales_libres.{i}" for i, t in enumerate(dec.numerales_libres) if not t.strip()]
     if (m := _PLAZO_DE_ORDEN.match(mensaje)):
         return [f"ordenes.{int(m.group(1)) - 1}.plazo.n"]
+    for campo, motivo in dec.errores_de_fechas():
+        if mensaje == motivo:
+            return [campo]
     for prefijo, campo in _CAMPO_POR_ERROR:
         if mensaje.startswith(prefijo):
             return [campo]
@@ -446,7 +447,8 @@ def decision_vista(parcial: Any, md: Metadatos, hoy: date | None = None) -> dict
         "faltantes": [{"campo": c, "mensaje": m} for c, m in faltantes],
         "errores": list(dict.fromkeys(m for _, m in faltantes)),
         "advertencias": [
-            {"campo": c, "mensaje": m} for m in dec.advertencias() for c in _campos_del_error(m, dec)
+            *({"campo": c, "mensaje": m} for m in dec.advertencias() for c in _campos_del_error(m, dec)),
+            *({"campo": c, "mensaje": m} for c, m in dec.advertencias_de_fechas(md, hoy or termino.hoy())),
         ],
         "encabezado": formulas.encabezado_decision(dec),
         "fecha_fallo": dec.fecha_fallo or (hoy or termino.hoy()).isoformat(),
