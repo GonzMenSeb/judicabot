@@ -23,6 +23,7 @@ export interface EstadoCaso {
   estado: EstadoCasoApi;
   salidas?: string[];
   resumen?: {
+    decision?: { accion?: string } | null;
     citas?: CitaEstado[];
     alertas?: Alertas;
     metadatos?: MetadatosEstado | null;

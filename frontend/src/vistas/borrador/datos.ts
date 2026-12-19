@@ -1,10 +1,8 @@
 import type { ApoderadoVista, Bloque, CitaVista, Segmento, Vista } from "../../api/contrato";
 import { nombreModelo, porcentaje } from "../../estado";
-import type { EtapaPaso } from "../../ui";
 import type {
   AlertasApi,
   EntradaIndice,
-  EstadoCaso,
   EstadoComparacion,
   FilaJev,
   AlertaLegible,
@@ -451,12 +449,6 @@ export function guardarCorreccionVista(caso: string, fecha: string): void {
   } catch {
     return;
   }
-}
-
-export function limitePasos(estado: EstadoCaso | null): EtapaPaso {
-  if (estado?.estado === "esperando_decision") return "decision";
-  if (estado?.estado === "terminado") return "fallo";
-  return "borrador";
 }
 
 export function agruparBloques(bloques: Bloque[]): GrupoBloque[] {

@@ -65,6 +65,7 @@ class CasoResumen(BaseModel):
     nombre: str
     proceso: Literal["segunda"]
     radicado: str | None
+    radicado_1a: str | None
     accionante: str | None
     accionadas: list[str]
     juzgado_a_quo: str | None

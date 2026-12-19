@@ -31,6 +31,7 @@ import {
   quitarFiltro,
   serializar,
   sugerencia,
+  terminadosOcultos,
   type Agrupacion,
   type Filtros,
   type Orden,
@@ -50,9 +51,15 @@ export interface PropsListaCasos {
   vacio?: ComponentChildren;
   /** El padre quita el caso de su lista. Sin él las filas no ofrecen eliminar. Para recargar, el padre sigue `versionCasos`. */
   alEliminado?: (id: string) => void;
+  /** La última recarga falló: lo que se ve es de la carga anterior. */
+  desactualizada?: boolean;
+  /** Pide la lista de nuevo (el botón del aviso de `desactualizada`). */
+  alActualizar?: () => void;
 }
 
 const PAGINA = 10;
+
+const textoOcultos = (n: number) => (n === 1 ? "1 caso terminado coincide y está oculto." : `${n} casos terminados coinciden y están ocultos.`);
 const CLAVE_DENSIDAD = "judicabot:densidad";
 const MS_DESHACER = 10_000;
 
@@ -87,7 +94,20 @@ async function restaurar(caso: CasoResumen, entrada: string, titulo: string): Pr
   mostrarToast(`Se restauró «${caso.nombre}».`);
 }
 
-export function ListaCasos({ casos, proceso, aviso, vacio, alEliminado }: PropsListaCasos) {
+function AvisoActualizacion({ alActualizar }: { alActualizar?: () => void }) {
+  return (
+    <Aviso
+      tipo="alerta"
+      class="aviso-desactualizada"
+      titulo="No se pudo actualizar la lista"
+      acciones={alActualizar && <Boton onClick={alActualizar}>Actualizar</Boton>}
+    >
+      Se muestran los casos de la última carga correcta: los estados y los plazos pueden haber cambiado.
+    </Aviso>
+  );
+}
+
+export function ListaCasos({ casos, proceso, aviso, vacio, alEliminado, desactualizada, alActualizar }: PropsListaCasos) {
   const id = useId();
   const [pendiente, setPendiente] = useState<CasoResumen | null>(null);
   const [eliminando, setEliminando] = useState(false);
@@ -164,10 +184,11 @@ export function ListaCasos({ casos, proceso, aviso, vacio, alEliminado }: PropsL
               {proceso ? "Casos" : "Mi trabajo"}
             </h2>
           </div>
+          {desactualizada && <AvisoActualizacion alActualizar={alActualizar} />}
           {aviso ?? vacio}
         </>
       ) : (
-        <Lista casos={casos} proceso={proceso} id={id} alEliminar={alEliminado && setPendiente} />
+        <Lista casos={casos} proceso={proceso} id={id} alEliminar={alEliminado && setPendiente} desactualizada={desactualizada} alActualizar={alActualizar} />
       )}
       <Dialogo
         abierto={pendiente !== null}
@@ -211,16 +232,19 @@ interface PropsLista {
   proceso?: TipoProceso;
   id: string;
   alEliminar?: (caso: CasoResumen) => void;
+  desactualizada?: boolean;
+  alActualizar?: () => void;
 }
 
-function Lista({ casos, proceso, id, alEliminar }: PropsLista) {
+function Lista({ casos, proceso, id, alEliminar, desactualizada, alActualizar }: PropsLista) {
   const defaults = useMemo(() => inicial(proceso), [proceso]);
   const leer = (q: string) => deserializar(q, { defaults, casos });
   const [filtros, setFiltros] = useState(() => leer(consulta.peek()));
   /** Fechas de la URL que no se pudieron aplicar (año fuera de 2000–2100…): se avisan y la URL se corrige a lo aplicado. */
   const [descartadas, setDescartadas] = useState(() => fechasDescartadas(consulta.peek()));
   const [guardado, setGuardado] = useState<Filtros | null>(null);
-  const [limite, setLimite] = useState(PAGINA);
+  /** Casos que se ven de más en cada grupo («Mostrar más»); sin agrupar, el grupo «todos». */
+  const [ampliados, setAmpliados] = useState<Readonly<Record<string, number>>>({});
   const [compacta, setCompacta] = useState(leerCompacta);
   const escrita = useRef(consulta.peek());
   const vista = useRef(ruta.peek().vista);
@@ -240,7 +264,7 @@ function Lista({ casos, proceso, id, alEliminar }: PropsLista) {
     setFiltros(leidos);
     setDescartadas(fuera);
     setGuardado(null);
-    setLimite(PAGINA);
+    setAmpliados({});
     if (fuera.length) {
       escrita.current = serializar(leidos, defaults);
       reemplazarConsulta(escrita.current);
@@ -277,7 +301,7 @@ function Lista({ casos, proceso, id, alEliminar }: PropsLista) {
     if (f.fecha !== filtros.fecha || f.desde !== filtros.desde || f.hasta !== filtros.hasta) setDescartadas([]);
     escribir(f);
     setGuardado(null);
-    setLimite(PAGINA);
+    setAmpliados({});
   };
   const cambiarYEnfocar = (f: Filtros, nuevoGuardado: Filtros | null = null) => {
     cambiar(f);
@@ -299,10 +323,11 @@ function Lista({ casos, proceso, id, alEliminar }: PropsLista) {
   const visibles = casos.filter((c) => pasa(c, preds));
   const aplicados = activos(filtros, defaults, todas, hoy);
   const ordenados = ordenarPor(visibles, filtros.orden);
-  const grupos = agruparPor(ordenados, filtros.agrupar, limite);
+  const grupos = agruparPor(ordenados, filtros.agrupar, (grupo) => PAGINA + (ampliados[grupo] ?? 0));
   const agrupado = filtros.agrupar !== "ninguno";
   const nivel = agrupado ? 4 : 3;
-  const restantes = ordenados.length - Math.min(limite, ordenados.length);
+  const ocultos = aplicados.length > 0 ? terminadosOcultos(casos, preds, filtros, defaults) : 0;
+  const verOcultos = () => cambiarYEnfocar(elegirEstado(filtros, "terminado"));
 
   let sinResultados: ComponentChildren = null;
   if (alcance.length === 0) {
@@ -329,15 +354,30 @@ function Lista({ casos, proceso, id, alEliminar }: PropsLista) {
     ) : (
       <Vacio
         class="sin-resultados"
-        titulo={soloBusqueda ? `Ningún caso coincide con «${filtros.q.trim()}».` : "Ningún caso coincide con estos filtros."}
-        accion={
-          sug && (
-            <Boton variante="primario" onClick={() => cambiarYEnfocar(quitarFiltro(filtros, sug.clave, defaults))}>
-              Quitar {sug.texto} · {plural(sug.n, "caso")}
-            </Boton>
-          )
+        titulo={
+          ocultos
+            ? "Ningún caso abierto coincide con estos filtros."
+            : soloBusqueda
+              ? `Ningún caso coincide con «${filtros.q.trim()}».`
+              : "Ningún caso coincide con estos filtros."
         }
-      />
+        accion={
+          <>
+            {ocultos > 0 && (
+              <Boton variante="primario" onClick={verOcultos}>
+                Ver los terminados ({ocultos})
+              </Boton>
+            )}
+            {sug && (
+              <Boton variante={ocultos ? "secundario" : "primario"} onClick={() => cambiarYEnfocar(quitarFiltro(filtros, sug.clave, defaults))}>
+                Quitar {sug.texto} · {plural(sug.n, "caso")}
+              </Boton>
+            )}
+          </>
+        }
+      >
+        {ocultos > 0 && textoOcultos(ocultos)}
+      </Vacio>
     );
   }
 
@@ -363,6 +403,7 @@ function Lista({ casos, proceso, id, alEliminar }: PropsLista) {
           />
         </label>
       </div>
+      {desactualizada && <AvisoActualizacion alActualizar={alActualizar} />}
       {pestanas && (
         <div class="pestanas" role="group" aria-label="Proceso">
           {PROCESOS.map((p) => (
@@ -416,6 +457,14 @@ function Lista({ casos, proceso, id, alEliminar }: PropsLista) {
           <span role="status">
             <b>{visibles.length}</b> {aplicados.length ? `de ${plural(alcance.length, "caso")}` : pluralizar(visibles.length, "caso abierto", "casos abiertos")}
           </span>
+          {ocultos > 0 && visibles.length > 0 && (
+            <span class="ocultos">
+              {textoOcultos(ocultos)}
+              <button type="button" class="enlace" onClick={verOcultos}>
+                Ver los terminados
+              </button>
+            </span>
+          )}
           {aplicados.length > 0 && (
             <button
               type="button"
@@ -475,6 +524,7 @@ function Lista({ casos, proceso, id, alEliminar }: PropsLista) {
       </div>
       {sinResultados}
       {grupos.map((g) => {
+        const faltan = g.total - g.casos.length;
         const fichas = (
           <div class={cx("fichas", compacta && "compacta")}>
             {g.casos.map((caso) => {
@@ -485,27 +535,34 @@ function Lista({ casos, proceso, id, alEliminar }: PropsLista) {
             })}
           </div>
         );
+        const mas = faltan > 0 && g.siguiente && (
+          <div class="mas">
+            <Boton
+              aria-label={agrupado ? `Mostrar ${Math.min(PAGINA, faltan)} más de ${g.titulo}` : undefined}
+              onClick={() => {
+                primeroNuevo.current = hrefCaso(g.siguiente!);
+                setAmpliados({ ...ampliados, [g.id]: (ampliados[g.id] ?? 0) + PAGINA });
+              }}
+            >
+              Mostrar {Math.min(PAGINA, faltan)} más
+            </Boton>
+          </div>
+        );
         return agrupado ? (
           <section key={g.id} class="grupo" aria-labelledby={`${id}-${g.id}`}>
             <h3 id={`${id}-${g.id}`}>
               {g.titulo} <span>{g.total}</span>
             </h3>
             {fichas}
+            {mas}
           </section>
         ) : (
-          <Fragment key={g.id}>{fichas}</Fragment>
+          <Fragment key={g.id}>
+            {fichas}
+            {mas}
+          </Fragment>
         );
       })}
-      {restantes > 0 && (
-        <div class="mas">
-          <Boton
-            onClick={() => {
-              primeroNuevo.current = hrefCaso(ordenados[limite]!);
-              setLimite(limite + PAGINA);
-            }}
-          >Mostrar {Math.min(PAGINA, restantes)} más</Boton>
-        </div>
-      )}
     </>
   );
 }

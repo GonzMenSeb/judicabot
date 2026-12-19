@@ -15,7 +15,6 @@ import {
   humanizarAlerta,
   leerCorreccionVista,
   leerRevisados,
-  limitePasos,
   marcasDelIndice,
   redaccionPorNodo,
   resumirInstruccion,
@@ -24,7 +23,7 @@ import {
   unidadesDe,
 } from "./datos";
 import { APODERADOS_BORRADOR, ESTADO_BORRADOR, VISTA_BORRADOR } from "./mock";
-import type { EstadoCaso, LlamadaBitacora } from "./tipos";
+import type { LlamadaBitacora } from "./tipos";
 
 const md = { impugnante_rol: "accionante", impugnante: "Marta", decision_a_quo: "negó el amparo" };
 
@@ -629,12 +628,7 @@ describe("utilidades", () => {
     expect(casoOracion("La salud y la continuidad")).toBe("La salud y la continuidad");
   });
 
-  it("deriva el límite de pasos y el título del caso", () => {
-    const e = (estado: EstadoCaso["estado"]): EstadoCaso => ({ estado });
-    expect(limitePasos(e("esperando_decision"))).toBe("decision");
-    expect(limitePasos(e("terminado"))).toBe("fallo");
-    expect(limitePasos(e("corriendo"))).toBe("borrador");
-    expect(limitePasos(null)).toBe("borrador");
+  it("deriva el título del caso", () => {
     expect(tituloDelCaso("c1", { accionante: "A", accionadas: ["B", "C"] })).toBe("A c. B, C");
     expect(tituloDelCaso("c1", null)).toBe("c1");
   });

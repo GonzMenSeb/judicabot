@@ -14,7 +14,12 @@ type EstadoPaso = "hecho" | "actual" | "disponible" | "bloqueado";
 
 export interface PropsPasos {
   caso: string;
+  /** El paso que muestra la pantalla. */
   actual: EtapaPaso;
+  /**
+   * El paso al que el caso ya llegó de verdad (el siguiente por hacer): los anteriores van «hechos», él disponible y los
+   * posteriores bloqueados, estén o no antes del paso que se mira. Sin él, el caso llega justo hasta `actual`.
+   */
   limite?: EtapaPaso;
   detalles?: Partial<Record<EtapaPaso, string>>;
 }
@@ -23,7 +28,7 @@ const indiceDe = (etapa: EtapaPaso) => PASOS.findIndex((p) => p.id === etapa);
 
 function estadoDe(i: number, actual: number, limite: number): EstadoPaso {
   if (i === actual) return "actual";
-  if (i < actual || i < limite) return "hecho";
+  if (i < limite) return "hecho";
   return i === limite ? "disponible" : "bloqueado";
 }
 
@@ -36,7 +41,7 @@ const TEXTO_ESTADO: Record<EstadoPaso, string> = {
 
 export function Pasos({ caso, actual, limite, detalles }: PropsPasos) {
   const ia = indiceDe(actual);
-  const il = Math.max(ia, limite ? indiceDe(limite) : ia);
+  const il = limite ? indiceDe(limite) : ia;
   return (
     <nav aria-label="Pasos del caso">
       <ol class="pasos">

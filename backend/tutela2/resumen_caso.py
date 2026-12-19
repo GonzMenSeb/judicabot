@@ -29,7 +29,8 @@ siguiente_paso: texto fijo por estado (SIGUIENTE_PASO). Si api.estado marca hist
 un hilo que las respalde, o un hilo dañado) es siempre "Revisar el historial perdido", con cualquier estado.
 
 n_alertas: len(alertas) si es lista (ingesta) o la suma de los largos si es dict (grafo); +1 con historial_perdido.
-radicado: cui_2a o, si falta, cui_1a de los metadatos. nombre: contenido de <caso>/.nombre o, si no
+radicado: cui_2a o, si falta, cui_1a de los metadatos. radicado_1a: cui_1a siempre (el de la tutela, el fallo y la
+impugnación, que es el que la funcionaria tiene a mano; la lista lo busca aunque la ficha muestre el de segunda). nombre: contenido de <caso>/.nombre o, si no
 existe, el id. actualizado: la mayor mtime de los archivos de la firma, en ISO 8601 UTC.
 
 proceso: tipo de proceso del caso; hoy siempre "segunda" (segunda instancia de tutela).
@@ -50,8 +51,8 @@ cachean: _completo los calcula en cada lectura con termino.hoy(), y por ello tod
 (leer, actualizar, resumen_de_error y, a partir de ellos, con_job) los trae al día. Son None si el caso terminó o no
 hay término.
 
-VERSION 3: el resumen cacheado trae además creado y termino. Un caché de otra versión, o con otras claves, se
-descarta en _leer_cache y se reconstruye al leerlo o, al arrancar, en calentar.
+VERSION 4: el resumen cacheado trae además radicado_1a (3 trajo creado y termino). Un caché de otra versión, o con otras
+claves, se descarta en _leer_cache y se reconstruye al leerlo o, al arrancar, en calentar.
 """
 
 from __future__ import annotations
@@ -61,11 +62,13 @@ import importlib
 import json
 import logging
 import os
+import threading
 import uuid
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from time import sleep, time_ns
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 from tutela2 import resumen_segunda
 from tutela2 import termino as plazos
@@ -74,7 +77,7 @@ log = logging.getLogger("tutela2.resumen_caso")
 
 ARCHIVO = ".resumen.json"
 NOMBRE = ".nombre"
-VERSION = 3
+VERSION = 4
 VENTANA_NS = 10_000_000
 INTENTOS_ASENTAR = 5
 PROCESO = "segunda"
@@ -98,7 +101,7 @@ SIGUIENTE_PASO_HISTORIAL_PERDIDO = "Revisar el historial perdido"
 ETAPA_POR_ESTADO = {"sin_iniciar": 0, "incompleto": 0, "revision": 0, "esperando_decision": 2, "terminado": 4}
 CLAVES = frozenset(
     {
-        "nombre", "radicado", "accionante", "accionadas", "juzgado_a_quo", "estado", "etapa",
+        "nombre", "radicado", "radicado_1a", "accionante", "accionadas", "juzgado_a_quo", "estado", "etapa",
         "siguiente_paso", "n_alertas", "n_insumos", "actualizado", "proceso", "segunda", "creado", "termino",
     }
 )
@@ -180,6 +183,7 @@ def campos_desde_estado(respuesta: dict[str, Any] | None) -> dict[str, Any]:
         siguiente, n_alertas = SIGUIENTE_PASO_HISTORIAL_PERDIDO, n_alertas + 1
     return {
         "radicado": meta.get("cui_2a") or meta.get("cui_1a") or None,
+        "radicado_1a": meta.get("cui_1a") or None,
         "accionante": meta.get("accionante") or None,
         "accionadas": [a for a in (meta.get("accionadas") or []) if isinstance(a, str)],
         "juzgado_a_quo": meta.get("juzgado_a_quo") or None,
@@ -239,8 +243,34 @@ def _completo(caso_dir: Path, datos: dict[str, Any]) -> dict[str, Any]:
     return {"id": caso_dir.name, **datos, **plazo, "job_activo": None}
 
 
-def actualizar(caso_dir: Path) -> dict[str, Any]:
-    caso_dir = Path(caso_dir)
+_VUELOS: dict[str, list[Any]] = {}
+_GUARDA_VUELOS = threading.Lock()
+
+
+@contextmanager
+def _un_solo_vuelo(caso_dir: Path) -> Iterator[None]:
+    """Un solo hilo a la vez reconstruye el resumen de un caso; los demás esperan y reaprovechan su resultado.
+
+    Sin esto, cada petición de la lista y el hilo de calentamiento reconstruían los mismos casos a la vez (con 5 pestañas
+    en frío, cinco veces el trabajo, todo compitiendo por el GIL). El candado vive solo mientras alguien lo usa.
+    """
+    clave = os.path.realpath(caso_dir)
+    with _GUARDA_VUELOS:
+        entrada = _VUELOS.get(clave)
+        if entrada is None:
+            entrada = _VUELOS[clave] = [threading.Lock(), 0]
+        entrada[1] += 1
+    try:
+        with entrada[0]:
+            yield
+    finally:
+        with _GUARDA_VUELOS:
+            entrada[1] -= 1
+            if not entrada[1]:
+                del _VUELOS[clave]
+
+
+def _reconstruir(caso_dir: Path) -> dict[str, Any]:
     sig, datos = construir(caso_dir)
     try:
         _escribir(caso_dir, {"v": VERSION, "firma": sig, "datos": datos})
@@ -249,12 +279,26 @@ def actualizar(caso_dir: Path) -> dict[str, Any]:
     return _completo(caso_dir, datos)
 
 
+def actualizar(caso_dir: Path) -> dict[str, Any]:
+    caso_dir = Path(caso_dir)
+    with _un_solo_vuelo(caso_dir):
+        return _reconstruir(caso_dir)
+
+
+def _vigente(cache: dict[str, Any] | None, caso_dir: Path, tolerar_obsoleto: bool) -> bool:
+    return cache is not None and (tolerar_obsoleto or cache["firma"] == firma(caso_dir))
+
+
 def leer(caso_dir: Path, tolerar_obsoleto: bool = False) -> dict[str, Any]:
     caso_dir = Path(caso_dir)
     cache = _leer_cache(caso_dir)
-    if cache is not None and (tolerar_obsoleto or cache["firma"] == firma(caso_dir)):
+    if _vigente(cache, caso_dir, tolerar_obsoleto):
         return _completo(caso_dir, cache["datos"])
-    return actualizar(caso_dir)
+    with _un_solo_vuelo(caso_dir):
+        cache = _leer_cache(caso_dir)
+        if _vigente(cache, caso_dir, tolerar_obsoleto):
+            return _completo(caso_dir, cache["datos"])
+        return _reconstruir(caso_dir)
 
 
 def _etapa_corriendo(cmd: str, etapa_cache: int, caso_dir: Path) -> int:

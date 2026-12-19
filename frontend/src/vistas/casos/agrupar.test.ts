@@ -50,6 +50,18 @@ describe("partesDe", () => {
     expect(partesDe({ nombre: "Marta Quintero c. EPS", accionante: "Marta Quintero", accionadas: ["EPS"] })).toBeNull();
   });
 
+  it("sin accionante muestra la parte contraria", () => {
+    expect(partesDe({ nombre: "Tutela 1", accionante: null, accionadas: ["EPS HORIZONTE SALUD S.A.S."] })).toBe("c. EPS HORIZONTE SALUD S.A.S.");
+    expect(partesDe({ nombre: "Tutela 1", accionante: "", accionadas: ["EPS A", "EPS B"] })).toBe("c. EPS A, EPS B");
+  });
+
+  it("si el nombre ya contiene al accionante muestra la parte contraria, salvo las que el nombre ya nombra", () => {
+    const accionante = "MARTA INÉS QUINTERO BEDOYA";
+    expect(partesDe({ nombre: "Marta Inés Quintero Bedoya", accionante, accionadas: ["EPS HORIZONTE SALUD S.A.S."] })).toBe("c. EPS HORIZONTE SALUD S.A.S.");
+    expect(partesDe({ nombre: "Marta Inés Quintero Bedoya", accionante, accionadas: [] })).toBeNull();
+    expect(partesDe({ nombre: "Marta Inés Quintero Bedoya c. Horizonte", accionante, accionadas: ["Horizonte", "Nueva EPS"] })).toBe("c. Nueva EPS");
+  });
+
   it("arma accionante contra accionadas", () => {
     expect(partesDe({ nombre: "Tutela 1", accionante: "Ana", accionadas: ["EPS A", "EPS B"] })).toBe("Ana c. EPS A, EPS B");
     expect(partesDe({ nombre: "Tutela 1", accionante: "Ana", accionadas: [] })).toBe("Ana");
