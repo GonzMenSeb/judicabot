@@ -1,7 +1,7 @@
 import { useEffect } from "preact/hooks";
 import { comprobarSesion, sesionVencida } from "../api";
 import { cargarEstadoServidor, mostrarToast } from "../estado";
-import { Aviso } from "../ui";
+import { Aviso } from "./Aviso";
 
 /** Con la sesión vencida, entrar en otra pestaña basta: al volver aquí se comprueba sola y lo escrito no se pierde. */
 export function AvisoSesion() {

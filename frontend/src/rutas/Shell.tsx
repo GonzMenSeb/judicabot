@@ -2,11 +2,12 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useRef } from "preact/hooks";
 import { sesionVencida } from "../api";
 import { cargarEstadoServidor, claveActiva, estadoServidor, tituloVista } from "../estado";
+import { AvisoSesion } from "../ui/AvisoSesion";
 import { cx } from "../ui/clases";
 import { Toasts } from "../ui/Toasts";
+import { modalActivo } from "../ui/modal";
 import { Topbar } from "../ui/Topbar";
 import type { SeccionTopbar } from "../ui/Topbar";
-import { AvisoSesion } from "./AvisoSesion";
 import { Configuracion } from "./Configuracion";
 import { mostrada } from "./Rutas";
 import { configuracion, ruta, SECCIONES_CONFIGURACION } from "./router";
@@ -65,7 +66,7 @@ export function Shell({ children }: { children?: ComponentChildren }) {
   return (
     <>
       <Topbar seccion={seccionDe(actual)} clave={servidor ? claveActiva(servidor) : null} />
-      {sesionVencida.value && seccion === null && <AvisoSesion />}
+      {sesionVencida.value && modalActivo.value === null && <AvisoSesion />}
       <main id="contenido" class={cx("lienzo", (visible ?? destino).vista === "borrador" && "lienzo-ancho")} ref={principal} tabIndex={-1} aria-busy={visible !== destino ? "true" : undefined}>
         {children}
       </main>

@@ -1,7 +1,9 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useId, useRef } from "preact/hooks";
+import { sesionVencida } from "../api/sesion";
+import { AvisoSesion } from "./AvisoSesion";
 import { cx } from "./clases";
-import { useModal } from "./modal";
+import { modalActivo, useModal } from "./modal";
 import { Toasts } from "./Toasts";
 
 export interface ItemPanel {
@@ -19,18 +21,18 @@ export interface PropsPanel {
   onCerrar: () => void;
   retorno?: string;
   class?: string;
-  aviso?: ComponentChildren;
   children?: ComponentChildren;
 }
 
 const enMinuscula = (texto: string) => texto.charAt(0).toLowerCase() + texto.slice(1);
 
-export function Panel({ abierto, titulo, items, encabezado, onCerrar, retorno, class: clase, aviso, children }: PropsPanel) {
+export function Panel({ abierto, titulo, items, encabezado, onCerrar, retorno, class: clase, children }: PropsPanel) {
   const ref = useRef<HTMLDialogElement>(null);
   const contenido = useRef<HTMLDivElement>(null);
   const desdeFondo = useRef(false);
   const idTitulo = useId();
   useModal(ref, abierto, onCerrar, retorno);
+  const aviso = sesionVencida.value && modalActivo.value === ref.current;
 
   useEffect(() => {
     if (contenido.current) contenido.current.scrollTop = 0;
@@ -55,7 +57,7 @@ export function Panel({ abierto, titulo, items, encabezado, onCerrar, retorno, c
       }}
     >
       {abierto && (
-        <div class={cx("panel-caja", !!aviso && "panel-con-aviso")}>
+        <div class={cx("panel-caja", aviso && "panel-con-aviso")}>
           <p class="panel-titulo" id={idTitulo}>
             {titulo}
           </p>
@@ -76,7 +78,7 @@ export function Panel({ abierto, titulo, items, encabezado, onCerrar, retorno, c
               <path d="M6 6l12 12M18 6L6 18" />
             </svg>
           </button>
-          {!!aviso && <div class="panel-aviso">{aviso}</div>}
+          {aviso && <div class="panel-aviso"><AvisoSesion /></div>}
           <div class="panel-contenido" ref={contenido}>
             {children}
           </div>

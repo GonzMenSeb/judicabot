@@ -181,6 +181,13 @@ def test_un_patron_exacto_no_acepta_otro_puerto_de_otro_nombre():
     assert cliente.get("/", headers={"host": "192.168.1.100"}).status_code == 400
 
 
+@pytest.mark.parametrize("host", ["mi--juzgado.example.org", "xn--juzgdo-0wa.example.org"])
+def test_los_nombres_con_guiones_se_pueden_configurar_y_visitar(host):
+    patrones, descartados = hosts.leer_entorno(host.upper())
+    assert patrones == [host] and not descartados
+    assert _app(patrones).get("/", headers={"host": f"{host}:8000"}).status_code == 200
+
+
 @pytest.fixture
 def servidor_aparte(tmp_path):
     def lanzar(**entorno: str) -> subprocess.CompletedProcess[str]:

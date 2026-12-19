@@ -1,3 +1,4 @@
+import { signal } from "@preact/signals";
 import type { RefObject } from "preact";
 import { useEffect, useRef } from "preact/hooks";
 
@@ -8,6 +9,8 @@ export const CLASE_FONDO_BLOQUEADO = "dialogo-abierto";
 const CLASE_CON_BARRA = "con-barra";
 
 let abiertos = 0;
+const pila: HTMLDialogElement[] = [];
+export const modalActivo = signal<HTMLDialogElement | null>(null);
 
 export function bloquearFondo(): () => void {
   const raiz = document.documentElement;
@@ -40,6 +43,8 @@ export function useModal(ref: RefObject<HTMLDialogElement>, abierto: boolean, on
       dialogo.setAttribute("open", "");
     }
     const soltarFondo = bloquearFondo();
+    pila.push(dialogo);
+    modalActivo.value = dialogo;
     const inicial = dialogo.querySelector<HTMLElement>("[autofocus], [data-enfoque]") ?? focalizables(dialogo)[0];
     (inicial ?? dialogo).focus();
 
@@ -83,6 +88,8 @@ export function useModal(ref: RefObject<HTMLDialogElement>, abierto: boolean, on
         dialogo.removeAttribute("open");
       }
       soltarFondo();
+      pila.splice(pila.indexOf(dialogo), 1);
+      modalActivo.value = pila.at(-1) ?? null;
       const elegido = destino.current ? document.querySelector<HTMLElement>(destino.current) : null;
       const foco = elegido ?? previo;
       if (foco?.isConnected) foco.focus();

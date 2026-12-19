@@ -143,3 +143,27 @@ test("con la sesión vencida una sección que aún no se descargó no se confund
   await expect(page.getByText("No se pudo cargar la sección.")).toBeVisible();
   await capturar(page, "23-sesion-vencida-seccion");
 });
+
+test("el diálogo activo permite volver a entrar sin perder lo escrito", async ({ page, context, vigilante }) => {
+  vigilante.permitir(401, /\/api\//);
+  await page.goto("/#/configuracion/ia");
+  await entrar(page);
+  await page.getByRole("region", { name: /Anthropic/ }).getByRole("button", { name: /Reemplazar clave|Agregar clave/ }).click();
+  const dialogo = page.getByRole("dialog", { name: /la clave de Anthropic/ });
+  const campo = dialogo.getByLabel("Clave de la API de Anthropic");
+  const dato = "valor-sintetico-no-se-envia-a-un-proveedor";
+  await campo.fill(dato);
+  await context.clearCookies();
+  await dialogo.getByRole("button", { name: "Guardar clave" }).click();
+  const volver = dialogo.getByRole("link", { name: "Entrar de nuevo" });
+  await expect(volver).toBeVisible();
+  const [otra] = await Promise.all([context.waitForEvent("page"), volver.click()]);
+  await entrar(otra);
+  await expect(otra).toHaveURL(/\/$/);
+  await otra.close();
+  await page.bringToFront();
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(volver).toBeHidden();
+  await expect(dialogo).toBeVisible();
+  await expect(campo).toHaveValue(dato);
+});

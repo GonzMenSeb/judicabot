@@ -26,7 +26,8 @@ CABECERAS_PAGINA = {"Cache-Control": "no-store", "Content-Security-Policy": "def
 
 _registrados: set[str] = set()
 
-_NOMBRE = r"(?:\[[0-9a-f:.]+\]|[a-z0-9_]+(?:[.-][a-z0-9_]+)*)"
+_ETIQUETA = r"[a-z0-9_](?:[a-z0-9_-]*[a-z0-9_])?"
+_NOMBRE = rf"(?:\[[0-9a-f:.]+\]|{_ETIQUETA}(?:\.{_ETIQUETA})*)"
 _HOST = re.compile(rf"(?P<nombre>{_NOMBRE})\.?(?::[0-9]*)?")
 _PATRON = re.compile(rf"\*|(?:\*\.)?{_NOMBRE}")
 
