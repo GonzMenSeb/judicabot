@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { CAMPOS_MOCK, VALORES_MOCK } from "./mock";
-import { agrupar, cantidadErrores, con, cuerpoParaGuardar, erroresDeLongitud, esSucio, leerErrores, lineas, SIN_ERRORES, sinErroresEditados, texto } from "./modelo";
+import { agrupar, cantidadErrores, combinarConElVigente, con, cuerpoParaGuardar, erroresDeLongitud, esSucio, leerErrores, lineas, SIN_ERRORES, sinErroresEditados, texto } from "./modelo";
 
 describe("modelo del formato", () => {
   it("agrupa los campos por grupo en el orden del catálogo", () => {
@@ -89,5 +89,47 @@ describe("errores por línea de una lista", () => {
     expect(sinErroresEditados(errores, antes, con(antes, "pie_fallo", ["a".repeat(250), "ok"])).porLinea).toEqual({});
     expect(sinErroresEditados(errores, antes, antes)).toBe(errores);
     expect(sinErroresEditados(errores, antes, con(antes, "ciudad", "Cali"))).toBe(errores);
+  });
+});
+
+describe("combinar lo que se editó con el formato que otro guardó", () => {
+  const base = { valores: VALORES_MOCK, plantilla: "B" as const };
+
+  it("conserva lo propio, toma lo ajeno y no marca choque cuando cada quien cambió un dato distinto", () => {
+    const mio = { ...base, valores: con(VALORES_MOCK, "ciudad", "Pereira") };
+    const vigente = { ...base, valores: con(VALORES_MOCK, "juez", "JUEZ DE LA OTRA PESTAÑA") };
+    const { estado, choques } = combinarConElVigente(base, mio, vigente);
+    expect(estado.valores).toEqual({ ...VALORES_MOCK, ciudad: "Pereira", juez: "JUEZ DE LA OTRA PESTAÑA" });
+    expect(estado.plantilla).toBe("B");
+    expect(choques).toEqual([]);
+  });
+
+  it("si los dos cambiaron el mismo dato con valores distintos, deja el propio y lo reporta", () => {
+    const mio = { ...base, valores: con(VALORES_MOCK, "juez", "MI JUEZ") };
+    const vigente = { ...base, valores: con(VALORES_MOCK, "juez", "SU JUEZ") };
+    const { estado, choques } = combinarConElVigente(base, mio, vigente);
+    expect(texto(estado.valores, "juez")).toBe("MI JUEZ");
+    expect(choques).toEqual(["juez"]);
+  });
+
+  it("no reporta choque si los dos escribieron lo mismo", () => {
+    const igual = { ...base, valores: con(VALORES_MOCK, "juez", "MISMO") };
+    const { estado, choques } = combinarConElVigente(base, igual, igual);
+    expect(esSucio(estado, igual)).toBe(false);
+    expect(choques).toEqual([]);
+  });
+
+  it("compara las listas por contenido", () => {
+    const mio = { ...base, valores: con(VALORES_MOCK, "pie_auto", ["una"]) };
+    const vigente = { ...base, valores: con(VALORES_MOCK, "pie_auto", ["otra", "distinta"]) };
+    const { estado, choques } = combinarConElVigente(base, mio, vigente);
+    expect(lineas(estado.valores, "pie_auto")).toEqual(["una"]);
+    expect(choques).toEqual(["pie_auto"]);
+  });
+
+  it("la plantilla cambiada aquí se conserva y la que no se tocó es la vigente", () => {
+    expect(combinarConElVigente(base, { ...base, plantilla: "A" }, base).estado.plantilla).toBe("A");
+    expect(combinarConElVigente(base, base, { ...base, plantilla: "A" }).estado.plantilla).toBe("A");
+    expect(combinarConElVigente(base, { ...base, plantilla: "A" }, { ...base, plantilla: "A" })).toMatchObject({ estado: { plantilla: "A" }, choques: [] });
   });
 });

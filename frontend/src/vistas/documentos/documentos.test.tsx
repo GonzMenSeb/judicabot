@@ -2620,6 +2620,29 @@ describe("Documentos: un 409 no siempre es «ejecución en curso»", () => {
     await waitFor(() => expect(toasts.value.some((t) => t.texto === "Término guardado.")).toBe(true));
   });
 
+  it("«Iniciar redacción» de una pestaña vieja: dice que el caso ya cambió, lleva al paso actual y no abre Proceso", async () => {
+    const mensaje = "El caso ya cambió: la redacción ya se inició y terminó, y el borrador espera la decisión. No se inició otra redacción.";
+    let iniciado = false;
+    const llamadas = base(estadoRevision(), {
+      "GET /api/casos/c1/estado": () => ok(iniciado ? { ...estadoRevision(), estado: "esperando_decision" } : estadoRevision()),
+      "POST /api/casos/c1/run": () => {
+        iniciado = true;
+        return { estado: 409, cuerpo: { detail: { codigo: "caso_cambiado", estado: "esperando_decision", mensaje } } };
+      },
+    });
+    render(<Documentos caso="c1" />);
+    await screen.findByLabelText("Rol de 001.pdf");
+    fireEvent.click(screen.getByRole("button", { name: "Iniciar redacción" }));
+
+    const alerta = await screen.findByText(mensaje);
+    expect(alerta.textContent).toBe(mensaje);
+    expect(screen.getAllByRole("link", { name: "Ver el borrador" })[0]?.getAttribute("href")).toBe("#/segunda/c1/borrador");
+    expect(screen.queryByText("Ya hay una ejecución en curso para este caso.")).toBeNull();
+    expect(location.hash).toBe("#/segunda/c1/documentos");
+    await waitFor(() => expect(screen.getByText("La redacción terminó. Revise el borrador y tome su decisión.")).toBeTruthy());
+    expect(llamadas.filter((l) => l.metodo === "POST").length).toBe(1);
+  });
+
   it("un fallo interno (500) muestra su mensaje, no «ejecución en curso»", async () => {
     const texto = "No se pudo guardar la revisión por un error del servidor; lo guardado puede haber quedado incompleto. Intente de nuevo y compruebe los datos que muestra la pantalla; si persiste, avise a quien administra la herramienta.";
     base(estadoRevision(), { "PUT /api/casos/c1/revision": () => fallo(500, texto) });

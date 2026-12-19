@@ -351,15 +351,15 @@ describe("Modelo que redactó el borrador", () => {
 });
 
 describe("Borrador con fallos", () => {
-  it("explica que el borrador no está listo si la vista da 404", async () => {
-    simularRed({ vista: 404 });
+  it("explica que el borrador no está listo si la vista da 404 mientras la redacción sigue en curso", async () => {
+    simularRed({ vista: 404, estado: conEstado("corriendo", { job_activo: "j-1" }) });
     render(<Borrador caso={CASO} />);
     expect(await screen.findByText("El borrador aún no está listo")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Ver el proceso" }).getAttribute("href")).toBe(`#/segunda/${CASO}/proceso`);
   });
 
   it("distingue el borrador que aún no existe del caso que no existe", async () => {
-    simularRed({ vista: new Falla(404, "El borrador aún no existe.") });
+    simularRed({ vista: new Falla(404, "El borrador aún no existe."), estado: conEstado("corriendo", { job_activo: "j-1" }) });
     render(<Borrador caso={CASO} />);
     expect(await screen.findByText("El borrador aún no está listo")).toBeTruthy();
     expect(screen.queryByText("No se encontró el caso")).toBeNull();
@@ -1602,6 +1602,19 @@ describe("Pedir correcciones", () => {
       { cmd: "decidir", decision: { accion: "rehacer_apertura", instruccion: "Corrija las fechas.", previo_sha256: VISTA_BORRADOR.sha256 } },
       { cmd: "decidir", decision: { accion: "rehacer_apertura", instruccion: "Corrija las fechas.", previo_sha256: previoNuevo } },
     ]));
+  });
+
+  it("si el caso ya cambió desde otra pestaña, muestra el motivo del servidor y deja actualizar el borrador", async () => {
+    const mensaje = "El caso ya cambió: la decisión ya fue enviada y el fallo ya está generado. La suya no se aplicó.";
+    simularRed({ run: new Falla(409, { codigo: "caso_cambiado", estado: "terminado", mensaje } as unknown as { codigo: string; mensaje: string }) });
+    await abrirDialogo();
+    fireEvent.click(screen.getByRole("radio", { name: /Rehacer la apertura/ }));
+    fireEvent.input(screen.getByLabelText("Qué debe corregir"), { target: { value: "Corrija las fechas." } });
+    fireEvent.click(screen.getByRole("button", { name: "Rehacer" }));
+    expect(await screen.findByText(mensaje)).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Rehacer" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByRole("button", { name: "Actualizar el borrador" })).toBeTruthy();
+    expect(location.hash).not.toBe(`#/segunda/${CASO}/proceso`);
   });
 
   it("deshabilita la corrección si el caso no espera decisión", async () => {

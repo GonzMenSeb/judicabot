@@ -65,6 +65,7 @@ def api(monkeypatch) -> types.SimpleNamespace:
     fake.nuevo, fake.decidir, fake.continuar, fake.estado = nuevo, decidir, continuar, estado
     fake.iniciar, fake.revisar = iniciar, revisar
     fake.previo_vigente = lambda caso_dir, decision: True
+    fake.cambio_del_caso = lambda caso_dir, cmd: None
     monkeypatch.setitem(sys.modules, "tutela2.api", fake)
     return types.SimpleNamespace(modulo=fake, llamadas=llamadas, soltar=soltar)
 

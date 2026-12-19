@@ -4,6 +4,7 @@ import type { JobInicio } from "../../api/contrato";
 import { casoActual, jobActual, mostrarToast } from "../../estado";
 import { navegar } from "../../rutas";
 import { Aviso, Boton, Dialogo } from "../../ui";
+import { esCasoCambiado, pasoActual } from "../casoCambiado";
 
 interface Props {
   caso: string;
@@ -35,7 +36,11 @@ export function DialogoRegenerar({ caso, abierto, onCerrar }: Props) {
       onCerrar();
       navegar(`#/segunda/${encodeURIComponent(caso)}/proceso`);
     } catch (e) {
-      if (e instanceof ErrorApi && e.estado === 409) {
+      if (esCasoCambiado(e)) {
+        const paso = pasoActual(caso, e.detalle.estado);
+        mostrarToast(e.message, { tipo: "alerta", ms: 0, accion: { texto: paso.texto, alHacer: () => navegar(paso.href) } });
+        onCerrar();
+      } else if (e instanceof ErrorApi && e.estado === 409) {
         mostrarToast("Ya hay una ejecución en curso para este caso.", { tipo: "alerta" });
         onCerrar();
       } else {

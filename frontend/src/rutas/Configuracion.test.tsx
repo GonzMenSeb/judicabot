@@ -12,7 +12,7 @@ vi.mock("../vistas/casos", () => ({ default: () => <div data-vista="casos"><h1>C
 vi.mock("../vistas/documentos", () => ({ default: () => <div data-vista="documentos"><h1>Documentos</h1></div> }));
 vi.mock("../vistas/ia", () => ({ default: () => <div data-vista="ia"><h2>Proveedor</h2></div> }));
 
-const formato: FormatoRespuesta = { campos: CAMPOS_MOCK, valores: VALORES_MOCK, plantilla_gen: "B", documentos: DOCUMENTOS_MOCK };
+const formato: FormatoRespuesta = { campos: CAMPOS_MOCK, valores: VALORES_MOCK, plantilla_gen: "B", documentos: DOCUMENTOS_MOCK, version: "v1" };
 
 const json = (cuerpo: unknown) => new Response(JSON.stringify(cuerpo), { headers: { "Content-Type": "application/json" } });
 

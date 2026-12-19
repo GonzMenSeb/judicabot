@@ -66,6 +66,11 @@ class FormatoCuerpo(BaseModel):
 
     valores: DespachoEntrada
     plantilla_gen: Literal["A", "B"]
+    version_base: str | None = Field(
+        default=None,
+        description="`version` del formato que se leyó. Si ya no es la vigente se responde 409 (codigo: formato_cambiado) y no se guarda "
+        "nada. Los clientes anteriores pueden omitirla (sin comprobación de versión).",
+    )
 
 
 class FormatoRespuesta(BaseModel):
@@ -73,6 +78,7 @@ class FormatoRespuesta(BaseModel):
     valores: Despacho
     plantilla_gen: Literal["A", "B"]
     documentos: list[DocumentoFormato]
+    version: str
 
 
 class FormatoAplicado(BaseModel):
@@ -145,6 +151,7 @@ def _respuesta() -> FormatoRespuesta:
         valores=despacho,
         plantilla_gen=plantilla,
         documentos=list(formato_global.DOCUMENTOS),
+        version=formato_global.version_de(despacho, plantilla),
     )
 
 
@@ -153,9 +160,19 @@ def obtener_formato() -> FormatoRespuesta:
     return _respuesta()
 
 
-@router.put("/api/formato", response_model=FormatoRespuesta, responses={422: {"model": FormatoErrores}})
+@router.put(
+    "/api/formato",
+    response_model=FormatoRespuesta,
+    responses={
+        409: {"description": "El formato cambió desde la versión que se leyó (codigo: formato_cambiado): no se guardó nada."},
+        422: {"model": FormatoErrores},
+    },
+)
 def guardar_formato(body: FormatoCuerpo) -> FormatoRespuesta:
-    formato_global.guardar_formato(Despacho.model_validate(body.valores.model_dump()), body.plantilla_gen)
+    try:
+        formato_global.guardar_formato(Despacho.model_validate(body.valores.model_dump()), body.plantilla_gen, body.version_base)
+    except formato_global.FormatoCambiado as exc:
+        raise HTTPException(409, {"codigo": "formato_cambiado", "mensaje": str(exc)}) from exc
     return _respuesta()
 
 

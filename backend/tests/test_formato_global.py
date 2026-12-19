@@ -580,3 +580,89 @@ def test_put_con_disco_que_falla_responde_json_en_espanol_sin_traza_y_conserva_l
     assert isinstance(detalle, str) and fragmento in detalle.lower() and "Traceback" not in r.text
     assert any("PUT /api/formato" in m for m in caplog.messages)
     assert (tmp_path / "casos" / ".formato.json").read_text(encoding="utf-8") == antes
+
+
+def test_get_y_put_informan_la_version_del_formato_y_cambia_solo_con_el_contenido(cliente) -> None:
+    inicial = cliente.get("/api/formato").json()["version"]
+    assert re.fullmatch(r"[0-9a-f]{64}", inicial) and cliente.get("/api/formato").json()["version"] == inicial
+    valores = {**Despacho().model_dump(), "juez": "UNO"}
+    guardado = put(cliente, valores, "A").json()
+    assert guardado["version"] != inicial and cliente.get("/api/formato").json()["version"] == guardado["version"]
+    assert put(cliente, valores, "A").json()["version"] == guardado["version"]
+    assert put(cliente, valores, "B").json()["version"] != guardado["version"]
+
+
+def test_put_con_la_version_leida_guarda_y_devuelve_la_nueva(cliente) -> None:
+    leida = cliente.get("/api/formato").json()["version"]
+    r = cliente.put("/api/formato", json={"valores": {**Despacho().model_dump(), "juez": "UNO"}, "plantilla_gen": "A", "version_base": leida})
+    assert r.status_code == 200 and r.json()["version"] != leida and r.json()["valores"]["juez"] == "UNO"
+    r = cliente.put("/api/formato", json={"valores": {**Despacho().model_dump(), "juez": "DOS"}, "plantilla_gen": "A", "version_base": r.json()["version"]})
+    assert r.status_code == 200 and r.json()["valores"]["juez"] == "DOS"
+
+
+def test_put_sobre_una_version_ya_reemplazada_responde_409_y_no_escribe(cliente, tmp_path) -> None:
+    abierta = cliente.get("/api/formato").json()["version"]
+    otra = put(cliente, {**Despacho().model_dump(), "juez": "JUEZ DE LA OTRA PESTAÑA"}, "B")
+    assert otra.status_code == 200
+    archivo = tmp_path / "casos" / ".formato.json"
+    antes = archivo.read_bytes()
+
+    r = cliente.put(
+        "/api/formato",
+        json={"valores": {**Despacho().model_dump(), "ciudad": "Pereira"}, "plantilla_gen": "A", "version_base": abierta},
+    )
+    assert r.status_code == 409
+    detalle = r.json()["detail"]
+    assert detalle["codigo"] == "formato_cambiado" and detalle["mensaje"] == formato_global.MENSAJE_CAMBIADO
+    assert archivo.read_bytes() == antes
+    vigente = cliente.get("/api/formato").json()
+    assert vigente["valores"]["juez"] == "JUEZ DE LA OTRA PESTAÑA" and vigente["valores"]["ciudad"] == Despacho().ciudad
+    assert vigente["version"] == otra.json()["version"]
+
+    reintento = cliente.put(
+        "/api/formato",
+        json={"valores": {**vigente["valores"], "ciudad": "Pereira"}, "plantilla_gen": "B", "version_base": vigente["version"]},
+    )
+    assert reintento.status_code == 200 and reintento.json()["valores"]["juez"] == "JUEZ DE LA OTRA PESTAÑA"
+
+
+def test_put_sin_version_conserva_el_comportamiento_anterior(cliente) -> None:
+    assert put(cliente, {**Despacho().model_dump(), "juez": "UNO"}, "A").status_code == 200
+    assert put(cliente, {**Despacho().model_dump(), "juez": "DOS"}, "A").status_code == 200
+    assert cliente.get("/api/formato").json()["valores"]["juez"] == "DOS"
+
+
+def test_put_invalido_se_valida_antes_de_comparar_la_version(cliente) -> None:
+    r = cliente.put("/api/formato", json={"valores": {**Despacho().model_dump(), "juez": ""}, "plantilla_gen": "A", "version_base": "0" * 64})
+    assert r.status_code == 422
+
+
+def test_dos_guardados_con_la_misma_version_no_se_pisan(cliente, monkeypatch) -> None:
+    import threading
+    import time
+
+    version = cliente.get("/api/formato").json()["version"]
+    real = os.replace
+    monkeypatch.setattr(os, "replace", lambda a, b: (time.sleep(0.2), real(a, b))[1])
+    resultados: list[str] = []
+    salida = threading.Barrier(2)
+
+    def guardar(juez: str) -> None:
+        salida.wait()
+        try:
+            formato_global.guardar_formato(Despacho(juez=juez), "A", version)
+            resultados.append("guardado")
+        except formato_global.FormatoCambiado:
+            resultados.append("cambiado")
+
+    hilos = [threading.Thread(target=guardar, args=(j,)) for j in ("UNO", "DOS")]
+    [h.start() for h in hilos]
+    [h.join() for h in hilos]
+    assert sorted(resultados) == ["cambiado", "guardado"]
+
+
+def test_openapi_declara_la_version_del_formato(cliente) -> None:
+    esquemas = cliente.get("/openapi.json").json()["components"]["schemas"]
+    assert "version" in esquemas["FormatoRespuesta"]["required"]
+    assert "version_base" not in esquemas["FormatoCuerpo"]["required"] and "version_base" in esquemas["FormatoCuerpo"]["properties"]
+    assert "409" in cliente.get("/openapi.json").json()["paths"]["/api/formato"]["put"]["responses"]

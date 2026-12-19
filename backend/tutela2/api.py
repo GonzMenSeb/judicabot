@@ -556,7 +556,8 @@ def iniciar(caso_dir: str | Path, descartar: bool = False, confirmar_sin_texto: 
         perdido = descarte.trabajo_huerfano(caso_dir)
         if not perdido and _hilo_vigente(caso_dir):
             actual = estado(caso_dir)
-            return _respuesta(actual["estado"], caso_dir, ok=False, error="El caso ya se inició; use continuar.")
+            accion = ((actual.get("resumen") or {}).get("decision") or {}).get("accion")
+            return _respuesta(actual["estado"], caso_dir, ok=False, error=mensaje_de_cambio("iniciar", actual["estado"], accion))
         ing = _cargar_ingesta(caso_dir)
         if ing is None:
             return _respuesta("sin_iniciar", caso_dir, ok=False, error="El caso no tiene ingesta; use nuevo.")
@@ -631,6 +632,73 @@ def estado(caso_dir: str | Path) -> dict:
         return _fallo(caso_dir, e)
 
 
+def _punto_del_caso(caso_dir: Path) -> tuple[str, str | None]:
+    """El estado del hilo del caso y la acción de su última decisión (None si aún no hay)."""
+    if not (caso_dir / "hilo.sqlite").exists():
+        return "sin_iniciar", None
+    with _grafo_de_lectura(caso_dir) as (g, hilo):
+        snap = g.get_state(hilo)
+    decisiones = snap.values.get("decisiones") or []
+    return _clasificar(snap)[0], (decisiones[-1].get("accion") if decisiones else None)
+
+
+CMDS_DE_ESTADO = ("iniciar", "decidir", "rehacer_caso", "regenerar_fallo")
+_YA_CAMBIO = "El caso ya cambió: "
+_CONTINUAR = "continúela desde Proceso con «Continuar»"
+
+_CAMBIOS = {
+    ("iniciar", "esperando_decision"): "la redacción ya se inició y terminó, y el borrador espera la decisión. No se inició otra redacción.",
+    ("iniciar", "terminado"): "la redacción ya se inició y el fallo ya está generado. No se inició otra redacción.",
+    ("iniciar", "error"): f"la redacción ya se inició y quedó a medias. No se inició otra; {_CONTINUAR}.",
+    ("decidir", "terminado"): "la decisión ya fue enviada y el fallo ya está generado. La suya no se aplicó.",
+    ("decidir", "sin_iniciar"): "todavía no se ha iniciado la redacción, así que no hay una decisión que enviar.",
+}
+
+
+def mensaje_de_cambio(cmd: str, estado: str, accion: str | None = None) -> str:
+    """Qué decir cuando el caso ya no está donde la acción pedida lo supone (otra pestaña, otra persona o la línea de comandos).
+
+    Sin términos internos ni pantallas que no existen: dice qué cambió, qué no se aplicó y a dónde ir.
+    """
+    if cmd == "rehacer_caso":
+        return _YA_CAMBIO + "solo se puede rehacer el caso concreto de un fallo ya generado, y este caso ya no lo tiene."
+    if cmd == "regenerar_fallo":
+        return _YA_CAMBIO + "solo se puede regenerar el fallo de un caso que ya lo tiene, y este caso ya no lo tiene."
+    if cmd == "decidir" and estado == "error":
+        if accion == "decidir":
+            return _YA_CAMBIO + f"la decisión ya fue enviada y la generación del fallo quedó a medias. La suya no se aplicó; {_CONTINUAR}."
+        if accion and accion.startswith("rehacer"):
+            return _YA_CAMBIO + "una corrección del borrador se pidió y no se pudo aplicar, así que todavía no hay una decisión que enviar. Continúe o descarte la corrección desde Proceso."
+        return _YA_CAMBIO + f"la redacción del borrador quedó a medias, así que todavía no hay una decisión que enviar; {_CONTINUAR}."
+    por_defecto = (
+        "la redacción ya se inició. No se inició otra redacción."
+        if cmd == "iniciar"
+        else "el caso ya no espera una decisión. La suya no se aplicó."
+    )
+    return _YA_CAMBIO + _CAMBIOS.get((cmd, estado), por_defecto)
+
+
+def cambio_del_caso(caso_dir: str | Path, cmd: str) -> dict | None:
+    """``{estado, mensaje}`` si el caso ya no admite ``cmd`` (iniciar, decidir, rehacer_caso o regenerar_fallo) y la acción no se debe intentar.
+
+    ``None`` si procede, si el comando no depende del estado o si no se puede leer: ahí decide la propia acción. Una decisión sobre un
+    caso sin hilo tampoco se rechaza aquí: ``api.decidir`` lo dice.
+    """
+    caso_dir = Path(caso_dir).resolve()
+    if cmd not in CMDS_DE_ESTADO:
+        return None
+    try:
+        if cmd == "iniciar" and (descarte.trabajo_huerfano(caso_dir) or not _hilo_vigente(caso_dir)):
+            return None
+        actual, accion = _punto_del_caso(caso_dir)
+    except Exception:
+        log.warning("No se pudo comprobar si %s sigue admitiendo «%s»", caso_dir.name, cmd, exc_info=True)
+        return None
+    if (cmd == "decidir" and actual in ("esperando_decision", "sin_iniciar")) or (cmd in ("rehacer_caso", "regenerar_fallo") and actual == "terminado"):
+        return None
+    return {"estado": actual, "mensaje": mensaje_de_cambio(cmd, actual, accion)}
+
+
 def _decision_valida(decision: dict) -> bool:
     try:
         return not Decision.model_validate(decision).errores()
@@ -674,18 +742,15 @@ def decidir(caso_dir: str | Path, decision: dict) -> dict:
     try:
         if not (caso_dir / "hilo.sqlite").exists():
             actual = estado(caso_dir)
-            return _respuesta(
-                actual["estado"], caso_dir, ok=False, error="No hay una decisión pendiente: el caso no se ha iniciado."
-            )
+            return _respuesta(actual["estado"], caso_dir, ok=False, error=mensaje_de_cambio("decidir", "sin_iniciar"))
         cfg = cfgmod.cargar(caso_dir)
         with _grafo(caso_dir, cfg) as (g, hilo):
             antes = g.get_state(hilo)
         actual, _, _ = _clasificar(antes)
         if actual != "esperando_decision":
-            mensaje = f"No hay una decisión pendiente (estado: {actual})."
-            if actual == "error":
-                mensaje += " Reanude la ejecución desde Proceso (o con `tutela2 continuar`), sin volver a enviar la decisión."
-            return _respuesta(actual, caso_dir, ok=False, error=mensaje)
+            decisiones = antes.values.get("decisiones") or []
+            accion = decisiones[-1].get("accion") if decisiones else None
+            return _respuesta(actual, caso_dir, ok=False, error=mensaje_de_cambio("decidir", actual, accion))
         if not isinstance(decision, dict) or not decision:
             return _respuesta(actual, caso_dir, ok=False, error="Falta la decisión: debe ser un objeto con sus campos.")
         version_solicitada = _exige_version(decision)
@@ -898,9 +963,7 @@ def regenerar_fallo(caso_dir: str | Path) -> dict:
             snap = g.get_state(hilo)
             actual, _, _ = _clasificar(snap)
             if actual != "terminado":
-                return _respuesta(
-                    actual, caso_dir, ok=False, error=f"Solo se puede regenerar el fallo de un caso terminado (estado: {actual})."
-                )
+                return _respuesta(actual, caso_dir, ok=False, error=mensaje_de_cambio("regenerar_fallo", actual))
             valores = dict(snap.values)
             if not any((d or {}).get("accion") == "decidir" for d in valores.get("decisiones") or []):
                 return _respuesta(actual, caso_dir, ok=False, error="El caso no tiene una decisión registrada: no hay con qué regenerar el fallo.")
@@ -961,9 +1024,7 @@ def rehacer_caso_concreto(caso_dir: str | Path) -> dict:
             snap = g.get_state(hilo)
             actual, _, _ = _clasificar(snap)
             if actual != "terminado":
-                return _respuesta(
-                    actual, caso_dir, ok=False, error=f"Solo se puede rehacer el caso concreto de un fallo ya generado (estado: {actual})."
-                )
+                return _respuesta(actual, caso_dir, ok=False, error=mensaje_de_cambio("rehacer_caso", actual))
             valores = dict(snap.values)
             if not graph.reglas_sin_cumplir(valores.get("alertas")).get("caso_concreto"):
                 return _respuesta(
@@ -984,6 +1045,24 @@ _MOTIVOS = {
     "terminado": "El fallo ya se redactó: el borrador ya no se puede editar.",
     "error": "El proceso quedó a medias: continúe la ejecución antes de editar el borrador.",
 }
+
+
+class PrevioNoRegenerable(Exception):
+    """El caso ya no está donde se puede volver a generar la vista previa del borrador; el mensaje ya está en español."""
+
+
+def regenerar_previo(caso_dir: str | Path) -> None:
+    """Vuelve a escribir el borrador previo y su vista previa con lo ya guardado del caso, sin llamar al modelo.
+
+    Sirve cuando el borrador existe pero su vista previa falta (casos anteriores a la vista, o un fallo al escribirla).
+    El mismo estado y las mismas ediciones dan el mismo DOCX, así que la huella que los formularios abiertos citan no cambia.
+    """
+    caso_dir = Path(caso_dir).resolve()
+    cfg = cfgmod.cargar(caso_dir)
+    actual, valores = _valores_del_hilo(caso_dir, cfg)
+    if actual != "esperando_decision":
+        raise PrevioNoRegenerable("La vista previa del borrador solo se puede volver a generar mientras el caso espera su decisión.")
+    _sincronizar(caso_dir, cfg, valores, regenerar=True)
 
 
 def _valores_del_hilo(caso_dir: Path, cfg: Config) -> tuple[str, dict]:

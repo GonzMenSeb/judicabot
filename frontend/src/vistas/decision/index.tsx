@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from "preact/hooks";
 import { api, ErrorApi, mensajeDeError } from "../../api";
-import type { ApoderadosRespuesta, CasoResumen, JobInicio, ProveedorCaso } from "../../api/contrato";
+import type { ApoderadosRespuesta, CasoResumen, DetalleCasoCambiado, JobInicio, ProveedorCaso } from "../../api/contrato";
 import { interrupcionDe, limiteCaso } from "../avanceCaso";
 import { DATOS_PROVEEDOR, estadoServidor, jobActual, proveedorSinClave, useTitulo } from "../../estado";
 import { consulta, navegar } from "../../rutas";
 import { Aviso, Boton, Cargando, CasoNoEncontrado, Dialogo, Migas, Pasos, Vacio } from "../../ui";
 import { bloqueantes, listaNombres } from "../borrador/apoderados";
+import { esCasoCambiado, pasoActual } from "../casoCambiado";
 import type { PropsVista } from "../tipos";
 import { esBorradorCambiado, esHuellaBorrador } from "../versionBorrador";
 import { borrarBorrador, guardarBorrador, leerBorrador } from "./almacen";
@@ -229,6 +230,7 @@ function Editor({ caso, payload, proveedor, config, bloqueado, base, avisosConte
   const [enviando, setEnviando] = useState(false);
   const [errorEnvio, setErrorEnvio] = useState<string | null>(null);
   const [obsoleto, setObsoleto] = useState<string | null>(null);
+  const [cambio, setCambio] = useState<DetalleCasoCambiado | null>(null);
   const [rechazo, setRechazo] = useState<{ cuerpo: string; hallazgos: Hallazgo[] } | null>(null);
   const [apoderados, setApoderados] = useState<ApoderadosRespuesta | null>(null);
   const [consultaApoderados, setConsultaApoderados] = useState(0);
@@ -346,6 +348,12 @@ function Editor({ caso, payload, proveedor, config, bloqueado, base, avisosConte
     } catch (e) {
       setConfirmar(false);
       setEnviando(false);
+      if (esCasoCambiado(e)) {
+        setCambio(e.detalle);
+        setObsoleto(e.detalle.mensaje);
+        requestAnimationFrame(() => enfocar("dec-caso-cambiado"));
+        return;
+      }
       if (esBorradorCambiado(e)) {
         setObsoleto(e.message);
         requestAnimationFrame(() => enfocar("dec-revisar-borrador"));
@@ -374,7 +382,11 @@ function Editor({ caso, payload, proveedor, config, bloqueado, base, avisosConte
     <>
       <Contexto payload={payload} />
       <AvisosDeLectura avisos={avisosContexto} />
-      {problemaVersion ? (
+      {cambio ? (
+        <Aviso tipo="error" titulo="El caso ya cambió" acciones={<Boton id="dec-caso-cambiado" href={pasoActual(caso, cambio.estado).href}>{pasoActual(caso, cambio.estado).texto}</Boton>}>
+          {cambio.mensaje}
+        </Aviso>
+      ) : problemaVersion ? (
         <Aviso tipo="error" titulo="No se puede enviar la decisión" acciones={<Boton id="dec-revisar-borrador" href={`${base}/borrador`}>Revisar el borrador actual</Boton>}>
           {problemaVersion} Su decisión no se envió.
         </Aviso>
