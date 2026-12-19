@@ -12,6 +12,7 @@ from docx.table import _Cell
 from tutela2 import radicado, termino
 from tutela2.config import Config
 from tutela2.models import Decision, Metadatos
+from tutela2.render import docx_determinista
 
 PLANTILLA = Path(__file__).resolve().parent.parent / "assets" / "formato_factor_calidad.docx"
 FILAS_PUNTAJE = (21, 22, 24, 26, 27, 28, 29, 30, 31, 32)
@@ -145,5 +146,5 @@ def render_formato(md: Metadatos, decision: Decision, cfg: Config, ruta: Path, h
     _limpiar_cola(doc)
     ruta = Path(ruta)
     ruta.parent.mkdir(parents=True, exist_ok=True)
-    doc.save(str(ruta))
+    ruta.write_bytes(docx_determinista(doc))
     return ruta

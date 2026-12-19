@@ -11,6 +11,7 @@ from tutela2.config import Config
 from tutela2.documentos.auto import _o, corridas
 from tutela2.letras import fecha_larga
 from tutela2.models import Metadatos
+from tutela2.render import docx_determinista
 
 FUENTE = "Verdana"
 TAM = 12.0
@@ -92,5 +93,5 @@ def render_oficio(md: Metadatos, fecha: str | None, cfg: Config, ruta: Path) -> 
     _par(doc, [(d.cargo_firmante_oficio, True, None)], izq=SANGRIA_DATOS)
 
     ruta.parent.mkdir(parents=True, exist_ok=True)
-    doc.save(str(ruta))
+    Path(ruta).write_bytes(docx_determinista(doc))
     return ruta

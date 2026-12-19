@@ -14,6 +14,7 @@ from tutela2.config import Config
 from tutela2.letras import MESES, _a_fecha, fecha_larga, numero_de_juzgado
 from tutela2.models import DatosAuto, Metadatos
 from tutela2.radicado import Juzgado, juzgado_de_radicado, nombre_juzgado
+from tutela2.render import docx_determinista
 
 FUENTE = "Bookman Old Style"
 TAM = 12.0
@@ -155,5 +156,5 @@ def render_auto(md: Metadatos, datos: DatosAuto, cfg: Config, ruta: Path) -> Pat
     _par(doc, _firma(datos.cargo_firmante, d.cargo_juez), alin=C, antes=14.4, pitch=PITCH_SIMPLE, negrita=True)
 
     ruta.parent.mkdir(parents=True, exist_ok=True)
-    doc.save(str(ruta))
+    Path(ruta).write_bytes(docx_determinista(doc))
     return ruta

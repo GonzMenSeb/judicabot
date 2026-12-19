@@ -9,6 +9,7 @@ from docx.enum.text import WD_COLOR_INDEX
 from tutela2 import formato_b, formulas, radicado
 from tutela2.config import Config
 from tutela2.models import Decision, Doc, Ingesta, Metadatos
+from tutela2.render import docx_determinista
 
 AVISO = "BORRADOR — no es constancia de envío"
 PARA_REPARTO = "ofjudmed@cendoj.ramajudicial.gov.co"
@@ -195,7 +196,7 @@ def _base(para: str, asunto: str, adjunto: str):
 def _guardar(doc, ruta: Path) -> Path:
     ruta = Path(ruta)
     ruta.parent.mkdir(parents=True, exist_ok=True)
-    doc.save(ruta)
+    ruta.write_bytes(docx_determinista(doc))
     return ruta
 
 
