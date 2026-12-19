@@ -67,6 +67,9 @@ a.paso-enlace:hover b { text-decoration: underline; }
 .aviso.error { border-color: var(--mal); background: var(--mal-fondo); color: var(--mal); }
 .aviso.ok { border-color: var(--ok); background: var(--ok-fondo); color: var(--ok); }
 .aviso .acciones { display: flex; flex: none; flex-wrap: wrap; gap: 0.5rem; }
+.aviso-repetidos { flex-direction: column; overflow-wrap: anywhere; }
+.aviso-repetidos .acciones { min-width: 0; max-width: 100%; }
+.aviso-repetidos .btn { max-width: 100%; white-space: normal; text-align: left; }
 
 html.dialogo-abierto { overflow: hidden; }
 html.dialogo-abierto.con-barra { scrollbar-gutter: stable; }

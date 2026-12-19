@@ -4,6 +4,7 @@ import errno
 import os
 import sqlite3
 import tempfile
+import uuid
 from pathlib import Path
 
 SIN_PERMISO = frozenset({errno.EACCES, errno.EPERM})
@@ -79,6 +80,20 @@ def codigo_http(e: BaseException) -> int | None:
     if _es_del_disco(e):
         return 507 if e.errno in SIN_ESPACIO else 503
     return None
+
+
+def escribir_atomico(ruta: Path, datos: str | bytes) -> None:
+    """Escribe en un temporal de la misma carpeta y lo renombra: una escritura interrumpida no deja el archivo a medias."""
+    temporal = ruta.with_name(f".{ruta.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        if isinstance(datos, str):
+            temporal.write_text(datos, encoding="utf-8")
+        else:
+            temporal.write_bytes(datos)
+        os.replace(temporal, ruta)
+    except BaseException:
+        temporal.unlink(missing_ok=True)
+        raise
 
 
 def preparar_carpeta(ruta: Path, nombre: str) -> None:

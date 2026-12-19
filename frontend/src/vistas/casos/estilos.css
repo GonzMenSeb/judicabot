@@ -13,6 +13,7 @@
 .detectado h2 { font-size: 1.25rem; }
 .detectado .resumen { display: flex; flex-wrap: wrap; gap: 0.4rem 1.5rem; color: var(--suave); overflow-wrap: anywhere; }
 .detectado .acciones { margin-top: 0; }
+.detectado .lectura { margin-top: -0.4rem; color: var(--suave); font-size: 0.93rem; }
 
 .subida { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0.4rem 0.8rem; }
 .subida p { grid-column: 1 / -1; color: var(--suave); font-size: 0.93rem; }

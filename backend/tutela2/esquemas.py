@@ -60,6 +60,11 @@ class TerminoRespuesta(BaseModel):
     dias_restantes: int | None
 
 
+class CasoRef(BaseModel):
+    id: str
+    nombre: str
+
+
 class CasoResumen(BaseModel):
     id: str
     nombre: str
@@ -81,11 +86,37 @@ class CasoResumen(BaseModel):
     termino: Termino | None
     vence: str | None
     dias_restantes: int | None
+    mismo_radicado: list[CasoRef] = Field(
+        default_factory=list,
+        description="Los otros casos con el mismo radicado (el expediente se subió más de una vez). No se guarda con el resumen: se calcula al responder.",
+    )
 
 
 class CasoCreado(BaseModel):
     id: str
     n_insumos: int
+
+
+class ArchivoPrevio(BaseModel):
+    ruta: str
+    tam: int = Field(ge=0)
+
+
+class SubidaPrevia(BaseModel):
+    """POST /api/casos/repetidos: lo que se va a subir (nombre y, de cada archivo, su ruta y tamaño), sin los archivos."""
+
+    nombre: str | None = None
+    archivos: list[ArchivoPrevio] = Field(max_length=1000)
+
+
+class CasoRepetido(BaseModel):
+    id: str
+    nombre: str
+    motivo: Literal["archivos", "nombre"]
+
+
+class RepetidosRespuesta(BaseModel):
+    repetidos: list[CasoRepetido]
 
 
 class CasoEliminado(BaseModel):

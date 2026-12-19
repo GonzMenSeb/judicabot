@@ -13,7 +13,7 @@ from docx.opc.constants import RELATIONSHIP_TYPE as RT
 from docx.oxml.ns import qn
 from pydantic import ValidationError
 
-from tutela2 import fechas, radicado, render, salidas, termino
+from tutela2 import almacenamiento, fechas, radicado, render, salidas, termino
 from tutela2.config import Config
 from tutela2.documentos import auto as doc_auto
 from tutela2.documentos import correos, formato, oficio
@@ -44,6 +44,16 @@ class AutoInvalido(ValueError):
         self.errores = errores
 
 
+class AutoIlegible(ValueError):
+    def __init__(self, recuperado: DatosAuto):
+        super().__init__(
+            "No se pudieron leer todos los datos guardados del auto (auto.json). "
+            "Si aún no inició la redacción, abra o recargue Documentos, revise los datos y pulse «Guardar datos recuperados del auto». "
+            "Si la redacción ya inició, pida al administrador restaurar una copia válida de auto.json antes de generar documentos."
+        )
+        self.recuperado = recuperado
+
+
 def leer_auto(caso_dir: Path) -> DatosAuto | None:
     """Lo guardado en auto.json, o None si no hay. Una fecha que no cumple la política (fechas.py) se descarta, como si faltara.
 
@@ -51,17 +61,26 @@ def leer_auto(caso_dir: Path) -> DatosAuto | None:
     el caso sigue abriendo y la fecha se vuelve a derivar del acta de reparto.
     """
     ruta = Path(caso_dir) / "auto.json"
-    if not ruta.exists():
+    bruto = None
+    try:
+        bruto = json.loads(ruta.read_text(encoding="utf-8"))
+        if isinstance(bruto, dict):
+            for campo in _FECHAS_DEL_AUTO:
+                valor = bruto.get(campo)
+                texto = valor.strip() if isinstance(valor, str) else valor
+                if texto not in (None, "") and fechas.error_de_fecha(texto, campo) is not None:
+                    log.warning("%s: se ignora %s de auto.json (%r): no cumple la política de fechas", Path(caso_dir).name, campo, valor)
+                    bruto[campo] = None
+        return DatosAuto.model_validate(bruto)
+    except FileNotFoundError:
         return None
-    bruto = json.loads(ruta.read_text(encoding="utf-8"))
-    if isinstance(bruto, dict):
-        for campo in _FECHAS_DEL_AUTO:
-            valor = bruto.get(campo)
-            texto = valor.strip() if isinstance(valor, str) else valor
-            if texto not in (None, "") and fechas.error_de_fecha(texto, campo) is not None:
-                log.warning("%s: se ignora %s de auto.json (%r): no cumple la política de fechas", Path(caso_dir).name, campo, valor)
-                bruto[campo] = None
-    return DatosAuto.model_validate(bruto)
+    except ValueError as e:
+        log.warning("%s: auto.json no se puede interpretar por completo (%s)", ruta.parent.name, type(e).__name__)
+        recuperado = DatosAuto()
+        if isinstance(bruto, dict) and isinstance(e, ValidationError):
+            invalidos = {error["loc"][0] for error in e.errors() if error["loc"]}
+            recuperado = DatosAuto.model_validate({k: v for k, v in bruto.items() if k in DatosAuto.model_fields and k not in invalidos})
+        raise AutoIlegible(recuperado) from e
 
 
 def auto_con_cambios(caso_dir: Path, md: Metadatos, cambios: dict) -> DatosAuto:
@@ -70,7 +89,12 @@ def auto_con_cambios(caso_dir: Path, md: Metadatos, cambios: dict) -> DatosAuto:
     La fecha del auto no puede ser anterior a la de reparto (la del auto, o si no la del acta): ambas se editan
     en el mismo formulario, así que se rechaza en vez de avisar.
     """
-    guardado = leer_auto(caso_dir) or DatosAuto()
+    try:
+        guardado = leer_auto(caso_dir) or DatosAuto()
+    except AutoIlegible:
+        if not DatosAuto.model_fields.keys() <= cambios.keys():
+            raise
+        guardado = DatosAuto()
     pedido = {**guardado.model_dump(), **{k: v for k, v in cambios.items() if k in DatosAuto.model_fields}}
     try:
         nuevo = DatosAuto.model_validate(pedido)
@@ -122,7 +146,7 @@ def _nombres_previos(origen: Path | None, md: Metadatos) -> list[str | None]:
     return [acta, f"AutoAsumeSegunda{_corto(md)}.docx"]
 
 
-def generar_previos(caso_dir: Path, ing: Ingesta, cfg: Config, auto: DatosAuto) -> list[str]:
+def generar_previos(caso_dir: Path, ing: Ingesta, cfg: Config, auto: DatosAuto, guardar_auto: DatosAuto | None = None) -> list[str]:
     caso_dir = Path(caso_dir)
     carpeta = salidas.principal(caso_dir)
     temporal = carpeta.with_name(carpeta.name + ".tmp")
@@ -134,6 +158,8 @@ def generar_previos(caso_dir: Path, ing: Ingesta, cfg: Config, auto: DatosAuto) 
         if origen is not None:
             shutil.copyfile(origen, temporal / nombres[0])
         doc_auto.render_auto(ing.metadatos, auto, cfg, temporal / nombres[-1])
+        if guardar_auto is not None:
+            almacenamiento.escribir_atomico(caso_dir / "auto.json", guardar_auto.model_dump_json(indent=2))
     except Exception:
         shutil.rmtree(temporal, ignore_errors=True)
         raise

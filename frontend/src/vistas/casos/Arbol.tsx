@@ -1,6 +1,6 @@
 import { useMemo } from "preact/hooks";
 import { plural } from "../../estado";
-import { construirArbol, contarArchivos, esCarpetaPrimera, esCarpetaSegunda } from "./carpeta";
+import { construirArbol, contarArchivos, esCarpetaPrimera } from "./carpeta";
 import type { NodoCarpeta } from "./carpeta";
 import { IconoArchivo, IconoCarpeta } from "./iconos";
 
@@ -33,8 +33,16 @@ function Archivos({ nombres }: { nombres: string[] }) {
   );
 }
 
-function Carpeta({ nodo, nombre }: { nodo: NodoCarpeta; nombre: string }) {
-  const ignorada = esCarpetaSegunda(nodo.nombre) && !esCarpetaPrimera(nodo.nombre);
+interface PropsCarpeta {
+  nodo: NodoCarpeta;
+  nombre: string;
+  /** Ruta de la carpeta dentro de lo que se guardará (sin la carpeta raíz común); "" para la raíz. */
+  rel: string;
+  ignoradas: ReadonlySet<string>;
+}
+
+function Carpeta({ nodo, nombre, rel, ignoradas }: PropsCarpeta) {
+  const ignorada = rel !== "" && ignoradas.has(rel);
   const objetivo = !ignorada && esCarpetaPrimera(nodo.nombre);
   const clase = ignorada ? "ignorada" : objetivo ? "objetivo" : undefined;
   return (
@@ -47,7 +55,7 @@ function Carpeta({ nodo, nombre }: { nodo: NodoCarpeta; nombre: string }) {
       {!ignorada && (nodo.carpetas.length > 0 || nodo.archivos.length > 0) && (
         <ul>
           {nodo.carpetas.map((hija) => (
-            <Carpeta key={hija.ruta} nodo={hija} nombre={hija.nombre} />
+            <Carpeta key={hija.ruta} nodo={hija} nombre={hija.nombre} rel={rel ? `${rel}/${hija.nombre}` : hija.nombre} ignoradas={ignoradas} />
           ))}
           <Archivos nombres={nodo.archivos} />
         </ul>
@@ -56,11 +64,13 @@ function Carpeta({ nodo, nombre }: { nodo: NodoCarpeta; nombre: string }) {
   );
 }
 
-export function Arbol({ rutas }: { rutas: string[] }) {
+/** `ignoradas`: las carpetas que el servidor salta (`Clasificacion.ignorados`), con su ruta sin la raíz común. */
+export function Arbol({ rutas, ignoradas }: { rutas: string[]; ignoradas: readonly string[] }) {
   const raiz = useMemo(() => construirArbol(rutas), [rutas]);
+  const conjunto = useMemo(() => new Set(ignoradas), [ignoradas]);
   return (
     <ul class="arbol" aria-label="Contenido de la carpeta">
-      <Carpeta nodo={raiz} nombre={raiz.nombre || "Archivos seleccionados"} />
+      <Carpeta nodo={raiz} nombre={raiz.nombre || "Archivos seleccionados"} rel="" ignoradas={conjunto} />
     </ul>
   );
 }
