@@ -5,8 +5,9 @@ import { esDetalleDescarte } from "../../api/contrato";
 import type { CasoResumen, JobInicio, ProveedorCaso, RunCuerpo, Termino, TerminoRespuesta } from "../../api/contrato";
 import { cargarEstadoServidor, enumerar, estadoServidor, jobActual, casoActual, mostrarToast, nombreModelo, plural, proveedorDelCaso, proveedorSinClave, useTitulo } from "../../estado";
 import { navegar } from "../../rutas";
-import { Aviso, Boton, Cargando, CasoNoEncontrado, Migas, Vacio } from "../../ui";
+import { Aviso, Boton, Cargando, CasoNoEncontrado, DialogoSalida, Migas, Vacio } from "../../ui";
 import type { PropsVista } from "../tipos";
+import { useGuardiaSalida } from "../formato/guardia";
 import "./estilos.css";
 import { Barra } from "./Barra";
 import { Cabeza } from "./Cabeza";
@@ -23,7 +24,7 @@ import { conRepartoEditado, cuerpoTermino, errorTermino, motivoDelServidor, term
 import type { EdicionTermino } from "./termino";
 import type { CampoTermino } from "./FormTermino";
 import { avisoPosteriorAHoy, ETIQUETA, hoyColombia } from "../../estado/fechas";
-import { avisosAuto, cambiosAuto, cuerpoRevision, documentosSinLectura, erroresAuto, erroresDeRevision, hayCambios, obligatoriosSinTexto, piezasSoloDeJev, sinConfirmar } from "./revision";
+import { avisosAuto, cambiosAuto, cuerpoRevision, documentosSinLectura, erroresAuto, erroresDeRevision, hayCambios, obligatoriosSinTexto, piezasSoloDeJev, sinConfirmar, textoPartesRestauradas } from "./revision";
 import type { CambiosRoles, EdicionAuto, TextosAuto } from "./revision";
 import { OBLIGATORIOS, etiquetaRol, ingestaDe, salidasPrevias } from "./tipos";
 import type { ClaveAuto, DatosAuto, DocResumen, EstadoCaso, JobEstado, ResumenIngesta, RolDoc } from "./tipos";
@@ -32,6 +33,8 @@ interface AvisoVista {
   tipo: "alerta" | "error" | "info";
   texto: string;
   enlace?: { texto: string; href: string };
+  /** No viene de un botón de esta pantalla (la lectura se cortó sola): va arriba y no junto a los botones de la barra. */
+  pasivo?: true;
 }
 
 interface Trabajo {
@@ -48,6 +51,8 @@ interface Descarte {
 const COPIA_EN_PAPELERA = "antes se guarda una copia del caso en la papelera, donde se puede recuperar durante 30 días";
 
 const AUTO_VACIO: DatosAuto = { fecha: null, fecha_reparto: null, accionante: null, accionada: null, firmante: null, cargo_firmante: null };
+
+const EN_CURSO = /ejecución en curso/i;
 
 const hrefEtapa = (caso: string, etapa: string) => `#/segunda/${encodeURIComponent(caso)}/${etapa}`;
 
@@ -159,17 +164,29 @@ function VistaDocumentos({ caso }: { caso: string }) {
   const partes = [
     nRoles ? plural(nRoles, "rol cambiado", "roles cambiados") : null,
     nAuto ? "datos del auto editados" : null,
-    terminoSucio ? "término editado" : null,
+    terminoSucio && terminoEditable ? "término editado" : null,
   ].filter((p): p is string => p !== null);
   const resumenCambios = partes.length ? `${partes.length > 1 ? `${partes.slice(0, -1).join(", ")} y ${partes[partes.length - 1]}` : partes[0]}.` : null;
+  // Lo que solo se puede guardar desde aquí: con la lectura en marcha o sin forma de guardarlo no hay nada que proteger.
+  const sucio = !trabajo && !procesando && ((editable && (nRoles > 0 || nAuto > 0)) || (terminoEditable && terminoSucio));
+  const guardia = useGuardiaSalida(sucio);
 
   const avisarError = (error: unknown, porDefecto: string, prefijo = "") => {
     if (error instanceof ErrorApi && error.estado === 409) {
-      setAviso({
-        tipo: "alerta",
-        texto: "Ya hay una ejecución en curso para este caso.",
-        enlace: { texto: "Ver el proceso", href: hrefEtapa(caso, "proceso") },
-      });
+      if (EN_CURSO.test(error.message)) {
+        setAviso({
+          tipo: "alerta",
+          texto: "Ya hay una ejecución en curso para este caso.",
+          enlace: { texto: "Ver el proceso", href: hrefEtapa(caso, "proceso") },
+        });
+      } else {
+        // El caso cambió desde otra pestaña, otro equipo o la línea de comandos: los roles y el auto ya no se pueden aplicar; el término sí.
+        const sinGuardar = nRoles > 0 || nAuto > 0 ? " Lo que cambió en los roles y en los datos del auto no se guardó." : "";
+        setAviso({ tipo: "alerta", texto: `${prefijo}${error.message}${sinGuardar}` });
+        setCambios({});
+        setEdicion({});
+        setErroresServidor({});
+      }
       void cargar();
       return;
     }
@@ -235,6 +252,8 @@ function VistaDocumentos({ caso }: { caso: string }) {
         setCambios({});
         setEdicion({});
         revisionGuardada = true;
+        const repuestas = textoPartesRestauradas(cuerpo.auto, ingestaDe(actual)?.auto);
+        if (repuestas) mostrarToast(repuestas, { tipo: "alerta", ms: 12000 });
       } catch (error) {
         const campos = error instanceof ErrorApi && error.estado === 422 ? erroresDeRevision(error.detalle) : {};
         if (Object.keys(campos).length) {
@@ -339,7 +358,7 @@ function VistaDocumentos({ caso }: { caso: string }) {
       const { job_id } = await api.post<JobInicio>(`${base}/run`, cuerpoRun);
       casoActual.value = caso;
       jobActual.value = job_id;
-      navegar(hrefEtapa(caso, "proceso"));
+      guardia.sinGuardia(() => navegar(hrefEtapa(caso, "proceso")));
     } catch (error) {
       if (error instanceof ErrorApi && error.estado === 422 && (error.detalle as { codigo?: string })?.codigo === "obligatorios_sin_texto") {
         setAviso({ tipo: "alerta", texto: error.message });
@@ -394,6 +413,7 @@ function VistaDocumentos({ caso }: { caso: string }) {
     setTrabajo(null);
     setAviso({
       tipo: "alerta",
+      pasivo: true,
       texto:
         "No se pudo confirmar la lectura del expediente: el servidor ya no tiene ese trabajo (probablemente se reinició). Esta pantalla muestra lo que quedó guardado; si faltan documentos, vuelva a procesarlos.",
     });
@@ -410,7 +430,7 @@ function VistaDocumentos({ caso }: { caso: string }) {
       setFechaFuturaConfirmada(null);
     }
     const copia = job.resultado?.papelera;
-    if (job.estado === "error") setAviso({ tipo: "error", texto: job.error || "La lectura del expediente falló." });
+    if (job.estado === "error") setAviso({ tipo: "error", pasivo: true, texto: job.error || "La lectura del expediente falló." });
     else if (copia) {
       mostrarToast(`Expediente leído. Lo anterior se descartó y una copia del caso quedó en la papelera durante 30 días (${copia}).`, { tipo: "ok", ms: 12000 });
     } else mostrarToast("Expediente leído.", { tipo: "ok" });
@@ -469,6 +489,9 @@ function VistaDocumentos({ caso }: { caso: string }) {
         onCancelar={cancelarDescarte}
         onConfirmar={confirmarDescarte}
       />
+      <DialogoSalida abierto={guardia.destino !== null} onQuedarse={guardia.quedarse} onSalir={guardia.salir}>
+        <p>Si sale ahora, pierde lo que cambió en esta pantalla{resumenCambios ? `: ${resumenCambios.replace(/\.$/, "")}` : ""}.</p>
+      </DialogoSalida>
     </div>
   );
 
@@ -551,7 +574,7 @@ function VistaDocumentos({ caso }: { caso: string }) {
 
   return raiz(
     <>
-      {avisoActual}
+      {aviso?.pasivo && avisoActual}
       {repetidos.length > 0 && (
         <Aviso
           tipo="alerta"
@@ -573,6 +596,7 @@ function VistaDocumentos({ caso }: { caso: string }) {
           {estado.error}
         </Aviso>
       )}
+      {estado.error && estado.estado !== "error" && !trabajo && <Aviso tipo="error">{estado.error}</Aviso>}
       {trabajo && (
         <Aviso tipo="info" acciones={<Boton href={hrefEtapa(caso, "proceso")}>Ver el proceso</Boton>}>
           Hay una ejecución en curso para este caso.
@@ -732,6 +756,7 @@ function VistaDocumentos({ caso }: { caso: string }) {
         iniciando={iniciando}
         onGuardar={() => void guardar()}
         onIniciar={solicitarInicio}
+        aviso={!aviso?.pasivo && avisoActual}
       />
       <DialogoClave
         abierto={pidiendoClave}

@@ -240,7 +240,32 @@ describe("humanizarAlerta", () => {
       detalle: null,
     });
     const bloquea = humanizarAlerta("consideraciones", "La cita c3 (sentencia T-999 de 2019) fue rechazada: no aparece.", true);
-    expect(bloquea).toMatchObject({ nivel: "mal", origen: "Consideraciones · V", titulo: expect.stringContaining("fue rechazada"), linea: null, detalle: null });
+    expect(bloquea).toMatchObject({
+      nivel: "mal",
+      origen: "Consideraciones · V",
+      titulo: "La cita c3 (sentencia T-999 de 2019) fue rechazada: no aparece.",
+      linea: expect.stringContaining("«Pedir correcciones»"),
+      detalle: null,
+    });
+  });
+
+  it("traduce el mínimo de citas para el despacho y orienta a pedir correcciones", () => {
+    const minimo =
+      "Las consideraciones tienen 1 cita verificada; se exigen al menos 2 (propuestas: 2; rechazadas: 1; para revisar: 0, que no cuentan). " +
+      "Citas que no cuentan:\n- Cita c2 (SU-082 de 1995, rechazada): el pasaje no se localizó.\n" +
+      "Regla: cada cita es un fragmento literal de la ratio decidendi. Sustituya las citas rechazadas o insuficientes por otras que cumplan la regla y no acorte el fragmento para que pase.";
+    const item = humanizarAlerta("consideraciones", minimo, true);
+    expect(item.nivel).toBe("mal");
+    expect(item.titulo).toBe("Las consideraciones tienen 1 cita verificada y se exigen al menos 2. Citas que no cuentan: c2 (SU-082 de 1995, rechazada).");
+    expect(item.titulo).not.toMatch(/Regla|Sustituya|no acorte/);
+    expect(item.linea).toContain("«Pedir correcciones»");
+    expect(item.linea).toContain("rehacer las consideraciones");
+  });
+
+  it("explica el agotamiento de intentos sin el nombre interno del nodo", () => {
+    const item = humanizarAlerta("consideraciones", "Se agotaron los 3 intentos de consideraciones sin resolver los errores bloqueantes; revise manualmente.", false);
+    expect(item).toMatchObject({ nivel: "alerta", titulo: "El sistema agotó sus 3 intentos con las consideraciones" });
+    expect(item.linea).toContain("Corregir antes de firmar");
   });
 
   it("nodos sin secciones usan solo su etiqueta", () => {

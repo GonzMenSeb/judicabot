@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { porcentaje } from "../../estado";
 import { Aviso, Boton, Chip, cx } from "../../ui";
+import { avisoDePendientes } from "../reglas";
 import { mostrarDentro } from "./desplazar";
 import "./panel.css";
 import {
@@ -497,7 +498,8 @@ export function PanelRevision({
                 </span>
               ) : pendientes.length > 0 ? (
                 <>
-                  Lleva <b>{`${hechos} de ${pendientes.length}`}</b> revisados.{bloqueos === 0 && " Nada de esto bloquea la decisión."}
+                  Lleva <b>{`${hechos} de ${pendientes.length}`}</b> revisados.
+                  {bloqueos === 0 && ` ${avisoDePendientes(pendientes.some((i) => i.nivel === "mal"))}`}
                 </>
               ) : (
                 "Nada pendiente en lo que el sistema pudo comprobar."

@@ -136,7 +136,7 @@ function SinEjecucion({ caso, estado, jobPerdido, alNuevoJob, alReintentar }: Pr
     return (
       <>
         <p class="sub tz-aviso">No hay una ejecución en curso.</p>
-        <AccionFinal caso={caso} estado={estado.estado} />
+        <AccionFinal caso={caso} estado={estado.estado} reglas={estado.resumen?.reglas_sin_cumplir} />
       </>
     );
   }

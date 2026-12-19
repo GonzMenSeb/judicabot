@@ -720,6 +720,31 @@ def test_revision_caso_inexistente_y_error_de_api(cliente, caso, api):
     assert "hilo existente" in r.json()["detail"]
 
 
+def test_revision_con_fallo_inesperado_es_500_con_mensaje_en_espanol_y_no_409(cliente, caso, api):
+    api.modulo.revisar = lambda caso_dir, roles, auto: {
+        **_envelope("error"),
+        "ok": False,
+        "error": "date value out of range",
+        "codigo_http": 500,
+    }
+    r = cliente.put(f"/api/casos/{caso}/revision", json={})
+    assert r.status_code == 500
+    assert r.json()["detail"] == server.FALLO_REVISION
+    assert "date value" not in r.text
+
+
+def test_revision_con_fallo_del_disco_conserva_su_codigo_y_su_mensaje(cliente, caso, api):
+    api.modulo.revisar = lambda caso_dir, roles, auto: {
+        **_envelope("error"),
+        "ok": False,
+        "error": "No hay espacio libre en el disco para escribir en /casos/x. Libere espacio e intente de nuevo.",
+        "codigo_http": 507,
+    }
+    r = cliente.put(f"/api/casos/{caso}/revision", json={})
+    assert r.status_code == 507
+    assert r.json()["detail"].startswith("No hay espacio libre en el disco")
+
+
 def test_caso_con_ruta_peligrosa_es_404(cliente, caso, con_salidas):
     for malo in ["..", "%2e%2e", "..%2f", ".hidden"]:
         r = cliente.get(f"/api/casos/{malo}/salidas/fallo.docx")
@@ -1076,7 +1101,7 @@ def test_config_con_modo_de_jev_invalido_no_se_guarda(cliente, caso):
     cfg["jev"]["modo"] = "total"
     r = cliente.put(f"/api/casos/{caso}/config", json=cfg)
     assert r.status_code == 422
-    assert r.json()["detail"]["errores"][0] == {"campo": "jev.modo", "mensaje": "no es una de las opciones permitidas."}
+    assert r.json()["detail"]["errores"][0] == {"campo": "jev.modo", "mensaje": "debe ser uno de: apagado, sombra o relleno."}
     assert cliente.get(f"/api/casos/{caso}/config").json()["jev"]["modo"] == "apagado"
 
 

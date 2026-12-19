@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Protocol
 
 from tutela2.config import Config
-from tutela2.models import LlamadaIA
+from tutela2.models import LlamadaIA, limpiar_control
 
 log = logging.getLogger("tutela2.jev")
 
@@ -244,7 +244,7 @@ def _interpretar(crudo: bytes) -> RespuestaJev:
     uso = datos.get("usage")
     uso = uso if isinstance(uso, dict) else {}
     return RespuestaJev(
-        modelo=str(datos.get("model") or ""),
+        modelo=limpiar_control(str(datos.get("model") or "")),
         respuestas=respuestas,
         tokens_entrada=_entero(uso.get("input_tokens")),
         tokens_salida=_entero(uso.get("output_tokens")),

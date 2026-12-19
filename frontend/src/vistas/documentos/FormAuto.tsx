@@ -121,6 +121,7 @@ export function FormAuto({
       {editable && (
         <>
           <p class="docs-ayuda">Corrija los nombres incompletos. Si hay varias accionadas, sepárelas con punto y coma (;).</p>
+          <p class="docs-ayuda">El accionante y la accionada no se pueden dejar en blanco: si los vacía, al guardar se usa el nombre leído del expediente.</p>
           <p class="docs-ayuda">
             Si deja vacía la fecha del auto, al guardar se propone el siguiente día hábil después del reparto (sin fines de semana ni festivos).
           </p>

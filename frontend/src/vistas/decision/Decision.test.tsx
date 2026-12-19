@@ -763,7 +763,7 @@ describe("Decisión: versión del borrador", () => {
     const primera = await montar();
     elegir("Confirmar");
     escribir("Por qué, en pocas líneas", "Eje que se conserva.");
-    fireEvent.change(screen.getByLabelText("Disposición del reparo R1"), { target: { value: "DESESTIMA" } });
+    fireEvent.change(screen.getByLabelText("Disposición del reparo R1"), { target: { value: "REFORMULA" } });
     const dialogo = await abrirDialogo();
     fireEvent.click(dialogo.getByRole("button", { name: "Enviar decisión" }));
     expect(await screen.findByText(/El borrador cambió. Revise el borrador actual/)).toBeTruthy();
@@ -775,7 +775,7 @@ describe("Decisión: versión del borrador", () => {
     servidor({ estado: actual });
     const sinRevisar = await montar();
     expect(enviar().disabled).toBe(true);
-    expect((screen.getByLabelText("Disposición del reparo R1") as HTMLSelectElement).value).toBe("ACOGE");
+    expect((screen.getByLabelText("Disposición del reparo R1") as HTMLSelectElement).value).toBe("DESESTIMA");
     sinRevisar.unmount();
 
     consulta.value = `previo=${previo}`;
@@ -787,6 +787,32 @@ describe("Decisión: versión del borrador", () => {
     expect(llamadas.some((l) => l.url.endsWith("/run"))).toBe(false);
     fireEvent.click((await abrirDialogo()).getByRole("button", { name: "Enviar decisión" }));
     expect(llamadas.find((l) => l.url.endsWith("/run"))?.cuerpo.decision).toMatchObject({ previo_sha256: previo, punto_decision: "punto-2" });
+  });
+});
+
+describe("Decisión: disposición de los reparos según el resultado", () => {
+  const disposicion = () => (screen.getByLabelText("Disposición del reparo R1") as HTMLSelectElement).value;
+
+  it("al confirmar propone «Desestima» y lo envía así; al revocar vuelve a «Acoge»", async () => {
+    const llamadas = servidor();
+    await montar();
+    expect(disposicion()).toBe("ACOGE");
+    elegir("Confirmar");
+    expect(disposicion()).toBe("DESESTIMA");
+    await waitFor(() => expect(ultimaVista(llamadas)?.por_reparo).toEqual([{ reparo_id: "R1", disposicion: "DESESTIMA", nota: "" }]));
+    elegir("Revocar");
+    expect(disposicion()).toBe("ACOGE");
+  });
+
+  it("lo que el juez elige a mano no lo cambia el resultado", async () => {
+    servidor();
+    await montar();
+    elegir("Confirmar");
+    fireEvent.change(screen.getByLabelText("Disposición del reparo R1"), { target: { value: "ACOGE_PARCIAL" } });
+    elegir("Revocar");
+    expect(disposicion()).toBe("ACOGE_PARCIAL");
+    elegir("Confirmar");
+    expect(disposicion()).toBe("ACOGE_PARCIAL");
   });
 });
 

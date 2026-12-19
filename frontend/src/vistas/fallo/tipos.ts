@@ -1,4 +1,5 @@
-import type { CasoResumen, EstadoCasoApi } from "../../api/contrato";
+import type { CasoResumen, EstadoCasoApi, ProveedorCaso } from "../../api/contrato";
+import type { ReglasSinCumplir } from "../reglas";
 
 export type Alertas = Record<string, string[]> | string[] | null | undefined;
 
@@ -26,10 +27,12 @@ export interface EstadoCaso {
     decision?: { accion?: string } | null;
     citas?: CitaEstado[];
     alertas?: Alertas;
+    reglas_sin_cumplir?: ReglasSinCumplir;
     metadatos?: MetadatosEstado | null;
   };
   error?: string | null;
   job_activo?: string | null;
+  proveedor_llm?: ProveedorCaso | null;
   /** Salidas o decisión de una redacción anterior sin un hilo que las respalde (o con el hilo dañado). */
   historial_perdido?: boolean;
 }

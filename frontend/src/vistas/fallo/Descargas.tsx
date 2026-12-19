@@ -11,6 +11,8 @@ interface Props {
   grupos: GrupoSalidas[];
   avisos: AvisosFallo;
   estado: EstadoCaso | null;
+  /** El fallo se generó con reglas de calidad sin cumplir: el chip no lo da por listo. */
+  requiereRevision?: boolean;
   onActualizar?: () => void;
 }
 
@@ -26,8 +28,11 @@ const ETIQUETA_ESTADO: Record<EstadoCaso["estado"], string> = {
 
 const figuraTerminado = (estado: EstadoCaso | null): boolean => !estado || (estado.estado === "terminado" && !estado.job_activo);
 
-function estadoChip(estado: EstadoCaso | null, hayFallo: boolean): { tono: TonoChip; texto: string } {
-  if (!estado || figuraTerminado(estado)) return hayFallo ? { tono: "ok", texto: "Fallo generado" } : { tono: "mal", texto: "Falta el archivo del fallo" };
+function estadoChip(estado: EstadoCaso | null, hayFallo: boolean, requiereRevision: boolean): { tono: TonoChip; texto: string } {
+  if (!estado || figuraTerminado(estado)) {
+    if (!hayFallo) return { tono: "mal", texto: "Falta el archivo del fallo" };
+    return requiereRevision ? { tono: "alerta", texto: "Requiere revisión" } : { tono: "ok", texto: "Fallo generado" };
+  }
   if (estado.job_activo) return { tono: "info", texto: "Proceso en curso" };
   return { tono: estado.estado === "error" ? "mal" : "alerta", texto: ETIQUETA_ESTADO[estado.estado] };
 }
@@ -37,8 +42,8 @@ interface FalloDescarga {
   sesion: boolean;
 }
 
-export function Descargas({ caso, principal, grupos, avisos, estado, onActualizar }: Props) {
-  const chip = estadoChip(estado, principal !== null);
+export function Descargas({ caso, principal, grupos, avisos, estado, requiereRevision = false, onActualizar }: Props) {
+  const chip = estadoChip(estado, principal !== null, requiereRevision);
   const [fallida, setFallida] = useState<FalloDescarga | null>(null);
   const hayAvisos = avisos.revise.length > 0 || avisos.recuerde.length > 0 || avisos.citasVerificadas > 0;
 

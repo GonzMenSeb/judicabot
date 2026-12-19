@@ -3,7 +3,6 @@ from __future__ import annotations
 import functools
 import importlib
 import ipaddress
-import json
 import logging
 import os
 import re
@@ -45,7 +44,7 @@ DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 JOBS: dict[str, dict[str, Any]] = {}
 _LOCK = threading.Lock()
 # Comandos que ejecutan el grafo: mientras uno corre, ``hilo.sqlite`` solo tiene checkpoints intermedios.
-CMDS_GRAFO = frozenset({"iniciar", "continuar", "decidir"})
+CMDS_GRAFO = frozenset({"iniciar", "continuar", "decidir", "rehacer_caso"})
 _JOB_ACTUAL: ContextVar[str | None] = ContextVar("job_actual", default=None)
 
 def _calentar_resumenes() -> None:
@@ -85,7 +84,7 @@ app.add_middleware(hosts.HostsPermitidos, permitidos=ALLOWED_HOSTS)
 
 
 class RunBody(BaseModel):
-    cmd: Literal["nuevo", "iniciar", "decidir", "continuar"]
+    cmd: Literal["nuevo", "iniciar", "decidir", "continuar", "rehacer_caso"]
     decision: dict[str, Any] | None = Field(
         default=None,
         description="Para decidir o pedir correcciones. Envíe previo_sha256 del borrador revisado y, al decidir "
@@ -318,6 +317,8 @@ def _comando(
         return api.iniciar(caso_dir, descartar=True) if descartar else api.iniciar(caso_dir)
     if cmd == "continuar":
         return api.continuar(caso_dir, forzar)
+    if cmd == "rehacer_caso":
+        return api.rehacer_caso_concreto(caso_dir)
     return api.decidir(caso_dir, decision)
 
 
@@ -495,10 +496,7 @@ def guardar_jev_key(body: ApiKeyBody) -> dict[str, bool]:
 
 @app.get("/api/casos/{caso_id}/config")
 def leer_config(caso_id: str) -> dict[str, Any]:
-    try:
-        return cfgmod.cargar(_dir_caso(caso_id), entorno=False).model_dump()
-    except (ValidationError, json.JSONDecodeError) as exc:
-        raise HTTPException(422, f"config.json no es válido: {exc}") from exc
+    return cfgmod.cargar(_dir_caso(caso_id), entorno=False).model_dump()
 
 
 @app.put("/api/casos/{caso_id}/config")
@@ -691,6 +689,12 @@ def omitir_jev(job_id: str) -> dict[str, bool]:
     return {"omitida": True}
 
 
+FALLO_REVISION = (
+    "No se pudo guardar la revisión por un error del servidor; lo guardado puede haber quedado incompleto. "
+    "Intente de nuevo y compruebe los datos que muestra la pantalla; si persiste, avise a quien administra la herramienta."
+)
+
+
 @app.put("/api/casos/{caso_id}/revision")
 def revisar(caso_id: str, body: RevisionBody) -> dict[str, Any]:
     caso_dir = _dir_caso(caso_id)
@@ -709,6 +713,8 @@ def revisar(caso_id: str, body: RevisionBody) -> dict[str, Any]:
         mensaje = resultado.get("error") or "No se pudo guardar la revisión."
         if errores := resultado.get("errores"):
             raise HTTPException(422, {"mensaje": mensaje, "errores": errores})
+        if codigo := resultado.get("codigo_http"):
+            raise HTTPException(codigo, mensaje if codigo != 500 else FALLO_REVISION)
         raise HTTPException(409 if con_hilo else 422, mensaje)
     return resultado
 
@@ -788,6 +794,12 @@ def _respuesta_spa(ruta: str) -> FileResponse | None:
     if existe:
         return FileResponse(archivo)
     return None if Path(ruta).suffix else FileResponse(shell)
+
+
+@app.exception_handler(cfgmod.ConfigInvalida)
+async def config_invalida(request: Request, exc: cfgmod.ConfigInvalida) -> Response:
+    log.error("%s %s: %s", request.method, request.url.path, exc)
+    return JSONResponse({"detail": str(exc)}, status_code=422)
 
 
 @app.exception_handler(OSError)

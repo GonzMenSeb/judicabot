@@ -1546,6 +1546,10 @@ export interface components {
             modelos: string[];
             /** Modelos Gemini */
             modelos_gemini: string[];
+            /** Origen */
+            origen: {
+                [key: string]: components["schemas"]["IAOrigen"];
+            };
             /**
              * Proveedor
              * @enum {string}
@@ -1578,6 +1582,16 @@ export interface components {
             modo: "apagado" | "sombra" | "relleno";
             /** Umbral */
             umbral: number;
+        };
+        /** IAOrigen */
+        IAOrigen: {
+            /**
+             * Fuente
+             * @enum {string}
+             */
+            fuente: "guardado" | "entorno" | "defecto";
+            /** Variable */
+            variable: string | null;
         };
         /** JevPreferencias */
         JevPreferencias: {
@@ -1746,7 +1760,7 @@ export interface components {
              * Cmd
              * @enum {string}
              */
-            cmd: "nuevo" | "iniciar" | "decidir" | "continuar";
+            cmd: "nuevo" | "iniciar" | "decidir" | "continuar" | "rehacer_caso";
             /**
              * Confirmar Sin Texto
              * @description Al iniciar, doc_id de las piezas obligatorias que se acepta no poder leer.

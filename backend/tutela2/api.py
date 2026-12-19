@@ -145,6 +145,7 @@ def _resumen(valores: dict) -> dict:
         "decision": decisiones[-1] if decisiones else None,
         "alertas": valores.get("alertas") or {},
         "errores": valores.get("errores") or [],
+        "reglas_sin_cumplir": graph.reglas_sin_cumplir(valores.get("alertas")),
         "bitacora": valores.get("bitacora") or [],
         "salidas": valores.get("salidas") or {},
     }
@@ -322,6 +323,8 @@ def _fallo(caso_dir: Path, e: Exception) -> dict:
         log.error("Falló la operación sobre %s: %s", caso_dir.name, del_disco)
     elif isinstance(e, ArchivoIlegible):
         log.error("Falló la operación sobre %s: %s (%s)", caso_dir.name, e, e.__cause__)
+    elif isinstance(e, cfgmod.ConfigInvalida):
+        log.error("Falló la operación sobre %s: %s", caso_dir.name, e)
     else:
         log.exception("Falló la operación sobre %s", caso_dir.name)
     if _hilo_ilegible(e):
@@ -362,6 +365,16 @@ def _respuesta_revision(caso_dir: Path, ing: Ingesta, cfg: Config) -> dict:
     plan = contexto_documentos.apertura(ing, cfg.max_chars_documento)
     resumen["avisos_contexto"] = [r.aviso(previo=True) for r in plan.recortes]
     return _respuesta(estado, caso_dir, resumen=resumen)
+
+
+def _revision_con_config(caso_dir: Path, ing: Ingesta) -> dict:
+    """Los documentos por revisar aunque el config.json no se pueda usar: la pantalla avisa antes de iniciar y no oculta lo ya leído."""
+    try:
+        return _respuesta_revision(caso_dir, ing, cfgmod.cargar(caso_dir))
+    except cfgmod.ConfigInvalida as e:
+        respuesta = _respuesta_revision(caso_dir, ing, Config())
+        respuesta.update(ok=False, error=str(e))
+        return respuesta
 
 
 def _generar_previos(caso_dir: Path, ing: Ingesta, cfg: Config, efectivo: DatosAuto, guardar_auto: DatosAuto | None = None) -> None:
@@ -523,7 +536,11 @@ def revisar(caso_dir: str | Path, roles: dict[str, str] | None = None, auto: dic
             almacenamiento.escribir_atomico(caso_dir / "caso.json", ing.model_dump_json(indent=2))
         return _respuesta_revision(caso_dir, ing, cfg)
     except Exception as e:
-        return _fallo(caso_dir, e)
+        respuesta = _fallo(caso_dir, e)
+        if not isinstance(e, ArchivoIlegible) and not respuesta.get("historial_perdido"):
+            # Un fallo inesperado no es «el caso ya se inició»: la ruta lo distingue por este código y no lo responde como 409.
+            respuesta["codigo_http"] = almacenamiento.codigo_http(e) or 500
+        return respuesta
 
 
 @resumen_caso.tras_transicion
@@ -595,10 +612,7 @@ def estado(caso_dir: str | Path) -> dict:
             if descarte.hilo_con_datos(caso_dir):
                 raise hilos.HistorialNoReconocido()
         ing = _cargar_ingesta(caso_dir)
-        respuesta = (
-            _respuesta("sin_iniciar", caso_dir)
-            if ing is None else _respuesta_revision(caso_dir, ing, cfgmod.cargar(caso_dir))
-        )
+        respuesta = _respuesta("sin_iniciar", caso_dir) if ing is None else _revision_con_config(caso_dir, ing)
         # Salidas o decisión sin un hilo que las respalde: el historial se perdió y «Iniciar redacción» las descartaría.
         perdido = descarte.trabajo_huerfano(caso_dir)
         if perdido:
@@ -845,7 +859,43 @@ def continuar(caso_dir: str | Path, forzar: bool = False) -> dict:
                     return respuesta
             if actual == "error":
                 g.invoke(None, hilo, durability="sync")
-            return _leer_estado(g, hilo, cfg, caso_dir, regenerar_previo=actual == "error")
+            sin_previo = actual == "esperando_decision" and not (salidas.trabajo(caso_dir) / "previo.docx").is_file()
+            return _leer_estado(g, hilo, cfg, caso_dir, regenerar_previo=actual == "error" or sin_previo)
+    except Exception as e:
+        return _fallo(caso_dir, e)
+
+
+@resumen_caso.tras_transicion
+def rehacer_caso_concreto(caso_dir: str | Path) -> dict:
+    """Vuelve a redactar el caso concreto de un fallo que se generó con reglas de calidad sin cumplir.
+
+    Es una acción pedida por quien revisa: envía otra vez el expediente al proveedor de IA (con el caso concreto anterior y las
+    reglas que no se cumplieron), repite el ciclo de validación completo y vuelve a generar los documentos finales. No se llama
+    nunca por sí sola.
+    """
+    caso_dir = Path(caso_dir).resolve()
+    try:
+        if not (caso_dir / "hilo.sqlite").exists():
+            return _respuesta("sin_iniciar", caso_dir, ok=False, error="El caso no tiene un hilo; use nuevo.")
+        cfg = cfgmod.cargar(caso_dir)
+        with _grafo(caso_dir, cfg, llm.cliente_para(cfg)) as (g, hilo):
+            snap = g.get_state(hilo)
+            actual, _, _ = _clasificar(snap)
+            if actual != "terminado":
+                return _respuesta(
+                    actual, caso_dir, ok=False, error=f"Solo se puede rehacer el caso concreto de un fallo ya generado (estado: {actual})."
+                )
+            valores = dict(snap.values)
+            if not graph.reglas_sin_cumplir(valores.get("alertas")).get("caso_concreto"):
+                return _respuesta(
+                    actual, caso_dir, ok=False, error="El caso concreto no tiene reglas de calidad sin cumplir: no hay nada que rehacer."
+                )
+            intentos = {**(valores.get("intentos") or {}), "caso_concreto": 0}
+            g.update_state(
+                hilo, {"intentos": intentos, "errores": [], "rehacer_pedido": "rehacer_caso_concreto"}, as_node="decision"
+            )
+            g.invoke(None, hilo, durability="sync")
+            return _leer_estado(g, hilo, cfg, caso_dir)
     except Exception as e:
         return _fallo(caso_dir, e)
 

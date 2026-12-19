@@ -1,3 +1,4 @@
+import type { ComponentChildren } from "preact";
 import { Boton } from "../../ui";
 import type { EstadoApi } from "./tipos";
 
@@ -13,11 +14,13 @@ export interface PropsBarra {
   iniciando: boolean;
   onGuardar: () => void;
   onIniciar: () => void;
+  /** El resultado de lo último que se pidió aquí (un error al guardar o iniciar): junto a los botones, siempre a la vista. */
+  aviso?: ComponentChildren;
 }
 
 const destino = (caso: string, etapa: string) => `#/segunda/${encodeURIComponent(caso)}/${etapa}`;
 
-export function Barra({ caso, estado, enCurso, resumenCambios, autoIlegible, autoEditable, modelo, guardando, iniciando, onGuardar, onIniciar }: PropsBarra) {
+export function Barra({ caso, estado, enCurso, resumenCambios, autoIlegible, autoEditable, modelo, guardando, iniciando, onGuardar, onIniciar, aviso }: PropsBarra) {
   let texto: string;
   let accion;
   if (enCurso) {
@@ -72,9 +75,10 @@ export function Barra({ caso, estado, enCurso, resumenCambios, autoIlegible, aut
   }
   return (
     <div class="docs-accion">
-      <div>
+      {aviso && <div class="docs-accion-aviso">{aviso}</div>}
+      <div class="docs-accion-fila">
         <span class="docs-relleno">
-          {resumenCambios && !enCurso && (estado === "revision" || estado === "incompleto") && <b>{resumenCambios} </b>}
+          {resumenCambios && !enCurso && <b>{resumenCambios} </b>}
           {texto}
         </span>
         {accion}

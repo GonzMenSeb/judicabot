@@ -4,12 +4,27 @@ import type { JobInicio, Proveedor, ProveedorCaso, RunCuerpo } from "../../api/c
 import { cargarEstadoServidor, casoActual, estadoServidor, jobActual, mostrarToast, proveedorSinClave } from "../../estado";
 import { Aviso, Boton, Dialogo } from "../../ui";
 import { DialogoClave } from "../documentos/DialogoClave";
+import { gruposDeReglas, resumenReglas } from "../reglas";
 import type { EstadoCaso } from "./tipos";
 
 export const baseCaso = (caso: string) => `#/segunda/${encodeURIComponent(caso)}`;
 
-export function AccionFinal({ caso, estado }: { caso: string; estado: EstadoCaso["estado"] }) {
+export function AccionFinal({ caso, estado, reglas }: { caso: string; estado: EstadoCaso["estado"]; reglas?: unknown }) {
+  const grupos = gruposDeReglas(reglas);
   if (estado === "esperando_decision") {
+    if (grupos.length > 0) {
+      return (
+        <div class="tz-fin tz-fin-revision" role="status">
+          <div class="tz-fin-texto">
+            <b>El borrador está listo, pero requiere revisión. Faltan sus decisiones.</b>
+            <span>{resumenReglas(grupos)} Revise lo señalado en el borrador y pida correcciones si hace falta antes de decidir.</span>
+          </div>
+          <Boton variante="sello" grande href={`${baseCaso(caso)}/borrador`}>
+            Ver el borrador
+          </Boton>
+        </div>
+      );
+    }
     return (
       <div class="tz-fin" role="status">
         <b>El borrador está listo. Faltan sus decisiones.</b>
@@ -20,6 +35,19 @@ export function AccionFinal({ caso, estado }: { caso: string; estado: EstadoCaso
     );
   }
   if (estado === "terminado") {
+    if (grupos.length > 0) {
+      return (
+        <div class="tz-fin tz-fin-revision" role="status">
+          <div class="tz-fin-texto">
+            <b>El fallo se generó, pero requiere revisión.</b>
+            <span>{resumenReglas(grupos)} Revise lo señalado en el fallo antes de firmar.</span>
+          </div>
+          <Boton variante="primario" grande href={`${baseCaso(caso)}/fallo`}>
+            Ver el fallo y la revisión
+          </Boton>
+        </div>
+      );
+    }
     return (
       <div class="tz-fin" role="status">
         <b>El fallo y los documentos están listos.</b>

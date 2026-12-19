@@ -60,13 +60,40 @@ describe("Dialogo", () => {
     expect(document.activeElement).toBe(cancelar);
   });
 
-  it("cierra al pulsar el fondo pero no el contenido", () => {
+  it("cierra al pulsar y soltar sobre el fondo pero no el contenido", () => {
     const alCerrar = vi.fn();
     render(<Montaje abierto onCerrar={alCerrar} />);
     fireEvent.click(screen.getByLabelText("Clave"));
     expect(alCerrar).not.toHaveBeenCalled();
+    fireEvent.mouseDown(dialogo());
+    fireEvent.mouseUp(dialogo());
     fireEvent.click(dialogo());
     expect(alCerrar).toHaveBeenCalledOnce();
+  });
+
+  it("un arrastre que empieza en el contenido y se suelta sobre el fondo no cierra (así no se pierde lo escrito al seleccionar texto)", () => {
+    const alCerrar = vi.fn();
+    render(<Montaje abierto onCerrar={alCerrar} />);
+    const campo = screen.getByLabelText("Clave");
+    fireEvent.mouseDown(campo);
+    fireEvent.mouseUp(dialogo());
+    fireEvent.click(dialogo());
+    expect(alCerrar).not.toHaveBeenCalled();
+    fireEvent.mouseDown(dialogo());
+    fireEvent.mouseUp(dialogo());
+    fireEvent.click(dialogo());
+    expect(alCerrar).toHaveBeenCalledOnce();
+  });
+
+  it("una pulsación que empieza en el fondo y se suelta dentro del cuadro tampoco cierra, y el gesto no se arrastra al siguiente clic", () => {
+    const alCerrar = vi.fn();
+    render(<Montaje abierto onCerrar={alCerrar} />);
+    fireEvent.mouseDown(dialogo());
+    fireEvent.mouseUp(screen.getByLabelText("Clave"));
+    fireEvent.click(dialogo());
+    expect(alCerrar).not.toHaveBeenCalled();
+    fireEvent.click(dialogo());
+    expect(alCerrar).not.toHaveBeenCalled();
   });
 
   it("devuelve el foco al elemento previo al cerrarse", () => {

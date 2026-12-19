@@ -2179,6 +2179,13 @@
             "title": "Modelos Gemini",
             "type": "array"
           },
+          "origen": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/IAOrigen"
+            },
+            "title": "Origen",
+            "type": "object"
+          },
           "proveedor": {
             "enum": [
               "anthropic",
@@ -2218,7 +2225,8 @@
           "jev",
           "effort",
           "max_tokens",
-          "max_retries"
+          "max_retries",
+          "origen"
         ],
         "title": "IAEstado",
         "type": "object"
@@ -2273,6 +2281,36 @@
           "umbral"
         ],
         "title": "IAJev",
+        "type": "object"
+      },
+      "IAOrigen": {
+        "properties": {
+          "fuente": {
+            "enum": [
+              "guardado",
+              "entorno",
+              "defecto"
+            ],
+            "title": "Fuente",
+            "type": "string"
+          },
+          "variable": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variable"
+          }
+        },
+        "required": [
+          "fuente",
+          "variable"
+        ],
+        "title": "IAOrigen",
         "type": "object"
       },
       "JevPreferencias": {
@@ -2820,7 +2858,8 @@
               "nuevo",
               "iniciar",
               "decidir",
-              "continuar"
+              "continuar",
+              "rehacer_caso"
             ],
             "title": "Cmd",
             "type": "string"

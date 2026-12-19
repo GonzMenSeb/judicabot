@@ -279,7 +279,7 @@ describe("nuevo caso", () => {
     elegirArchivos(container, ["T/a.pdf", "T/b.pdf"]);
     fireEvent.click(await screen.findByRole("button", { name: "Crear caso y revisar documentos" }));
     await waitFor(() => expect(XhrFalso.ultimo).not.toBeNull());
-    act(() => XhrFalso.ultimo!.responder(422, { detail: [{ msg: "Nombre demasiado largo" }] }));
+    act(() => XhrFalso.ultimo!.responder(422, { detail: { mensaje: "Nombre demasiado largo" } }));
     expect((await screen.findByRole("alert")).textContent).toBe("Nombre demasiado largo");
     expect(screen.getByRole("heading", { name: "Carpeta lista" })).toBeTruthy();
     expect((screen.getByRole("button", { name: "Crear caso y revisar documentos" }) as HTMLButtonElement).disabled).toBe(false);

@@ -26,7 +26,7 @@ test("una decisión en otra pestaña no se aplica a un borrador rehecho", async 
   await expect(page).toHaveURL(new RegExp(`/decision\\?previo=${v1}$`));
   await page.getByText("Confirmar", { exact: true }).click();
   await eje(page).fill("Se confirma por las razones que se comprobaron en el expediente sintético.");
-  await page.getByLabel("Disposición del reparo R1").selectOption("DESESTIMA");
+  await page.getByLabel("Disposición del reparo R1").selectOption("REFORMULA");
 
   const otra = await context.newPage();
   await otra.goto(`${base}/borrador`);
@@ -67,7 +67,7 @@ test("una decisión en otra pestaña no se aplica a un borrador rehecho", async 
   await page.getByRole("link", { name: "Pasar a la decisión" }).click();
   await expect(page).toHaveURL(new RegExp(`/decision\\?previo=${v2}$`));
   await expect(eje(page)).toHaveValue(/expediente sintético/);
-  await expect(page.getByLabel("Disposición del reparo R1")).toHaveValue("ACOGE");
+  await expect(page.getByLabel("Disposición del reparo R1")).toHaveValue("DESESTIMA");
   await expect(page.getByText(/Se conservó lo que escribió/)).toBeVisible();
   expect(readFileSync(archivoDecision, "utf-8")).toBe(antes);
   await enviar(page).click();

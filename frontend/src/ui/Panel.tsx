@@ -3,7 +3,7 @@ import { useEffect, useId, useRef } from "preact/hooks";
 import { sesionVencida } from "../api/sesion";
 import { AvisoSesion } from "./AvisoSesion";
 import { cx } from "./clases";
-import { modalActivo, useModal } from "./modal";
+import { modalActivo, useCierreEnFondo, useModal } from "./modal";
 import { Toasts } from "./Toasts";
 
 export interface ItemPanel {
@@ -29,9 +29,9 @@ const enMinuscula = (texto: string) => texto.charAt(0).toLowerCase() + texto.sli
 export function Panel({ abierto, titulo, items, encabezado, onCerrar, retorno, class: clase, children }: PropsPanel) {
   const ref = useRef<HTMLDialogElement>(null);
   const contenido = useRef<HTMLDivElement>(null);
-  const desdeFondo = useRef(false);
   const idTitulo = useId();
   useModal(ref, abierto, onCerrar, retorno);
+  const fondo = useCierreEnFondo(onCerrar);
   const aviso = sesionVencida.value && modalActivo.value === ref.current;
 
   useEffect(() => {
@@ -48,13 +48,7 @@ export function Panel({ abierto, titulo, items, encabezado, onCerrar, retorno, c
       class={cx("panel", clase)}
       aria-labelledby={idTitulo}
       tabIndex={-1}
-      onMouseDown={(e) => {
-        desdeFondo.current = e.target === e.currentTarget;
-      }}
-      onClick={(e) => {
-        if (desdeFondo.current && e.target === e.currentTarget) onCerrar();
-        desdeFondo.current = false;
-      }}
+      {...fondo}
     >
       {abierto && (
         <div class={cx("panel-caja", aviso && "panel-con-aviso")}>

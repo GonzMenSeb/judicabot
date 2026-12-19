@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ErrorApi, MENSAJE_RED } from "../../api/cliente";
+import { ErrorApi, MENSAJE_NO_DISPONIBLE, MENSAJE_RED, MENSAJE_RESPUESTA } from "../../api/cliente";
 import type { PreferenciasIa } from "../../api/contrato";
 import { aCuerpo, aFormulario, avisoTokens, enteroConMiles, igual, leerErrorServidor, nivelAjustado, validar } from "./formulario";
 
@@ -18,25 +18,36 @@ const prefs: PreferenciasIa = {
   effort: "high",
   max_tokens: 64000,
   max_retries: 1,
+  origen: {},
 };
 
 describe("formulario", () => {
-  it("convierte ida y vuelta sin perder el umbral", () => {
+  it("convierte ida y vuelta sin perder el umbral y no envía nada que el usuario no tocó", () => {
     const f = aFormulario(prefs);
     expect(f.umbral).toBe(87);
-    expect(aCuerpo(f, prefs)).toEqual({
-      modelo: "claude-sonnet-5-5",
-      effort: "high",
-      gemini: { modelo: "gemini-4-hydrogen", razonamiento: "xhigh" },
-      jev: { modo: "sombra", umbral: 0.87 },
-      max_tokens: 64000,
-      max_retries: 1,
-    });
+    expect(aCuerpo(f, prefs)).toEqual({});
+    expect(aCuerpo({ ...f, umbral: 90 }, prefs)).toEqual({ jev: { umbral: 0.9 } });
     expect(igual(f, aFormulario(prefs))).toBe(true);
     expect(igual({ ...f, maxTokens: " 64000 " }, f)).toBe(true);
     expect(igual({ ...f, maxRetries: "2" }, f)).toBe(false);
     expect(igual({ ...f, proveedor: "gemini" }, f)).toBe(false);
     expect(igual({ ...f, razonamiento: "low" }, f)).toBe(false);
+  });
+
+  it("envía solo lo que cambió, para que guardar un ajuste no congele en disco lo que fija el servidor", () => {
+    const f = aFormulario(prefs);
+    expect(aCuerpo({ ...f, maxRetries: "2" }, prefs)).toEqual({ max_retries: 2 });
+    expect(aCuerpo({ ...f, maxTokens: "32.000" }, prefs)).toEqual({ max_tokens: 32000 });
+    expect(aCuerpo({ ...f, modo: "relleno" }, prefs)).toEqual({ jev: { modo: "relleno" } });
+    expect(aCuerpo({ ...f, modelo: "claude-opus-5-5" }, prefs)).toEqual({ modelo: "claude-opus-5-5" });
+    expect(aCuerpo({ ...f, effort: "max" }, prefs)).toEqual({ effort: "max" });
+    expect(aCuerpo({ ...f, modo: "relleno", umbral: 50, maxRetries: "0" }, prefs)).toEqual({ jev: { modo: "relleno", umbral: 0.5 }, max_retries: 0 });
+  });
+
+  it("envía el modelo de Gemini y su nivel juntos, porque el servidor valida el nivel contra el modelo", () => {
+    const f = aFormulario(prefs);
+    expect(aCuerpo({ ...f, razonamiento: "low" }, prefs)).toEqual({ gemini: { modelo: "gemini-4-hydrogen", razonamiento: "low" } });
+    expect(aCuerpo({ ...f, modeloGemini: "gemini-4-argon", razonamiento: "high" }, prefs)).toEqual({ gemini: { modelo: "gemini-4-argon", razonamiento: "high" } });
   });
 
   it("entiende el punto de miles del máximo de tokens, que es el formato que muestra la ayuda", () => {
@@ -73,16 +84,34 @@ describe("formulario", () => {
   });
 
   it("solo envía las opciones del proveedor que tiene clave y modelos", () => {
-    const f = aFormulario(prefs);
+    const f = {
+      ...aFormulario(prefs),
+      modelo: "claude-opus-5-5",
+      effort: "max" as const,
+      modeloGemini: "gemini-4-argon",
+      razonamiento: "low" as const,
+      modo: "relleno" as const,
+      umbral: 50,
+      maxTokens: "32000",
+      maxRetries: "2",
+    };
+    expect(aCuerpo(f, prefs)).toEqual({
+      modelo: "claude-opus-5-5",
+      effort: "max",
+      gemini: { modelo: "gemini-4-argon", razonamiento: "low" },
+      jev: { modo: "relleno", umbral: 0.5 },
+      max_tokens: 32000,
+      max_retries: 2,
+    });
     expect(aCuerpo(f, { ...prefs, gemini_key: false })).not.toHaveProperty("gemini");
     const sinAnthropic = aCuerpo(f, { ...prefs, api_key: false });
     expect(sinAnthropic).not.toHaveProperty("modelo");
     expect(sinAnthropic).not.toHaveProperty("effort");
     expect(aCuerpo(f, { ...prefs, modelos_gemini: [] })).not.toHaveProperty("gemini");
     expect(aCuerpo(f, { ...prefs, api_key: false, gemini_key: false })).toEqual({
-      jev: { modo: "sombra", umbral: 0.87 },
-      max_tokens: 64000,
-      max_retries: 1,
+      jev: { modo: "relleno", umbral: 0.5 },
+      max_tokens: 32000,
+      max_retries: 2,
     });
   });
 
@@ -136,7 +165,8 @@ describe("formulario", () => {
     expect(gemini.campos).toEqual({ razonamiento: "Con gemini-4-argon debe ser uno de: low, medium o high.", proveedor: "No." });
     expect(leerErrorServidor(new ErrorApi(422, { errores: [{ campo: "gemini.modelo", mensaje: "m." }] }, "Error 422"), "x").campos).toEqual({ gemini_modelo: "M." });
     expect(leerErrorServidor(new ErrorApi(422, "Clave inválida.", "Clave inválida."), "x").generales).toEqual(["Clave inválida."]);
-    expect(leerErrorServidor(new ErrorApi(502, null, "Error 502"), "x").generales[0]).toMatch(/servidor/);
+    expect(leerErrorServidor(new ErrorApi(502, null, "Error 502"), "x").generales).toEqual([MENSAJE_NO_DISPONIBLE]);
+    expect(leerErrorServidor(new ErrorApi(200, null, MENSAJE_RESPUESTA), "No se pudo conectar.").generales).toEqual([MENSAJE_RESPUESTA]);
     expect(leerErrorServidor(new ErrorApi(400, null, "Error 400"), "No se pudo.").generales).toEqual(["No se pudo."]);
     expect(leerErrorServidor(new TypeError("Failed to fetch"), "Sin conexión.").generales).toEqual(["Sin conexión."]);
     expect(leerErrorServidor(new ErrorApi(0, null, MENSAJE_RED), "x").generales).toEqual([MENSAJE_RED]);

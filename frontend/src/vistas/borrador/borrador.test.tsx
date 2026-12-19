@@ -189,7 +189,7 @@ describe("Borrador con datos", () => {
     simularRed();
     await abrir();
     const lateral = within(panel());
-    expect(resumenPanel()).toBe("Lleva 0 de 7 revisados. Nada de esto bloquea la decisión.");
+    expect(resumenPanel()).toBe("Lleva 0 de 7 revisados. Nada de esto impide decidir, pero lo de «Corregir antes de firmar» debe resolverse antes de firmar.");
     expect(lateral.getByRole("progressbar", { name: "Puntos revisados" }).getAttribute("aria-valuemax")).toBe("7");
     const grupo = (nombre: string) => lateral.getByRole("heading", { name: nombre }).parentElement as HTMLElement;
     expect(grupo("Corregir antes de firmar").textContent).toContain("1 de 1");
@@ -393,7 +393,7 @@ describe("Borrador con fallos", () => {
     simularRed({ estado: 500 });
     await abrir();
     expect(within(panel()).getByText("No se pudieron leer las alertas del caso; se muestran solo las citas.")).toBeTruthy();
-    expect(resumenPanel()).toBe("Lleva 0 de 2 revisados. Nada de esto bloquea la decisión.");
+    expect(resumenPanel()).toBe("Lleva 0 de 2 revisados. Nada de esto impide decidir, pero lo de «Corregir antes de firmar» debe resolverse antes de firmar.");
     expect(within(panel()).queryByText("Sentido del fallo de primera instancia")).toBeNull();
     expect((screen.getByRole("button", { name: "Pedir correcciones" }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText("No se pudo comprobar el estado del caso.")).toBeTruthy();
@@ -418,7 +418,7 @@ describe("Revisión y panel", () => {
     simularRed();
     await abrir();
     expect(screen.getByText("Quedan 7 puntos por revisar")).toBeTruthy();
-    expect(screen.getByText("Lleva 0 de 7. No bloquean la decisión.")).toBeTruthy();
+    expect(screen.getByText("Lleva 0 de 7. No impiden decidir, pero 1 punto debe corregirse antes de firmar.")).toBeTruthy();
     const marca = marcaRevisado("Sentencia T-999 de 2019");
     expect(marca.getAttribute("aria-pressed")).toBe("false");
     fireEvent.click(marca);
@@ -887,10 +887,10 @@ describe("Apoderados en el borrador", () => {
     simularRed({ apoderados });
     await abrir();
     expect(await screen.findByText("Quedan 8 puntos por revisar")).toBeTruthy();
-    expect(screen.getByText("Lleva 1 de 9. No bloquean la decisión.")).toBeTruthy();
+    expect(screen.getByText("Lleva 1 de 9. No impiden decidir, pero 1 punto debe corregirse antes de firmar.")).toBeTruthy();
     expect(screen.getByRole("button", { name: /^Revisión/ }).textContent).toContain("8");
     expect(screen.getByRole("link", { name: "Pasar a la decisión" })).toBeTruthy();
-    expect(resumenPanel()).toBe("Lleva 0 de 7 revisados. Nada de esto bloquea la decisión.");
+    expect(resumenPanel()).toBe("Lleva 0 de 7 revisados. Nada de esto impide decidir, pero lo de «Corregir antes de firmar» debe resolverse antes de firmar.");
     fireEvent.click(pestanaApoderados());
     expect(marcaRevisado("CARLOS EDUARDO PINEDA RUIZ").getAttribute("aria-pressed")).toBe("true");
     expect(resumenPanel()).toBe("3 apoderados · 1 verificado · 1 por revisar · 1 no verificado");
@@ -1436,6 +1436,67 @@ describe("Pedir correcciones", () => {
     expect(await screen.findByText("Escriba la instrucción: sin ella el modelo no sabe qué corregir.")).toBeTruthy();
     expect(screen.getByText("Elija qué parte rehacer.")).toBeTruthy();
     expect(llamadas.some((l) => l.metodo === "POST")).toBe(false);
+  });
+
+  describe("lo escrito no se pierde por un cierre accidental", () => {
+    const escribir = () => {
+      fireEvent.click(screen.getByRole("radio", { name: /Rehacer las consideraciones/ }));
+      fireEvent.input(screen.getByLabelText("Qué debe corregir"), { target: { value: "El a quo declaró improcedente la acción; no la negó." } });
+    };
+    const volverAAbrir = async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Pedir correcciones" }));
+      await screen.findByRole("heading", { name: "Pedir correcciones al borrador" });
+    };
+    const campo = () => screen.getByLabelText("Qué debe corregir") as HTMLTextAreaElement;
+    const dialogo = () => screen.getByRole("dialog", { name: "Pedir correcciones al borrador" });
+
+    it("un arrastre que empieza en el cuadro de texto y se suelta sobre el fondo no cierra el diálogo", async () => {
+      simularRed();
+      await abrirDialogo();
+      escribir();
+      fireEvent.mouseDown(campo());
+      fireEvent.mouseUp(dialogo());
+      fireEvent.click(dialogo());
+      expect(screen.getByRole("heading", { name: "Pedir correcciones al borrador" })).toBeTruthy();
+      expect(campo().value).toBe("El a quo declaró improcedente la acción; no la negó.");
+    });
+
+    it.each([
+      ["Escape", () => fireEvent.keyDown(campo(), { key: "Escape" })],
+      [
+        "un clic en el fondo",
+        () => {
+          fireEvent.mouseDown(dialogo());
+          fireEvent.mouseUp(dialogo());
+          fireEvent.click(dialogo());
+        },
+      ],
+      ["Cancelar", () => fireEvent.click(screen.getByRole("button", { name: "Cancelar" }))],
+    ])("al cerrar con %s y volver a abrir, la parte elegida y la instrucción siguen ahí", async (_como, cerrar) => {
+      simularRed();
+      await abrirDialogo();
+      escribir();
+      cerrar();
+      await waitFor(() => expect(screen.queryByRole("heading", { name: "Pedir correcciones al borrador" })).toBeNull());
+      await volverAAbrir();
+      expect(campo().value).toBe("El a quo declaró improcedente la acción; no la negó.");
+      expect((screen.getByRole("radio", { name: /Rehacer las consideraciones/ }) as HTMLInputElement).checked).toBe(true);
+      expect(screen.queryByText("Escriba la instrucción: sin ella el modelo no sabe qué corregir.")).toBeNull();
+    });
+
+    it("lo conservado se envía tal cual al pulsar Rehacer", async () => {
+      const llamadas = simularRed();
+      await abrirDialogo();
+      escribir();
+      fireEvent.keyDown(campo(), { key: "Escape" });
+      await waitFor(() => expect(screen.queryByRole("heading", { name: "Pedir correcciones al borrador" })).toBeNull());
+      await volverAAbrir();
+      fireEvent.click(screen.getByRole("button", { name: "Rehacer" }));
+      await waitFor(() => expect(location.hash).toBe(`#/segunda/${CASO}/proceso`));
+      expect(llamadas.find((l) => l.metodo === "POST")?.cuerpo).toMatchObject({
+        decision: { accion: "rehacer_consideraciones", instruccion: "El a quo declaró improcedente la acción; no la negó." },
+      });
+    });
   });
 
   it("envía rehacer_consideraciones, guarda el job y navega al proceso", async () => {

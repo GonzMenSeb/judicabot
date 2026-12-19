@@ -43,6 +43,7 @@ import {
 } from "./datos";
 import type { PropsDialogoConflictos } from "./DialogoConflictos";
 import type { PropsDialogoCorrecciones } from "./DialogoCorrecciones";
+import { contarPorCorregir } from "../reglas";
 import "./dialogo.css";
 import { Dock } from "./Dock";
 import { Documento } from "./Documento";
@@ -830,6 +831,7 @@ export default function Borrador({ caso }: PropsVista) {
         pendientes={quedan}
         revisados={hechos}
         total={pendientes.length}
+        porCorregir={contarPorCorregir(pendientes, revisados)}
         alertas={estado ? "listo" : estadoFallo ? "fallo" : "cargando"}
         enCurso={enCurso}
         bloqueo={mensajeBloqueo(bloqueantes(datosApoderados))}
