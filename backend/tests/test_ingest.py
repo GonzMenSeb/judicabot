@@ -14,6 +14,7 @@ from pypdf import PdfWriter
 
 from tutela2 import eventos, ingest
 from tutela2.config import Config
+from tutela2.documentos.correos import destinatarios_propuestos
 from tutela2.ingest import (
     ROLES_ESPERADOS,
     ROLES_OBLIGATORIOS,
@@ -2236,6 +2237,11 @@ def test_correo_de_notificacion_con_de_enviado_el_para_asunto(tmp_path):
     ing = ingerir(tmp_path, Config())
     assert por_nombre(ing, "007NotificaFallo.txt").rol == "notificacion"
     assert por_nombre(ing, "006Concede.txt").rol == "auto_concede_impugnacion"
+    assert destinatarios_propuestos(ing) == [
+        "pmpal33med@cendoj.ramajudicial.gov.co",
+        "maria@correo.com",
+        "notificaciones@entidadprueba.ejemplo.test",
+    ]
     assert not alertas_de(ing, "No se encontró el correo con que el juzgado notificó")
     assert not alertas_de(ing, "Hay más de un documento con rol auto_concede_impugnacion")
 
