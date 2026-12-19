@@ -44,7 +44,7 @@ DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 JOBS: dict[str, dict[str, Any]] = {}
 _LOCK = threading.Lock()
 # Comandos que ejecutan el grafo: mientras uno corre, ``hilo.sqlite`` solo tiene checkpoints intermedios.
-CMDS_GRAFO = frozenset({"iniciar", "continuar", "decidir", "rehacer_caso"})
+CMDS_GRAFO = frozenset({"iniciar", "continuar", "decidir", "rehacer_caso", "regenerar_fallo"})
 _JOB_ACTUAL: ContextVar[str | None] = ContextVar("job_actual", default=None)
 
 def _calentar_resumenes() -> None:
@@ -78,13 +78,13 @@ app = FastAPI(title="Tutela 2ª instancia", lifespan=_ciclo_de_vida)
 HOSTS_LOCALES = ("127.0.0.1", "localhost", "::1")
 ALLOWED_HOSTS, ALLOWED_HOSTS_DESCARTADOS = hosts.leer_entorno(os.environ.get("ALLOWED_HOSTS"))
 app.add_middleware(GZipMiddleware, minimum_size=500, exclude_content_types=SIN_GZIP)
-app.middleware("http")(acceso.compuerta)
+app.add_middleware(acceso.Compuerta)
 app.add_middleware(CabecerasEstaticas)
 app.add_middleware(hosts.HostsPermitidos, permitidos=ALLOWED_HOSTS)
 
 
 class RunBody(BaseModel):
-    cmd: Literal["nuevo", "iniciar", "decidir", "continuar", "rehacer_caso"]
+    cmd: Literal["nuevo", "iniciar", "decidir", "continuar", "rehacer_caso", "regenerar_fallo"]
     decision: dict[str, Any] | None = Field(
         default=None,
         description="Para decidir o pedir correcciones. Envíe previo_sha256 del borrador revisado y, al decidir "
@@ -319,6 +319,8 @@ def _comando(
         return api.continuar(caso_dir, forzar)
     if cmd == "rehacer_caso":
         return api.rehacer_caso_concreto(caso_dir)
+    if cmd == "regenerar_fallo":
+        return api.regenerar_fallo(caso_dir)
     return api.decidir(caso_dir, decision)
 
 
@@ -622,7 +624,7 @@ def ejecutar(caso_id: str, body: RunBody) -> dict[str, str]:
             raise HTTPException(404, "Caso no encontrado.")
         if any(j["caso"] == caso_id and j["estado"] == "corriendo" for j in JOBS.values()):
             raise HTTPException(409, "Ya hay una ejecución en curso para este caso.")
-        if body.cmd in ("iniciar", "decidir", "rehacer_caso") and (cambio := _api().cambio_del_caso(caso_dir, body.cmd)):
+        if body.cmd in ("iniciar", "decidir", "rehacer_caso", "regenerar_fallo") and (cambio := _api().cambio_del_caso(caso_dir, body.cmd)):
             raise HTTPException(409, {"codigo": "caso_cambiado", **cambio})
         if not body.descartar and body.cmd in ("nuevo", "iniciar"):
             # En «iniciar» solo cuenta el trabajo sin un hilo que lo respalde: con un hilo sano api.iniciar responde «ya se inició».

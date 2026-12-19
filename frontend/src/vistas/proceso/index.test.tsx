@@ -323,6 +323,23 @@ describe("proceso en vivo", () => {
     expect(within(alerta).queryByRole("link", { name: /^Volver a/ })).toBeNull();
   });
 
+  it("si una regeneración del fallo falla y el caso sigue terminado, lleva al fallo que se conservó y no ofrece «Continuar» ni volver a la decisión", async () => {
+    const motivo = "No se pudo regenerar el fallo: la plantilla no se pudo leer. Se conservaron el fallo y los documentos que ya tenía el caso.";
+    servidor.jobs.j1 = { caso: "c1", cmd: "regenerar_fallo" };
+    servidor.estado = { ok: true, estado: "revision", error: null, job_activo: "j1", resumen: {} };
+    await montar();
+    emitir("evento", evento(1, "documentos", "sistema", "Se vuelve a generar el fallo."));
+    servidor.estado = { ok: true, estado: "terminado", error: null, job_activo: null, resumen: { decision: { accion: "decidir" } } };
+    emitir("fin", { estado: "error", error: motivo });
+    const alerta = await screen.findByRole("alert");
+    expect(within(alerta).getByText("La ejecución se detuvo")).toBeTruthy();
+    expect(alerta.textContent).toContain(motivo);
+    await waitFor(() => expect(within(alerta).getByRole("link", { name: "Ver el fallo" }).getAttribute("href")).toBe("#/segunda/c1/fallo"));
+    expect(within(alerta).queryByRole("button", { name: "Continuar" })).toBeNull();
+    expect(within(alerta).queryByRole("link", { name: "Volver a la decisión" })).toBeNull();
+    expect(servidor.runs).toEqual([]);
+  });
+
   it("si falla una corrección, «Volver» lleva al borrador, que no cambió, y no a la decisión ni a documentos", async () => {
     servidor.jobs.j1 = { caso: "c1", cmd: "decidir" };
     servidor.estado = {

@@ -12,6 +12,7 @@ El servidor de judicabot necesita dos páginas públicas que bloquean su conexi�
 - Solo hace dos consultas públicas: páginas de sentencias bajo `https://www.corteconstitucional.gov.co/relatoria/` y el certificado de vigencia de la tarjeta profesional en `https://vigenciaspublicas.ramajudicial.gov.co/Certificados.aspx`. Rechaza cualquier otra dirección, método o campo, aunque se lo pida el servidor.
 - Para el certificado, el servidor le entrega únicamente el número de cédula del abogado (el que consta en el expediente, o el que corrija a mano quien revisa el borrador), y la extensión lo envía solo a esa página de la Rama Judicial, en un formulario con siete campos fijos: los tres campos ocultos de la propia página, la calidad «abogado», el tipo de documento «cédula de ciudadanía», el número de cédula y el botón «Generar». Devuelve al servidor el PDF público del certificado. No recibe ni envía ningún otro dato del expediente (Acuerdo PCSJA24-12243, art. 8.6). Para que el GET y el POST lleguen al mismo servidor, el navegador envía a esa página las cookies que tenga de la Rama Judicial; la consulta solo necesita las dos de afinidad que pone la propia página, que no tienen datos personales. No hay inicio de sesión y no se envía ninguna cookie de otros sitios. Ni el GET ni el POST siguen redirecciones.
 - La relatoría funciona igual que antes: solo se descargan páginas públicas de sentencias, sin ningún dato del expediente y sin cookies.
+- Desde la 1.2.1, al conectar y cuando una descarga falla, también pide la página pública `https://www.corteconstitucional.gov.co/relatoria/` (sin cookies ni datos del expediente) para saber si el navegador deja leerla; se hace solo con ese fin.
 - La contraseña de judicabot no se guarda: se usa una vez para conectar y el servidor la cambia por una ficha. Si la contraseña cambia en el servidor, la ficha deja de servir y la extensión la vuelve a pedir.
 
 ## Consulta automática de vigencia: apagada por defecto
@@ -36,6 +37,8 @@ Chrome o Edge, versión 120 o más.
 
 El ícono muestra `!` si la extensión no está conectada o no tiene permiso para leer la relatoría. En ese caso, abra los detalles de la extensión y, en **Acceso al sitio**, permita `www.corteconstitucional.gov.co`; si el equipo no permite cambiarlo, consulte al administrador.
 
+Si el permiso figura concedido pero la ventana dice que Chrome no deja leer la relatoría, una política del equipo (en Chrome o Edge, `ExtensionSettings` con `runtime_blocked_hosts`) bloquea ese sitio para las extensiones: el administrador tiene que permitir esta extensión en `www.corteconstitucional.gov.co`. Mientras tanto, las citas quedan «para revisar» con ese motivo, no por la red. La ventana se corrige sola, en menos de un minuto, cuando el administrador lo levanta.
+
 Si judicabot no responde al conectar, la extensión reintenta durante dos minutos mientras el trabajador del navegador esté activo; nunca escribe la contraseña en el almacenamiento. Si vence el plazo, o si el servidor ya no acepta la ficha guardada, la ventana indica que debe volver a escribirla.
 
 ## Actualización
@@ -44,7 +47,7 @@ Descargar el .zip de nuevo desde **Configuración → Extensión de consultas p�
 
 El certificado de vigencia necesita la versión 1.1.0 o más. Con la 1.0.0 la relatoría sigue funcionando, pero el servidor nunca le pide certificados: el borrador la muestra como desactualizada y ofrece subir el certificado a mano. Al volver a cargarla, el navegador puede pedir que se acepte el acceso al nuevo sitio (la página de certificados de la Rama Judicial).
 
-El latido confirmado, el aviso de permiso y los diagnósticos de conexión requieren la extensión 1.2.0. El latido confirmado se activa cuando el servidor también lo admite.
+El latido confirmado, el aviso de permiso y los diagnósticos de conexión requieren la extensión 1.2.0; el aviso del bloqueo por política, la 1.2.1. El latido confirmado se activa cuando el servidor también lo admite.
 
 ## Descargarla desde judicabot
 

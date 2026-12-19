@@ -40,6 +40,10 @@ export interface DocResumen {
   jev_rol: string | null;
   jev_confianza: number | null;
   jev_umbral: number | null;
+  /** Por qué no se pudo abrir el archivo (vacío, dañado, con contraseña…); null si se abrió. */
+  motivo_ilegible?: string | null;
+  /** Rol que le correspondía por su contenido antes de que su radicado lo dejara como «Otro»; lo recupera al confirmar que es del caso. */
+  rol_si_es_del_caso?: RolDoc | null;
 }
 
 export interface DatosAuto {
@@ -58,8 +62,12 @@ export interface ResumenIngesta {
   documentos: DocResumen[];
   faltantes: string[];
   obligatorios_sin_texto?: string[];
+  /** Documentos recibidos sin rol que no se pueden leer (escaneados sin texto o dañados): pueden ser una pieza de las que faltan. */
+  sin_lectura?: string[];
   esperados_faltantes: string[];
   alertas: string[];
+  /** Avisos que solo resuelve quien administra el servidor (falta OCR o pdftotext, caché sin permisos). */
+  alertas_servidor?: string[];
   avisos_contexto?: string[];
   docs_ajenos: string[];
   docs_revisar: string[];

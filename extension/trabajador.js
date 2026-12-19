@@ -1,4 +1,4 @@
-import { crearPuente, PERMISO_RELATORIA } from "./puente.js";
+import { crearPuente, PERMISO_RELATORIA, sondearRelatoria } from "./puente.js";
 
 const puente = crearPuente({
   crearSocket: (url) => {
@@ -7,6 +7,7 @@ const puente = crearPuente({
     return socket;
   },
   descargar: (url, opciones) => fetch(url, opciones),
+  sondear: () => sondearRelatoria((url, opciones) => fetch(url, opciones)),
   tienePermiso: () => chrome.permissions.contains({ origins: [PERMISO_RELATORIA] }).catch(() => false),
   almacen: {
     leer: () => chrome.storage.local.get(["servidor", "ficha", "estado", "detalle"]),

@@ -143,6 +143,20 @@ def test_rehacer_el_caso_concreto_de_un_caso_que_ya_no_tiene_fallo(http, caso):
     sin_trabajo_nuevo(http, caso)
 
 
+def test_regenerar_el_fallo_de_un_caso_que_ya_no_lo_tiene(http, caso):
+    r = run(http, caso, {"cmd": "regenerar_fallo"})
+    assert r.status_code == 409
+    detalle = r.json()["detail"]
+    assert detalle["codigo"] == "caso_cambiado" and detalle["estado"] == "esperando_decision"
+    assert detalle["mensaje"] == "El caso ya cambió: solo se puede regenerar el fallo de un caso que ya lo tiene, y este caso ya no lo tiene."
+    assert api.regenerar_fallo(caso)["error"] == detalle["mensaje"]
+    sin_trabajo_nuevo(http, caso)
+    terminar(caso)
+    assert api.cambio_del_caso(caso, "regenerar_fallo") is None
+    r = run(http, caso, {"cmd": "regenerar_fallo"})
+    assert r.status_code == 200
+
+
 def test_lo_que_si_procede_sigue_creando_el_trabajo(http, caso):
     r = run(http, caso, {"cmd": "decidir", "decision": {**DECISION, **version(caso)}})
     assert r.status_code == 200

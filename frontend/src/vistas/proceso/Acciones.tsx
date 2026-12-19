@@ -68,6 +68,8 @@ interface PropsError {
   /** El servidor ya no tiene el trabajo que se seguía: se reinició y la ejecución quedó a medias. */
   perdida?: boolean;
   tope?: boolean;
+  /** La ejecución falló pero el caso sigue terminado, con el fallo de antes (una regeneración que no se pudo hacer): no hay nada que continuar. */
+  terminado?: boolean;
   correccion?: string;
   proveedor?: ProveedorCaso | null;
   alNuevoJob: (jobId: string) => void;
@@ -80,7 +82,7 @@ function destinoDe(accion: string | null): { ruta: string; texto: string } {
   return { ruta: "documentos", texto: "Volver a documentos" };
 }
 
-export function BloqueError({ caso, mensaje, accion, perdida = false, tope = false, correccion, proveedor = null, alNuevoJob, alReintentar }: PropsError) {
+export function BloqueError({ caso, mensaje, accion, perdida = false, tope = false, terminado = false, correccion, proveedor = null, alNuevoJob, alReintentar }: PropsError) {
   const [cargando, setCargando] = useState(false);
   const [confirmando, setConfirmando] = useState(false);
   const [confirmandoDescarte, setConfirmandoDescarte] = useState<string | null>(null);
@@ -137,7 +139,11 @@ export function BloqueError({ caso, mensaje, accion, perdida = false, tope = fal
         titulo={perdida ? "La ejecución se interrumpió" : "La ejecución se detuvo"}
         acciones={
           <>
-            {tope ? (
+            {terminado ? (
+              <Boton variante="primario" href={`${baseCaso(caso)}/fallo`}>
+                Ver el fallo
+              </Boton>
+            ) : tope ? (
               <Boton variante="primario" disabled={cargando} onClick={() => setConfirmando(true)}>
                 Reintentar de todos modos
               </Boton>
@@ -152,7 +158,7 @@ export function BloqueError({ caso, mensaje, accion, perdida = false, tope = fal
               </Boton>
             )}
             {/Inteligencia artificial/.test(mensaje) && <Boton href="#/configuracion/ia">Ir a Inteligencia artificial</Boton>}
-            {destino && <Boton href={`${baseCaso(caso)}/${destino.ruta}`}>{destino.texto}</Boton>}
+            {!terminado && destino && <Boton href={`${baseCaso(caso)}/${destino.ruta}`}>{destino.texto}</Boton>}
           </>
         }
       >

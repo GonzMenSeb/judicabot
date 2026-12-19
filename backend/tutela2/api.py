@@ -7,6 +7,7 @@ import logging
 import shutil
 import sqlite3
 import threading
+from collections.abc import Callable
 from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any, Iterator, get_args
@@ -24,6 +25,7 @@ from tutela2 import (
     correcciones,
     descarte,
     estado_apoderados,
+    eventos,
     expediente,
     fallos,
     graph,
@@ -71,14 +73,14 @@ def _respuesta(
     }
 
 
-def _doc_resumen(ing: Ingesta, d: Any) -> dict:
+def _doc_resumen(ing: Ingesta, d: Any, visible: Callable[[str], str]) -> dict:
     return {
         "doc_id": d.doc_id,
         "ruta": d.ruta,
         "nombre": d.nombre,
         "rol": d.rol,
         "rol_origen": d.rol_origen,
-        "evidencia": d.evidencia,
+        "evidencia": visible(d.evidencia),
         "paginas": len(d.paginas),
         "paginas_sin_texto": sum(1 for p in d.paginas if p.sin_texto),
         "ruido": d.ruido,
@@ -87,10 +89,13 @@ def _doc_resumen(ing: Ingesta, d: Any) -> dict:
         "jev_rol": d.jev_rol,
         "jev_confianza": d.jev_confianza,
         "jev_umbral": d.jev_umbral,
+        "motivo_ilegible": d.motivo_ilegible or None,
+        "rol_si_es_del_caso": d.rol_si_es_del_caso if d.rol == "otro" and d.rol_origen != "usuario" else None,
     }
 
 
 def _resumen_ingesta(caso_dir: Path, ing: Ingesta) -> dict:
+    visible = ingest.con_nombres_de_archivo(ing)
     ruidosos = {d.doc_id for d in ing.documentos if d.ruido}
     try:
         guardado = expediente.leer_auto(caso_dir)
@@ -103,11 +108,13 @@ def _resumen_ingesta(caso_dir: Path, ing: Ingesta) -> dict:
     auto["accionada"] = "; ".join(md.accionadas) or None
     return {
         "n_documentos": len(ing.documentos),
-        "documentos": [_doc_resumen(ing, d) for d in ing.documentos],
+        "documentos": [_doc_resumen(ing, d, visible) for d in ing.documentos],
         "faltantes": ing.faltantes,
         "obligatorios_sin_texto": [d.doc_id for d in ingest.obligatorios_sin_texto(ing)],
+        "sin_lectura": [d.doc_id for d in ing.documentos_sin_lectura()],
         "esperados_faltantes": ing.esperados_faltantes,
-        "alertas": _alertas_de_partes(ing, guardado, md),
+        "alertas": [visible(a) for a in _alertas_de_partes(ing, guardado, md) if a not in ing.alertas_servidor],
+        "alertas_servidor": ing.alertas_servidor,
         "docs_ajenos": ing.docs_ajenos,
         "docs_revisar": [i for i in ing.docs_revisar if i not in ruidosos],
         "metadatos": md.model_dump(mode="json"),
@@ -628,6 +635,7 @@ def _punto_del_caso(caso_dir: Path) -> tuple[str, str | None]:
     return _clasificar(snap)[0], (decisiones[-1].get("accion") if decisiones else None)
 
 
+CMDS_DE_ESTADO = ("iniciar", "decidir", "rehacer_caso", "regenerar_fallo")
 _YA_CAMBIO = "El caso ya cambió: "
 _CONTINUAR = "continúela desde Proceso con «Continuar»"
 
@@ -647,6 +655,8 @@ def mensaje_de_cambio(cmd: str, estado: str, accion: str | None = None) -> str:
     """
     if cmd == "rehacer_caso":
         return _YA_CAMBIO + "solo se puede rehacer el caso concreto de un fallo ya generado, y este caso ya no lo tiene."
+    if cmd == "regenerar_fallo":
+        return _YA_CAMBIO + "solo se puede regenerar el fallo de un caso que ya lo tiene, y este caso ya no lo tiene."
     if cmd == "decidir" and estado == "error":
         if accion == "decidir":
             return _YA_CAMBIO + f"la decisión ya fue enviada y la generación del fallo quedó a medias. La suya no se aplicó; {_CONTINUAR}."
@@ -662,13 +672,13 @@ def mensaje_de_cambio(cmd: str, estado: str, accion: str | None = None) -> str:
 
 
 def cambio_del_caso(caso_dir: str | Path, cmd: str) -> dict | None:
-    """``{estado, mensaje}`` si el caso ya no admite ``cmd`` (iniciar, decidir o rehacer_caso) y la acción no se debe intentar.
+    """``{estado, mensaje}`` si el caso ya no admite ``cmd`` (iniciar, decidir, rehacer_caso o regenerar_fallo) y la acción no se debe intentar.
 
     ``None`` si procede, si el comando no depende del estado o si no se puede leer: ahí decide la propia acción. Una decisión sobre un
     caso sin hilo tampoco se rechaza aquí: ``api.decidir`` lo dice.
     """
     caso_dir = Path(caso_dir).resolve()
-    if cmd not in ("iniciar", "decidir", "rehacer_caso"):
+    if cmd not in CMDS_DE_ESTADO:
         return None
     try:
         if cmd == "iniciar" and (descarte.trabajo_huerfano(caso_dir) or not _hilo_vigente(caso_dir)):
@@ -677,7 +687,7 @@ def cambio_del_caso(caso_dir: str | Path, cmd: str) -> dict | None:
     except Exception:
         log.warning("No se pudo comprobar si %s sigue admitiendo «%s»", caso_dir.name, cmd, exc_info=True)
         return None
-    if (cmd == "decidir" and actual in ("esperando_decision", "sin_iniciar")) or (cmd == "rehacer_caso" and actual == "terminado"):
+    if (cmd == "decidir" and actual in ("esperando_decision", "sin_iniciar")) or (cmd in ("rehacer_caso", "regenerar_fallo") and actual == "terminado"):
         return None
     return {"estado": actual, "mensaje": mensaje_de_cambio(cmd, actual, accion)}
 
@@ -917,6 +927,75 @@ def continuar(caso_dir: str | Path, forzar: bool = False) -> dict:
                 g.invoke(None, hilo, durability="sync")
             sin_previo = actual == "esperando_decision" and not (salidas.trabajo(caso_dir) / "previo.docx").is_file()
             return _leer_estado(g, hilo, cfg, caso_dir, regenerar_previo=actual == "error" or sin_previo)
+    except Exception as e:
+        return _fallo(caso_dir, e)
+
+
+def _motivo_regeneracion(e: Exception, caso_dir: Path) -> str:
+    if isinstance(e, (ValidationError, KeyError)):
+        return "los datos que guardó el caso no están completos o no tienen la forma que espera esta versión de la aplicación."
+    detalle = almacenamiento.describir(e, caso_dir) or (str(e.args[0]) if e.args and isinstance(e.args[0], str) else str(e))
+    detalle = detalle.strip() or type(e).__name__
+    return detalle if detalle[-1] in ".!?" else f"{detalle}."
+
+
+@resumen_caso.tras_transicion
+def regenerar_fallo(caso_dir: str | Path) -> dict:
+    """Vuelve a armar el fallo, su vista previa y los documentos finales de un caso terminado con lo que el caso ya guardó.
+
+    No llama al proveedor de IA y no cambia la decisión: usa la decisión, los textos y las citas del historial del caso, y sus
+    archivos y configuración de ahora. Es una acción pedida por quien revisa y reemplaza lo generado antes. Si algo falla, devuelve
+    ``salidas/`` a como estaba y el caso sigue terminado, con el mismo fallo.
+    """
+    caso_dir = Path(caso_dir).resolve()
+    try:
+        if not (caso_dir / "hilo.sqlite").exists():
+            return _respuesta("sin_iniciar", caso_dir, ok=False, error="El caso no tiene un historial de redacción: no hay con qué regenerar el fallo.")
+        cfg = cfgmod.cargar(caso_dir)
+        with _grafo(caso_dir, cfg) as (g, hilo):
+            snap = g.get_state(hilo)
+            actual, _, _ = _clasificar(snap)
+            if actual != "terminado":
+                return _respuesta(actual, caso_dir, ok=False, error=mensaje_de_cambio("regenerar_fallo", actual))
+            valores = dict(snap.values)
+            if not any((d or {}).get("accion") == "decidir" for d in valores.get("decisiones") or []):
+                return _respuesta(actual, caso_dir, ok=False, error="El caso no tiene una decisión registrada: no hay con qué regenerar el fallo.")
+            try:
+                ing = Ingesta.model_validate(valores["ingesta"])
+                con_acta = any(salidas.principal(caso_dir).glob("*ActaRepartoSegunda*"))
+                if con_acta and not expediente.hay_acta(caso_dir, ing):
+                    return _respuesta(
+                        actual,
+                        caso_dir,
+                        ok=False,
+                        error="El expediente anterior incluye el acta de reparto, pero ya no está entre los documentos del caso: "
+                        "regenerarlo la dejaría fuera. No se cambió nada.",
+                    )
+                eventos.emitir(
+                    "documentos",
+                    "sistema",
+                    "Se vuelve a generar el fallo con la decisión y los textos que ya tiene el caso; no se llama a la IA.",
+                )
+                with salidas.conservando(caso_dir):
+                    cambios = graph.nodo_ensamblar({**valores, "caso_dir": str(caso_dir)}, cfg)
+                    g.update_state(hilo, cambios, as_node="ensamblar")
+            except salidas.RestitucionFallida as e:
+                return _respuesta(
+                    actual,
+                    caso_dir,
+                    ok=False,
+                    error="No se pudo regenerar el fallo y tampoco devolver los archivos anteriores a su lugar. Avise a quien administra la "
+                    f"herramienta: la versión anterior quedó en la carpeta «{e.copia.name}» del caso.",
+                )
+            except Exception as e:
+                log.exception("No se pudo regenerar el fallo de %s", caso_dir.name)
+                return _respuesta(
+                    actual,
+                    caso_dir,
+                    ok=False,
+                    error=f"No se pudo regenerar el fallo: {_motivo_regeneracion(e, caso_dir)} Se conservaron el fallo y los documentos que ya tenía el caso.",
+                )
+            return _leer_estado(g, hilo, cfg, caso_dir)
     except Exception as e:
         return _fallo(caso_dir, e)
 

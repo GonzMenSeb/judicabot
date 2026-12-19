@@ -207,14 +207,15 @@ def rellenable(doc: Doc, opinion: OpinionRol, docs: list[Doc]) -> bool:
     )
 
 
-def aplicar(
-    docs: list[Doc], opiniones: list[OpinionRol], cfg: Config, *, ajenos: dict[str, str] | None = None
-) -> list[str]:
+def aplicar(docs: list[Doc], opiniones: list[OpinionRol], cfg: Config, *, ajenos: dict[str, str] | None = None) -> None:
+    """Guarda cada opinión en su documento y, en modo relleno, asigna el rol a los que el código dejó sin rasgos.
+
+    La discrepancia entre la opinión y el rol vigente no se registra aquí: la deriva la ingesta cada vez que revisa el
+    caso (`ingest.alertas_jev`), para que deje de mostrarse cuando el usuario fija un rol o acepta la sugerencia."""
     if cfg.jev.modo == "apagado":
-        return []
+        return
     ajenos = ajenos or {}
     por_id = {d.doc_id: d for d in docs}
-    alertas: list[str] = []
     for op in opiniones:
         doc = por_id.get(op.doc_id)
         if doc is None:
@@ -232,9 +233,3 @@ def aplicar(
                 doc.evidencia = EVIDENCIA_JEV
                 continue
             doc.evidencia = f"{doc.evidencia} No se rellena: {motivo}"[:MAX_EVIDENCIA]
-        if op.rol != doc.rol:
-            alertas.append(
-                f"{doc.doc_id} {doc.nombre}: Jev sugiere el rol {op.rol} (confianza {op.confianza:.2f}) "
-                f"y el documento quedó como {doc.rol}; revisar."
-            )
-    return alertas

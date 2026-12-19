@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import assert from "node:assert/strict";
 import { setImmediate as turno } from "node:timers/promises";
 import { readFileSync } from "node:fs";
@@ -6,17 +6,23 @@ import {
   APERTURA_MS,
   CLAVE_EN_MEMORIA_MS,
   DESCARGA_MS,
+  DETALLE_BLOQUEO,
   LATIDO_MS,
+  MARGEN_SONDEO_MS,
+  PERMISO_RELATORIA,
+  PREFIJO,
   REINTENTO_MS,
   RESPUESTA_LATIDO_MS,
   SERVICIOS,
   SERVIDOR_POR_DEFECTO,
+  SONDEO_MS,
   URL_VIGENCIA,
   armarEntrega,
   crearPuente,
   cuerpoPermitido,
   prepararPedido,
   servicioDe,
+  sondearRelatoria,
   urlPermitida,
   urlSocket,
 } from "../puente.js";
@@ -87,7 +93,7 @@ function crearReloj() {
   return reloj;
 }
 
-function armar({ servidor = "https://judicabot.example", ficha, estado, tienePermiso, descargar = async () => assert.fail("no debía descargar") } = {}) {
+function armar({ servidor = "https://judicabot.example", ficha, estado, tienePermiso, sondear, descargar = async () => assert.fail("no debía descargar") } = {}) {
   const datos = { servidor, ficha, estado };
   const almacen = {
     guardados: [],
@@ -108,6 +114,7 @@ function armar({ servidor = "https://judicabot.example", ficha, estado, tienePer
     },
     descargar,
     tienePermiso,
+    sondear,
     almacen,
     reloj,
     version: "1.0.0",
@@ -485,6 +492,328 @@ test("la vigilia actualiza el permiso; sin acceso al sitio el pedido no se desca
   assert.equal(socket.binarios()[1].cabecera.codigo, 200);
 });
 
+// --- Acceso al sitio retenido o bloqueado por una política (1.2.1) ---------------------------------------
+
+function sondeoFalso(...resultados) {
+  const sondeo = { llamadas: 0 };
+  sondeo.sondear = async () => {
+    sondeo.llamadas++;
+    const resultado = resultados.length > 1 ? resultados.shift() : resultados[0];
+    if (resultado instanceof Error) throw resultado;
+    return resultado;
+  };
+  return sondeo;
+}
+
+const REDES_CAIDA = () => new TypeError("Failed to fetch");
+const PERMISO_DE_CHROME = "Falta el permiso de Chrome para leer la relatoría";
+
+test("sondearRelatoria: la página se lee con permiso, y solo se pide a la relatoría, sin cookies", async () => {
+  const llamadas = [];
+  const resultado = await sondearRelatoria(async (url, opciones) => {
+    llamadas.push([url, opciones]);
+    return respuesta(200, new Uint8Array([1]), PREFIJO);
+  });
+  assert.equal(resultado, "legible");
+  assert.equal(llamadas.length, 1);
+  const [url, { signal, ...opciones }] = llamadas[0];
+  assert.equal(url, PREFIJO);
+  assert.equal(servicioDe(url)?.nombre, "relatoria");
+  assert.deepEqual(opciones, { credentials: "omit", cache: "no-store", redirect: "manual", referrerPolicy: "no-referrer" });
+  assert.ok(signal instanceof AbortSignal);
+  assert.equal(SONDEO_MS, 5_000);
+});
+
+function fetchEstricto(comportamiento) {
+  return async (url, opciones) => {
+    if (opciones.mode === "no-cors" && opciones.redirect !== undefined && opciones.redirect !== "follow") {
+      throw new TypeError("Failed to construct 'Request': Request with 'no-cors' mode must have redirect mode 'follow'");
+    }
+    return comportamiento(url, opciones);
+  };
+}
+
+test("sondearRelatoria: si la lectura falla pero la misma petición sin CORS llega, el navegador la bloquea", async () => {
+  const llamadas = [];
+  const resultado = await sondearRelatoria(
+    fetchEstricto(async (_url, opciones) => {
+      llamadas.push(opciones.mode ?? "cors");
+      if (opciones.mode !== "no-cors") throw REDES_CAIDA();
+      return { type: "opaque", status: 0 };
+    }),
+  );
+  assert.equal(resultado, "bloqueada");
+  assert.deepEqual(llamadas, ["cors", "no-cors"]);
+});
+
+test("sondearRelatoria: una redirección de la relatoría cuenta como lectura posible si el navegador la entrega", async () => {
+  const resultado = await sondearRelatoria(
+    fetchEstricto(async (_url, opciones) => {
+      assert.equal(opciones.redirect, "manual");
+      return { type: "opaqueredirect", status: 0 };
+    }),
+  );
+  assert.equal(resultado, "legible");
+});
+
+test("sondearRelatoria: si ni siquiera llega, es la red y no el permiso", async () => {
+  const llamadas = [];
+  const resultado = await sondearRelatoria(async (_url, opciones) => {
+    llamadas.push(opciones.mode ?? "cors");
+    throw REDES_CAIDA();
+  });
+  assert.equal(resultado, "inalcanzable");
+  assert.deepEqual(llamadas, ["cors", "no-cors"]);
+});
+
+test("sondearRelatoria: una espera agotada no prueba nada sobre el permiso", async () => {
+  let llamadas = 0;
+  const resultado = await sondearRelatoria(async () => {
+    llamadas++;
+    throw new DOMException("signal timed out", "TimeoutError");
+  });
+  assert.equal(resultado, "inalcanzable");
+  assert.equal(llamadas, 1);
+});
+
+test("al conectar, con el permiso concedido pero la lectura bloqueada, no dice «Conectada» y avisa del bloqueo", async () => {
+  const sondeo = sondeoFalso("bloqueada");
+  const { socket, estados } = await conectado({ tienePermiso: async () => true, sondear: sondeo.sondear });
+  assert.deepEqual(estados.at(-1), ["sin_permiso", DETALLE_BLOQUEO]);
+  assert.ok(!estados.some(([estado]) => estado === "conectada"));
+  assert.equal(sondeo.llamadas, 1);
+  socket.recibir({ tipo: "pedido", id: "bloqueado", url: URL_T200 });
+  await turno();
+  const [entrega] = socket.binarios();
+  assert.deepEqual(entrega.cabecera, { id: "bloqueado", codigo: null, detalle: PERMISO_DE_CHROME, causa: "permiso" });
+  assert.equal(sondeo.llamadas, 1);
+});
+
+test("al conectar con la lectura posible queda «Conectada» tras una sola comprobación", async () => {
+  const sondeo = sondeoFalso("legible");
+  const { estados } = await conectado({ tienePermiso: async () => true, sondear: sondeo.sondear });
+  assert.deepEqual(estados.at(-1), ["conectada", ""]);
+  assert.equal(sondeo.llamadas, 1);
+});
+
+test("al conectar, si no se alcanza la relatoría no se culpa al permiso", async () => {
+  const sondeo = sondeoFalso("inalcanzable");
+  const { estados } = await conectado({ tienePermiso: async () => true, sondear: sondeo.sondear });
+  assert.deepEqual(estados.at(-1), ["conectada", ""]);
+});
+
+test("sin el permiso de Chrome no se hace ninguna comprobación de red y el aviso no habla de políticas", async () => {
+  const sondeo = sondeoFalso("bloqueada");
+  const { estados } = await conectado({ tienePermiso: async () => false, sondear: sondeo.sondear });
+  assert.deepEqual(estados.at(-1), ["sin_permiso", ""]);
+  assert.equal(sondeo.llamadas, 0);
+});
+
+test("un fallo de descarga con la lectura bloqueada se entrega como permiso y deja el estado en «sin permiso»", async () => {
+  const sondeo = sondeoFalso("legible", "bloqueada");
+  let descargas = 0;
+  const { socket, estados } = await conectado({
+    tienePermiso: async () => true,
+    sondear: sondeo.sondear,
+    descargar: async () => {
+      descargas++;
+      throw REDES_CAIDA();
+    },
+  });
+  assert.deepEqual(estados.at(-1), ["conectada", ""]);
+  socket.recibir({ tipo: "pedido", id: "a", url: URL_T200 });
+  await turno();
+  await turno();
+  assert.deepEqual(socket.binarios()[0].cabecera, { id: "a", codigo: null, detalle: PERMISO_DE_CHROME, causa: "permiso" });
+  assert.deepEqual(estados.at(-1), ["sin_permiso", DETALLE_BLOQUEO]);
+  assert.equal(descargas, 1);
+  socket.recibir({ tipo: "pedido", id: "b", url: URL_T200 });
+  await turno();
+  assert.equal(socket.binarios()[1].cabecera.causa, "permiso");
+  assert.equal(descargas, 1);
+});
+
+test("un fallo de descarga sin el bloqueo sigue siendo un fallo de red y no cambia el estado", async () => {
+  const sondeo = sondeoFalso("legible", "inalcanzable");
+  const { socket, estados } = await conectado({
+    tienePermiso: async () => true,
+    sondear: sondeo.sondear,
+    descargar: async () => {
+      throw REDES_CAIDA();
+    },
+  });
+  socket.recibir({ tipo: "pedido", id: "red", url: URL_T200 });
+  await turno();
+  await turno();
+  assert.equal(socket.binarios()[0].cabecera.causa, "red");
+  assert.deepEqual(estados.at(-1), ["conectada", ""]);
+});
+
+test("una espera agotada se entrega como tiempo sin sondear", async () => {
+  const sondeo = sondeoFalso("legible");
+  const { socket } = await conectado({
+    tienePermiso: async () => true,
+    sondear: sondeo.sondear,
+    descargar: async () => {
+      throw new DOMException("signal timed out", "TimeoutError");
+    },
+  });
+  socket.recibir({ tipo: "pedido", id: "t", url: URL_T200 });
+  await turno();
+  await turno();
+  assert.equal(socket.binarios()[0].cabecera.causa, "tiempo");
+  assert.equal(sondeo.llamadas, 1);
+});
+
+test("varias descargas que fallan a la vez comparten una sola comprobación", async () => {
+  let abrirSondeo;
+  let llamadas = 0;
+  const sondear = () => {
+    llamadas++;
+    return llamadas === 1 ? Promise.resolve("legible") : new Promise((resolver) => (abrirSondeo = resolver));
+  };
+  const { socket } = await conectado({
+    tienePermiso: async () => true,
+    sondear,
+    descargar: async () => {
+      throw REDES_CAIDA();
+    },
+  });
+  for (const id of ["a", "b", "c"]) socket.recibir({ tipo: "pedido", id, url: URL_T200 });
+  await turno();
+  await turno();
+  assert.equal(llamadas, 2);
+  abrirSondeo("bloqueada");
+  await turno();
+  await turno();
+  assert.deepEqual(socket.binarios().map((e) => e.cabecera.causa), ["permiso", "permiso", "permiso"]);
+  assert.equal(llamadas, 2);
+});
+
+test("si la comprobación misma falla, el pedido igual recibe su respuesta de red", async () => {
+  const { socket } = await conectado({
+    tienePermiso: async () => true,
+    sondear: async () => {
+      throw new Error("sonda rota");
+    },
+    descargar: async () => {
+      throw REDES_CAIDA();
+    },
+  });
+  socket.recibir({ tipo: "pedido", id: "r", url: URL_T200 });
+  await turno();
+  await turno();
+  assert.equal(socket.binarios()[0].cabecera.causa, "red");
+});
+
+test("la vigilia vuelve a comprobar el bloqueo y recupera el estado cuando el administrador lo quita", async () => {
+  const sondeo = sondeoFalso("bloqueada", "bloqueada", "legible");
+  const { socket, puente, estados } = await conectado({
+    tienePermiso: async () => true,
+    sondear: sondeo.sondear,
+    descargar: async () => respuesta(200, new Uint8Array([1])),
+  });
+  assert.deepEqual(estados.at(-1), ["sin_permiso", DETALLE_BLOQUEO]);
+  await puente.conectar();
+  assert.deepEqual(estados.at(-1), ["sin_permiso", DETALLE_BLOQUEO]);
+  assert.equal(sondeo.llamadas, 2);
+  await puente.conectar();
+  assert.deepEqual(estados.at(-1), ["conectada", ""]);
+  assert.equal(sondeo.llamadas, 3);
+  socket.recibir({ tipo: "pedido", id: "ya", url: URL_T200 });
+  await turno();
+  assert.equal(socket.binarios()[0].cabecera.codigo, 200);
+  await puente.conectar();
+  assert.equal(sondeo.llamadas, 3);
+});
+
+test("si la relatoría no se alcanza durante la vigilia, el bloqueo ya confirmado no se borra", async () => {
+  const sondeo = sondeoFalso("bloqueada", "inalcanzable", "bloqueada", "legible");
+  const { puente, estados } = await conectado({ tienePermiso: async () => true, sondear: sondeo.sondear });
+  assert.deepEqual(estados.at(-1), ["sin_permiso", DETALLE_BLOQUEO]);
+  await puente.conectar();
+  assert.deepEqual(estados.at(-1), ["sin_permiso", DETALLE_BLOQUEO]);
+  assert.ok(!estados.some(([estado]) => estado === "conectada"));
+  await puente.conectar();
+  assert.deepEqual(estados.at(-1), ["sin_permiso", DETALLE_BLOQUEO]);
+  await puente.conectar();
+  assert.deepEqual(estados.at(-1), ["conectada", ""]);
+  assert.equal(sondeo.llamadas, 4);
+});
+
+test("un fallo de red que llega con poco plazo no se diagnostica para no pasar el plazo del servidor", async () => {
+  mock.timers.enable({ apis: ["Date"], now: 0 });
+  try {
+    const sondeo = sondeoFalso("legible", "bloqueada");
+    let cuando = 0;
+    const { socket } = await conectado({
+      tienePermiso: async () => true,
+      sondear: sondeo.sondear,
+      descargar: async () => {
+        mock.timers.tick(cuando);
+        throw REDES_CAIDA();
+      },
+    });
+    cuando = DESCARGA_MS - MARGEN_SONDEO_MS + 1;
+    socket.recibir({ tipo: "pedido", id: "tarde", url: URL_T200 });
+    await turno();
+    await turno();
+    assert.equal(socket.binarios()[0].cabecera.causa, "red");
+    assert.equal(sondeo.llamadas, 1);
+    cuando = DESCARGA_MS - MARGEN_SONDEO_MS;
+    socket.recibir({ tipo: "pedido", id: "a tiempo", url: URL_T200 });
+    await turno();
+    await turno();
+    assert.equal(socket.binarios()[1].cabecera.causa, "permiso");
+    assert.equal(sondeo.llamadas, 2);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("la vigilia sin bloqueo no sondea la red", async () => {
+  const sondeo = sondeoFalso("legible");
+  const { puente } = await conectado({ tienePermiso: async () => true, sondear: sondeo.sondear });
+  await puente.conectar();
+  await puente.conectar();
+  assert.equal(sondeo.llamadas, 1);
+});
+
+test("si Chrome retira el permiso con el bloqueo avisado, el aviso vuelve a ser el de la falta de permiso", async () => {
+  let permitido = true;
+  const sondeo = sondeoFalso("bloqueada");
+  const { puente, estados } = await conectado({ tienePermiso: async () => permitido, sondear: sondeo.sondear });
+  assert.deepEqual(estados.at(-1), ["sin_permiso", DETALLE_BLOQUEO]);
+  permitido = false;
+  await puente.actualizarPermiso();
+  assert.deepEqual(estados.at(-1), ["sin_permiso", ""]);
+  permitido = true;
+  sondeo.llamadas = 0;
+  await puente.actualizarPermiso();
+  assert.equal(sondeo.llamadas, 0);
+  assert.deepEqual(estados.at(-1), ["conectada", ""]);
+});
+
+test("la vigencia no se comprueba contra el permiso de la relatoría", async () => {
+  const sondeo = sondeoFalso("legible", "bloqueada");
+  const { socket } = await conectado({
+    tienePermiso: async () => true,
+    sondear: sondeo.sondear,
+    descargar: async () => {
+      throw REDES_CAIDA();
+    },
+  });
+  socket.recibir(pedirVigencia("v-red"));
+  await turno();
+  await turno();
+  assert.equal(socket.binarios()[0].cabecera.causa, "red");
+  assert.equal(sondeo.llamadas, 1);
+});
+
+test("el permiso que se comprueba es el de la relatoría y nada más", () => {
+  assert.equal(PERMISO_RELATORIA, "https://www.corteconstitucional.gov.co/relatoria/*");
+});
+
 test("al arrancar se vuelve a publicar el estado de la ficha vencida para la insignia", async () => {
   const { puente, sockets, estados } = armar({ ficha: null, estado: "ficha_vencida" });
   await puente.conectar();
@@ -761,9 +1090,9 @@ test("pedidos de vigencia fuera de la lista no descargan nada", async () => {
   }
 });
 
-test("el manifiesto: versión 1.2.0, solo la relatoría y la página exacta de vigencia, sin permisos nuevos", () => {
+test("el manifiesto: versión 1.2.1, solo la relatoría y la página exacta de vigencia, sin permisos nuevos", () => {
   const manifiesto = JSON.parse(readFileSync(new URL("../manifest.json", import.meta.url), "utf8"));
-  assert.equal(manifiesto.version, "1.2.0");
+  assert.equal(manifiesto.version, "1.2.1");
   assert.deepEqual(manifiesto.host_permissions, [
     "https://www.corteconstitucional.gov.co/relatoria/*",
     "https://vigenciaspublicas.ramajudicial.gov.co/Certificados.aspx",

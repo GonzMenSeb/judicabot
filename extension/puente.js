@@ -8,6 +8,9 @@ export const RESPUESTA_LATIDO_MS = 8_000;
 export const CLAVE_EN_MEMORIA_MS = 120_000;
 export const SERVIDOR_POR_DEFECTO = "https://judicabot.web.vespiridion.org";
 export const PERMISO_RELATORIA = `${PREFIJO}*`;
+export const SONDEO_MS = 5_000;
+export const MARGEN_SONDEO_MS = 2 * SONDEO_MS;
+export const DETALLE_BLOQUEO = "bloqueo";
 
 const ESQUEMAS_SOCKET = { "https:": "wss:", "http:": "ws:" };
 const LATIDO = JSON.stringify({ tipo: "latido" });
@@ -117,6 +120,25 @@ export function prepararPedido(mensaje) {
   ];
 }
 
+// "legible", "bloqueada" (la petición llega pero el navegador no deja leer la respuesta: acceso al sitio retenido o
+// una política del equipo, que `permissions.contains` no refleja) o "inalcanzable". La Corte no envía cabeceras CORS,
+// así que sin permiso de host `fetch` falla como en un corte de red, y solo la misma petición en `no-cors` sí llega.
+// La primera no sigue redirecciones (con permiso, una redirección ya cuenta como lectura); `no-cors` exige seguirlas.
+export async function sondearRelatoria(descargar) {
+  try {
+    await descargar(PREFIJO, { ...OPCIONES, redirect: "manual", signal: AbortSignal.timeout(SONDEO_MS) });
+    return "legible";
+  } catch (error) {
+    if (error?.name === "TimeoutError") return "inalcanzable";
+  }
+  try {
+    await descargar(PREFIJO, { ...OPCIONES, mode: "no-cors", signal: AbortSignal.timeout(SONDEO_MS) });
+    return "bloqueada";
+  } catch {
+    return "inalcanzable";
+  }
+}
+
 export function urlSocket(servidor) {
   const destino = new URL("/api/extension", servidor);
   const esquema = ESQUEMAS_SOCKET[destino.protocol];
@@ -133,13 +155,24 @@ export function armarEntrega(id, codigo, cuerpo, detalle, extra = {}) {
   return entrega;
 }
 
-export function crearPuente({ crearSocket, descargar, almacen, reloj, version, alCambiarEstado, tienePermiso = async () => true }) {
+export function crearPuente({
+  crearSocket,
+  descargar,
+  almacen,
+  reloj,
+  version,
+  alCambiarEstado,
+  tienePermiso = async () => true,
+  sondear = async () => "legible",
+}) {
   let actual = null;
   let reintentoPendiente = false;
   let turno = 0;
   let enCurso = null;
   let clave = null;
   let venceClave = null;
+  let bloqueada = false;
+  let sondeo = null;
 
   const vivo = () => actual !== null && actual.socket.readyState <= 1;
 
@@ -170,10 +203,32 @@ export function crearPuente({ crearSocket, descargar, almacen, reloj, version, a
     reintentar();
   }
 
-  async function actualizarPermiso(conexion = actual) {
+  function sondearUnaVez() {
+    sondeo ??= Promise.resolve()
+      .then(sondear)
+      .catch(() => "inalcanzable")
+      .finally(() => {
+        sondeo = null;
+      });
+    return sondeo;
+  }
+
+  function publicarAcceso(conexion = actual) {
+    if (conexion?.lista && actual === conexion) alCambiarEstado(bloqueada ? "sin_permiso" : "conectada", bloqueada ? DETALLE_BLOQUEO : "");
+  }
+
+  async function actualizarPermiso(conexion = actual, comprobar = false) {
     if (!conexion?.lista) return;
     const permitido = await tienePermiso();
-    if (actual === conexion) alCambiarEstado(permitido ? "conectada" : "sin_permiso", "");
+    if (!permitido) bloqueada = false;
+    else if (comprobar || bloqueada) {
+      const lectura = await sondearUnaVez();
+      if (lectura === "bloqueada") bloqueada = true;
+      else if (lectura === "legible" || comprobar) bloqueada = false;
+    }
+    if (actual !== conexion) return;
+    if (!permitido) alCambiarEstado("sin_permiso", "");
+    else publicarAcceso(conexion);
   }
 
   function reintentar() {
@@ -190,8 +245,9 @@ export function crearPuente({ crearSocket, descargar, almacen, reloj, version, a
     if (typeof preparado === "string") return [null, VACIO, preparado];
     const [servicio, opciones] = preparado;
     const legado = mensaje.tipo === "pedido";
+    const inicio = Date.now();
     try {
-      if (servicio.nombre === "relatoria" && !(await tienePermiso())) {
+      if (servicio.nombre === "relatoria" && (bloqueada || !(await tienePermiso()))) {
         return [null, VACIO, ERRORES_DESCARGA.permiso, { causa: "permiso" }];
       }
       const respuesta = await descargar(mensaje.url, { ...opciones, signal: AbortSignal.timeout(DESCARGA_MS) });
@@ -207,7 +263,13 @@ export function crearPuente({ crearSocket, descargar, almacen, reloj, version, a
       const extra = servicio.devuelveTipo ? { tipo: respuesta.headers?.get("content-type") ?? null } : {};
       return [respuesta.status, cuerpo, "", extra];
     } catch (error) {
-      const causa = error?.name === "TimeoutError" ? "tiempo" : "red";
+      let causa = error?.name === "TimeoutError" ? "tiempo" : "red";
+      const cabe = Date.now() - inicio <= DESCARGA_MS - MARGEN_SONDEO_MS;
+      if (causa === "red" && servicio.nombre === "relatoria" && cabe && (await sondearUnaVez()) === "bloqueada") {
+        bloqueada = true;
+        publicarAcceso();
+        causa = "permiso";
+      }
       return [null, VACIO, ERRORES_DESCARGA[causa], { causa }];
     }
   }
@@ -257,7 +319,7 @@ export function crearPuente({ crearSocket, descargar, almacen, reloj, version, a
         conexion.lista = true;
         olvidarClave();
         almacen.guardar({ ficha: mensaje.ficha });
-        actualizarPermiso(conexion);
+        actualizarPermiso(conexion, true);
         conexion.latido = reloj.cada(LATIDO_MS, () => {
           if (actual !== conexion) return;
           if (socket.readyState !== 1 || conexion.plazo !== null) return perder(conexion);
