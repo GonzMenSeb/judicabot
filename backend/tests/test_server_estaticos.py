@@ -1,9 +1,15 @@
 from __future__ import annotations
 
+import asyncio
+import logging
 import os
 import shutil
+import socket
+import threading
+import time
 
 import pytest
+import uvicorn
 from fastapi import APIRouter
 from fastapi.testclient import TestClient
 
@@ -231,3 +237,94 @@ def test_con_clave_y_sin_dist_el_login_funciona_y_la_raiz_avisa(cliente_con_clav
     assert ok.status_code == 303 and ok.headers["location"] == "/"
     r = cliente_con_clave.get("/")
     assert r.status_code == 503 and "pnpm build" in r.text
+
+
+def _scope(ruta: str, cookie: str = "") -> dict:
+    cabeceras = [(b"host", b"127.0.0.1")] + ([(b"cookie", cookie.encode())] if cookie else [])
+    return {
+        "type": "http",
+        "asgi": {"version": "3.0", "spec_version": "2.3"},
+        "http_version": "1.1",
+        "method": "GET",
+        "path": ruta,
+        "raw_path": ruta.encode(),
+        "query_string": b"",
+        "root_path": "",
+        "scheme": "http",
+        "headers": cabeceras,
+        "client": ("127.0.0.1", 50000),
+        "server": ("127.0.0.1", 8000),
+    }
+
+
+def _servir_con_el_cliente_ido(ruta: str, cookie: str = "") -> list[str]:
+    """Lo que hace uvicorn cuando el navegador cierra la conexión antes de que salga la respuesta: ``receive`` ya
+    entrega ``http.disconnect`` cuando la aplicación todavía no ha enviado nada."""
+    enviados: list[str] = []
+
+    async def receive() -> dict:
+        return {"type": "http.disconnect"}
+
+    async def send(mensaje: dict) -> None:
+        await asyncio.sleep(0.01)
+        enviados.append(mensaje["type"])
+
+    asyncio.run(server.app(_scope(ruta, cookie), receive, send))
+    return enviados
+
+
+@pytest.mark.parametrize("ruta", ["/", "/segunda/caso-1/fallo", HASH_JS, "/favicon.svg"])
+def test_un_cliente_que_se_va_antes_de_la_respuesta_no_es_una_excepcion(cliente, ruta):
+    assert _servir_con_el_cliente_ido(ruta) == []
+
+
+@pytest.mark.parametrize("ruta", ["/", HASH_JS, "/favicon.svg"])
+def test_con_clave_un_cliente_que_se_va_antes_de_la_respuesta_tampoco(cliente_con_clave, ruta):
+    entrada = cliente_con_clave.post("/login", content="password=clave-de-prueba", headers=FORM)
+    cookie = entrada.headers["set-cookie"].split(";")[0]
+    assert _servir_con_el_cliente_ido(ruta, cookie) == []
+
+
+def test_un_error_real_de_la_aplicacion_sigue_llegando_aunque_el_cliente_se_haya_ido(cliente):
+    router = APIRouter()
+
+    @router.get("/api/ruta-que-falla")
+    def falla() -> None:
+        raise RuntimeError("fallo real de la aplicación")
+
+    rutas = list(server.app.router.routes)
+    server.app.include_router(router)
+    try:
+        with pytest.raises(RuntimeError, match="fallo real de la aplicación"):
+            TestClient(server.app, base_url="http://127.0.0.1").get("/api/ruta-que-falla")
+        with pytest.raises(RuntimeError, match="fallo real de la aplicación"):
+            _servir_con_el_cliente_ido("/api/ruta-que-falla")
+    finally:
+        server.app.router.routes[:] = rutas
+
+
+def test_el_navegador_que_aborta_la_carga_no_deja_excepciones_en_el_registro_de_uvicorn(cliente, caplog):
+    entrada = socket.socket()
+    entrada.bind(("127.0.0.1", 0))
+    puerto = entrada.getsockname()[1]
+    servidor = uvicorn.Server(uvicorn.Config(server.app, lifespan="off", log_config=None))
+    hilo = threading.Thread(target=servidor.run, kwargs={"sockets": [entrada]}, daemon=True)
+    with caplog.at_level(logging.INFO, logger="uvicorn.error"):
+        hilo.start()
+        try:
+            limite = time.monotonic() + 10
+            while not servidor.started and time.monotonic() < limite:
+                time.sleep(0.01)
+            assert servidor.started
+            for ruta in ("/", "/favicon.svg", HASH_JS):
+                for _ in range(15):
+                    with socket.create_connection(("127.0.0.1", puerto)) as conexion:
+                        conexion.sendall(f"GET {ruta} HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: */*\r\n\r\n".encode())
+            time.sleep(0.5)
+            sano = TestClient(server.app, base_url="http://127.0.0.1").get("/healthz")
+            assert sano.status_code == 200
+        finally:
+            servidor.should_exit = True
+            hilo.join(10)
+            entrada.close()
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR], [r.getMessage() for r in caplog.records]

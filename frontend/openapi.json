@@ -2914,7 +2914,8 @@
               "iniciar",
               "decidir",
               "continuar",
-              "rehacer_caso"
+              "rehacer_caso",
+              "regenerar_fallo"
             ],
             "title": "Cmd",
             "type": "string"

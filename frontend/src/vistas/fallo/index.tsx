@@ -7,6 +7,7 @@ import type { EtapaPaso } from "../../ui";
 import type { PropsVista } from "../tipos";
 import { gruposDeReglas } from "../reglas";
 import { Descargas } from "./Descargas";
+import { DialogoRegenerar } from "./Regenerar";
 import { RevisionRequerida } from "./Revision";
 import { Visor } from "./Visor";
 import {
@@ -132,20 +133,37 @@ function Cabeza({ caso, info, limite }: { caso: string; info: InfoCaso | null; l
   );
 }
 
-function SinVistaAviso({ sinVista, hayFallo, onReintentar }: { sinVista: SinVista; hayFallo: boolean; onReintentar: () => void }) {
+interface PropsSinVista {
+  sinVista: SinVista;
+  hayFallo: boolean;
+  onReintentar: () => void;
+  /** Solo con un caso terminado y sin una ejecución en curso: abre la confirmación para volver a generar el fallo y su vista previa. */
+  onRegenerar?: () => void;
+}
+
+function SinVistaAviso({ sinVista, hayFallo, onReintentar, onRegenerar }: PropsSinVista) {
+  const acciones =
+    sinVista.reintentable || onRegenerar ? (
+      <>
+        {sinVista.reintentable && <Boton onClick={onReintentar}>Reintentar</Boton>}
+        {onRegenerar && (
+          <Boton variante={sinVista.reintentable ? "secundario" : "primario"} onClick={onRegenerar}>
+            Regenerar el fallo
+          </Boton>
+        )}
+      </>
+    ) : undefined;
   return (
-    <Aviso
-      tipo="alerta"
-      titulo="El fallo no tiene vista previa"
-      acciones={sinVista.reintentable ? <Boton onClick={onReintentar}>Reintentar</Boton> : undefined}
-    >
+    <Aviso tipo="alerta" titulo="El fallo no tiene vista previa" acciones={acciones}>
       {sinVista.motivo} {hayFallo && "El fallo se puede descargar: ábralo en Word y revíselo allí antes de firmar."}
+      {onRegenerar && " Regenerar el fallo vuelve a generar su vista previa con la decisión ya guardada, sin llamar a la IA."}
     </Aviso>
   );
 }
 
 function FalloCaso({ caso }: { caso: string }) {
   const { carga, recargar } = useFallo(caso);
+  const [regenerando, setRegenerando] = useState(false);
   const info = carga.fase === "listo" ? carga.info : null;
   useTitulo(`Fallo · ${info?.nombre ?? caso}`);
 
@@ -190,6 +208,7 @@ function FalloCaso({ caso }: { caso: string }) {
   const gruposReglas = gruposDeReglas(reglas);
   const avisos = calcularAvisos({ citas, alertas: estado?.resumen?.alertas, reglas, archivos, faltas: vista ? faltasDeVista(vista) : null });
   const grupos = agruparSalidas(archivos, principal);
+  const onRegenerar = estado?.estado === "terminado" && !estado.job_activo ? () => setRegenerando(true) : undefined;
 
   return (
     <div data-vista="fallo" class="fallo">
@@ -205,15 +224,16 @@ function FalloCaso({ caso }: { caso: string }) {
             <RevisionRequerida caso={caso} grupos={gruposReglas} proveedor={estado?.proveedor_llm ?? null} ocupado={Boolean(estado?.job_activo)} />
           )}
           {vista ? (
-            <LimiteError alFallar={() => <SinVistaAviso sinVista={{ motivo: VISTA_ILEGIBLE, reintentable: false }} hayFallo={Boolean(principal)} onReintentar={() => void recargar()} />}>
+            <LimiteError alFallar={() => <SinVistaAviso sinVista={{ motivo: VISTA_ILEGIBLE, reintentable: false }} hayFallo={Boolean(principal)} onReintentar={() => void recargar()} onRegenerar={onRegenerar} />}>
               <Visor vista={vista} />
             </LimiteError>
           ) : (
-            <SinVistaAviso sinVista={sinVista ?? { motivo: "El fallo no tiene vista previa.", reintentable: false }} hayFallo={Boolean(principal)} onReintentar={() => void recargar()} />
+            <SinVistaAviso sinVista={sinVista ?? { motivo: "El fallo no tiene vista previa.", reintentable: false }} hayFallo={Boolean(principal)} onReintentar={() => void recargar()} onRegenerar={onRegenerar} />
           )}
         </div>
-        <Descargas caso={caso} principal={principal} grupos={grupos} avisos={avisos} estado={estado} requiereRevision={gruposReglas.length > 0} onActualizar={() => void recargar()} />
+        <Descargas caso={caso} principal={principal} grupos={grupos} avisos={avisos} estado={estado} requiereRevision={gruposReglas.length > 0} onActualizar={() => void recargar()} onRegenerar={vista ? onRegenerar : undefined} />
       </div>
+      {onRegenerar && <DialogoRegenerar caso={caso} abierto={regenerando} onCerrar={() => setRegenerando(false)} />}
     </div>
   );
 }

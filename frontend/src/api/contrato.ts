@@ -417,7 +417,7 @@ export interface EstadoDataset {
 }
 
 export interface RunCuerpo {
-  cmd: "nuevo" | "iniciar" | "decidir" | "continuar" | "rehacer_caso";
+  cmd: "nuevo" | "iniciar" | "decidir" | "continuar" | "rehacer_caso" | "regenerar_fallo";
   decision?: Record<string, unknown>;
   forzar?: boolean;
   confirmar_sin_texto?: string[];
