@@ -1,5 +1,6 @@
 import { act, render, screen, waitFor, within } from "@testing-library/preact";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MENSAJE_SESION_VENCIDA, sesionVencida } from "../api";
 import { errorEstadoServidor, estadoServidor, mostrarToast, tituloVista, toasts, useTitulo } from "../estado";
 import { Rutas, mostrada } from "./Rutas";
 import { Shell, seccionDe, tituloDeRuta } from "./Shell";
@@ -189,5 +190,56 @@ describe("Shell", () => {
     expect(document.querySelectorAll(".toasts")).toHaveLength(1);
     expect(panel.contains(document.querySelector(".toasts"))).toBe(false);
     await waitFor(() => expect(document.title).toBe("Borrador · caso-7 · Judicabot"));
+  });
+});
+
+describe("Shell: sesión vencida", () => {
+  afterEach(() => {
+    sesionVencida.value = false;
+  });
+
+  it("no muestra el aviso mientras la sesión vale", async () => {
+    render(<Montaje />);
+    await screen.findByRole("heading", { name: "Inicio" });
+    expect(screen.queryByText("Su sesión venció")).toBeNull();
+  });
+
+  it("muestra un aviso persistente con el enlace para entrar de nuevo en otra pestaña", async () => {
+    render(<Montaje />);
+    await screen.findByRole("heading", { name: "Inicio" });
+    await act(async () => {
+      sesionVencida.value = true;
+    });
+    expect(screen.getByText("Su sesión venció")).toBeTruthy();
+    const enlace = screen.getByRole("link", { name: "Entrar de nuevo" });
+    expect(enlace.getAttribute("href")).toBe("/login");
+    expect(enlace.getAttribute("target")).toBe("_blank");
+    expect(enlace.getAttribute("rel")).toContain("noopener");
+    expect(screen.getByText(/lo que escribió en esta pantalla se conserva/)).toBeTruthy();
+    expect(MENSAJE_SESION_VENCIDA).toMatch(/Entre de nuevo/);
+    expect(screen.getByRole("heading", { name: "Inicio" })).toBeTruthy();
+  });
+
+  it("al volver a la pestaña comprueba la sesión, retira el aviso y lo dice", async () => {
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    render(<Montaje />);
+    await screen.findByRole("heading", { name: "Inicio" });
+    await act(async () => {
+      sesionVencida.value = true;
+    });
+    const sondeo = vi.mocked(fetch);
+    sondeo.mockClear();
+    sondeo.mockImplementation(async () => new Response("{}", { status: 401 }));
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(screen.getByText("Su sesión venció")).toBeTruthy();
+    expect(sondeo).toHaveBeenCalledWith("/api/estado-servidor", expect.objectContaining({ method: "GET" }));
+    sondeo.mockImplementation(async () => new Response(JSON.stringify(SERVIDOR)));
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await waitFor(() => expect(screen.queryByText("Su sesión venció")).toBeNull());
+    expect(toasts.value.map((t) => t.texto)).toContain("Sesión restablecida. Repita la acción que no se completó.");
   });
 });

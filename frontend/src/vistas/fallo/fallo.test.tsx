@@ -431,8 +431,10 @@ describe("Fallo: descargas", () => {
     fireEvent.click(await screen.findByRole("link", { name: "Descargar todo (.zip)" }));
     const alerta = await screen.findByText("No se pudo descargar el archivo");
     const texto = alerta.parentElement?.parentElement?.textContent ?? "";
-    expect(texto).toContain("Su sesión venció o fue revocada. Recargue la página para volver a entrar con la contraseña.");
-    expect(screen.getByRole("button", { name: "Volver a entrar" })).toBeTruthy();
+    expect(texto).toContain("Su sesión venció. Entre de nuevo para continuar.");
+    const volver = screen.getByRole("link", { name: "Volver a entrar" });
+    expect(volver.getAttribute("href")).toBe("/login");
+    expect(volver.getAttribute("target")).toBe("_blank");
     expect(crear).not.toHaveBeenCalled();
   });
 

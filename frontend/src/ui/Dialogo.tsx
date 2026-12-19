@@ -1,7 +1,9 @@
 import type { ComponentChildren } from "preact";
 import { useId, useRef } from "preact/hooks";
+import { sesionVencida } from "../api/sesion";
+import { AvisoSesion } from "./AvisoSesion";
 import { cx } from "./clases";
-import { useModal } from "./modal";
+import { modalActivo, useModal } from "./modal";
 
 export { CLASE_FONDO_BLOQUEADO } from "./modal";
 
@@ -32,6 +34,7 @@ export function Dialogo({ abierto, titulo, onCerrar, acciones, class: clase, chi
       {abierto && (
         <div class="dialogo-cuerpo">
           <h2 id={idTitulo}>{titulo}</h2>
+          {sesionVencida.value && modalActivo.value === ref.current && <AvisoSesion />}
           {children}
           {acciones && <div class="acciones">{acciones}</div>}
         </div>

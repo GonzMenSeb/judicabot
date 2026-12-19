@@ -1,4 +1,4 @@
-import { api, ErrorApi, esAbortado, MENSAJE_RED } from "../../api";
+import { api, ErrorApi, errorSesionVencida, esAbortado, MENSAJE_RED, sesionVencida } from "../../api";
 import type { CasoRepetido, CrearCasoRespuesta, RepetidosRespuesta, SubidaPrevia } from "../../api/contrato";
 import type { ArchivoSeleccionado } from "./carpeta";
 
@@ -155,8 +155,13 @@ export async function subirCaso(
     xhr.addEventListener("load", () => {
       const cuerpo = respuestaJson(xhr.responseText);
       if (xhr.status >= 200 && xhr.status < 300 && typeof cuerpo.id === "string") {
+        sesionVencida.value = false;
         alProgreso(1);
         ok({ id: cuerpo.id, n_insumos: cuerpo.n_insumos ?? 0 });
+        return;
+      }
+      if (xhr.status === 401) {
+        mal(errorSesionVencida());
         return;
       }
       const detalle = cuerpo.detail ?? null;

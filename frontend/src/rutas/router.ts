@@ -1,5 +1,6 @@
 import { signal } from "@preact/signals";
 import type { ComponentType } from "preact";
+import { comprobarSesion } from "../api";
 import type { PropsVista } from "../vistas/tipos";
 
 export const ETAPAS = ["documentos", "proceso", "borrador", "decision", "fallo"] as const;
@@ -84,6 +85,7 @@ function perezosas<K extends string>(cargadores: Record<K, Cargador>) {
         () => {
           pendientes.delete(clave);
           fallida.value = clave;
+          void comprobarSesion();
         },
       );
       pendientes.set(clave, promesa);

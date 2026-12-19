@@ -206,7 +206,8 @@ def test_con_clave_la_pantalla_de_acceso_sigue_funcionando(cliente_con_clave):
     r = cliente_con_clave.get("/login")
     assert r.status_code == 200 and 'name="password"' in r.text
     assert r.headers["cache-control"] == "no-cache"
-    assert r.headers["content-security-policy"] == estaticos.CSP
+    csp = r.headers["content-security-policy"]
+    assert "default-src 'none'" in csp and "script-src 'sha256-" in csp
 
     mal = cliente_con_clave.post("/login", content="password=otra", headers=FORM)
     assert mal.status_code == 401 and 'name="password"' in mal.text

@@ -1,5 +1,6 @@
 import { act, render, screen } from "@testing-library/preact";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { sesionVencida } from "./sesion";
 import { agregarEvento, conCursor, MAX_EVENTOS, useEventos } from "./eventos";
 import type { Evento } from "./eventos";
 
@@ -147,6 +148,50 @@ describe("useEventos", () => {
     }
     expect(screen.getByTestId("conexion").textContent).toBe("fallido");
     expect(FuenteSimulada.instancias).toHaveLength(9);
+  });
+
+  it("pausa el flujo tras vencer la sesión y recupera el cursor al volver a entrar", async () => {
+    const sondeo = vi.fn().mockResolvedValue(new Response(JSON.stringify({ detail: "No autenticado" }), { status: 401 }));
+    vi.stubGlobal("fetch", sondeo);
+    render(<Panel url="/api/jobs/a/eventos" />);
+    await act(async () => {
+      ultima().emitir("evento", evento(1));
+      ultima().emitir("error");
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(sondeo).toHaveBeenCalledWith("/api/estado-servidor", expect.objectContaining({ method: "GET" }));
+    expect(screen.getByTestId("conexion").textContent).toBe("fallido");
+    expect(sesionVencida.value).toBe(true);
+    act(() => {
+      vi.advanceTimersByTime(60_000);
+    });
+    expect(FuenteSimulada.instancias).toHaveLength(1);
+    act(() => {
+      sesionVencida.value = false;
+    });
+    expect(ultima().url).toBe("/api/jobs/a/eventos?desde=1");
+    expect(textos()).toEqual(["evento 1"]);
+  });
+
+  it("sigue reintentando cuando el sondeo dice que la sesión vale o que no hay red", async () => {
+    for (const sondeo of [
+      vi.fn().mockResolvedValue(new Response("{}", { status: 200 })),
+      vi.fn().mockRejectedValue(new TypeError("Failed to fetch")),
+    ]) {
+      FuenteSimulada.instancias = [];
+      vi.stubGlobal("fetch", sondeo);
+      const { unmount } = render(<Panel url="/api/jobs/a/eventos" />);
+      await act(async () => {
+        ultima().emitir("error");
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(screen.getByTestId("conexion").textContent).toBe("conectando");
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+      expect(FuenteSimulada.instancias).toHaveLength(2);
+      unmount();
+    }
   });
 
   it("cierra la conexión al desmontar y no abre nada sin URL", () => {

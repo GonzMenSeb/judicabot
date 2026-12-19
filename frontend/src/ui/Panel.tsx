@@ -1,7 +1,9 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useId, useRef } from "preact/hooks";
+import { sesionVencida } from "../api/sesion";
+import { AvisoSesion } from "./AvisoSesion";
 import { cx } from "./clases";
-import { useModal } from "./modal";
+import { modalActivo, useModal } from "./modal";
 import { Toasts } from "./Toasts";
 
 export interface ItemPanel {
@@ -30,6 +32,7 @@ export function Panel({ abierto, titulo, items, encabezado, onCerrar, retorno, c
   const desdeFondo = useRef(false);
   const idTitulo = useId();
   useModal(ref, abierto, onCerrar, retorno);
+  const aviso = sesionVencida.value && modalActivo.value === ref.current;
 
   useEffect(() => {
     if (contenido.current) contenido.current.scrollTop = 0;
@@ -54,7 +57,7 @@ export function Panel({ abierto, titulo, items, encabezado, onCerrar, retorno, c
       }}
     >
       {abierto && (
-        <div class="panel-caja">
+        <div class={cx("panel-caja", aviso && "panel-con-aviso")}>
           <p class="panel-titulo" id={idTitulo}>
             {titulo}
           </p>
@@ -75,6 +78,7 @@ export function Panel({ abierto, titulo, items, encabezado, onCerrar, retorno, c
               <path d="M6 6l12 12M18 6L6 18" />
             </svg>
           </button>
+          {aviso && <div class="panel-aviso"><AvisoSesion /></div>}
           <div class="panel-contenido" ref={contenido}>
             {children}
           </div>

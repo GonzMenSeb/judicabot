@@ -84,6 +84,8 @@ dialog.panel { width: min(1100px, 100vw - 3rem); height: min(860px, 100dvh - 3re
 dialog.panel::backdrop { background: rgba(20, 30, 36, 0.55); }
 dialog.panel:focus { outline: none; }
 .panel-caja { position: relative; display: grid; grid-template-columns: 220px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); grid-template-areas: "titulo encabezado" "nav contenido"; height: 100%; }
+.panel-caja.panel-con-aviso { grid-template-rows: auto auto minmax(0, 1fr); grid-template-areas: "titulo encabezado" "nav aviso" "nav contenido"; }
+.panel-aviso { grid-area: aviso; padding-bottom: 0.75rem; }
 .panel-titulo, .panel-nav { background: var(--fondo-2); border-right: 1px solid var(--linea); }
 .panel-titulo { grid-area: titulo; padding: 1.15rem 1.25rem 0.9rem; font-size: 1.15rem; font-weight: 600; }
 .panel-nav { grid-area: nav; padding: 0.25rem 0.75rem 1rem; overflow-y: auto; }
@@ -149,6 +151,7 @@ dialog.panel:focus { outline: none; }
   html:has(dialog.panel[open]) { scrollbar-gutter: auto; }
   dialog.panel { width: 100%; height: 100%; margin: 0; border-radius: 0; }
   .panel-caja { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto minmax(0, 1fr); grid-template-areas: "titulo" "nav" "encabezado" "contenido"; }
+  .panel-caja.panel-con-aviso { grid-template-rows: auto auto auto auto minmax(0, 1fr); grid-template-areas: "titulo" "nav" "encabezado" "aviso" "contenido"; }
   .panel-titulo, .panel-nav { border-right: 0; }
   .panel-titulo { padding: 0.9rem 4rem 0.5rem 1rem; }
   .panel-nav { padding: 0.3rem 1rem 0.7rem; overflow-x: auto; border-bottom: 1px solid var(--linea); }
