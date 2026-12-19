@@ -124,7 +124,7 @@ def test_regenerar_no_reabre_la_decision_y_decidir_sigue_rechazando_un_caso_term
     cliente = terminado(caso, monkeypatch)
     api.regenerar_fallo(caso)
     r = api.decidir(caso, {**DECISION, "resultado": "CONFIRMAR"})
-    assert not r["ok"] and r["estado"] == "terminado" and "No hay una decisión pendiente" in r["error"]
+    assert not r["ok"] and r["estado"] == "terminado" and "la decisión ya fue enviada" in r["error"] and "La suya no se aplicó" in r["error"]
     assert json.loads((caso / "decision.json").read_text(encoding="utf-8"))["resultado"] == DECISION["resultado"]
     assert cliente.total == len(cliente.llamadas)
 
