@@ -78,7 +78,7 @@ app = FastAPI(title="Tutela 2ª instancia", lifespan=_ciclo_de_vida)
 HOSTS_LOCALES = ("127.0.0.1", "localhost", "::1")
 ALLOWED_HOSTS, ALLOWED_HOSTS_DESCARTADOS = hosts.leer_entorno(os.environ.get("ALLOWED_HOSTS"))
 app.add_middleware(GZipMiddleware, minimum_size=500, exclude_content_types=SIN_GZIP)
-app.middleware("http")(acceso.compuerta)
+app.add_middleware(acceso.Compuerta)
 app.add_middleware(CabecerasEstaticas)
 app.add_middleware(hosts.HostsPermitidos, permitidos=ALLOWED_HOSTS)
 

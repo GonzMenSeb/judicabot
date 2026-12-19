@@ -994,6 +994,18 @@ def test_verificar_motivo_explica_404_sin_dar_por_inexistente_la_sentencia(cfg, 
     assert "no encontró la sentencia en esa dirección (HTTP 404)" in cv.motivos[0] and cv.url in cv.motivos[0]
 
 
+def test_verificar_motivo_sin_permiso_de_chrome_da_el_paso_para_concederlo(cfg, monkeypatch):
+    _red_bloqueada(monkeypatch)
+    _extension(monkeypatch, extension._entrega(None, b"", "", causa="permiso"))
+    (cv,) = _verificar(cfg, _p("SU-082/95"))
+    assert cv.estado == "alerta" and cv.relatoria == "inaccesible"
+    motivo = cv.motivos[0]
+    assert "Chrome no deja a la extensión leer la relatoría" in motivo
+    assert "chrome://extensions → Detalles → Acceso al sitio" in motivo and "www.corteconstitucional.gov.co" in motivo
+    assert "administrador" in motivo and "Failed to fetch" not in motivo
+    assert "no indica que la sentencia no exista" in motivo and cv.url in motivo
+
+
 def test_verificar_aviso_distingue_extension_no_conectada_de_rechazo(cfg, monkeypatch):
     _red_bloqueada(monkeypatch)
     respuestas = {

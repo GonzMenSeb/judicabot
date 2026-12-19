@@ -65,7 +65,10 @@ VENCIDA = Entrega("sin_respuesta", None, "la extensión no respondió a tiempo")
 DESCONECTADA = Entrega("sin_respuesta", None, "la extensión se desconectó")
 ERROR_RED = "el navegador no pudo descargar la página; revise el acceso al sitio, la conexión, la VPN o los filtros de red"
 ERRORES_NAVEGADOR = {
-    "permiso": "falta el permiso de Chrome para leer la relatoría; revise el acceso al sitio en los detalles de la extensión",
+    "permiso": (
+        "Chrome no deja a la extensión leer la relatoría: permita www.corteconstitucional.gov.co en chrome://extensions → "
+        "Detalles → Acceso al sitio o, si ya está permitido, pida al administrador que quite el bloqueo de la política del equipo"
+    ),
     "tiempo": "la consulta tardó más de 60 segundos",
     "red": ERROR_RED,
 }
