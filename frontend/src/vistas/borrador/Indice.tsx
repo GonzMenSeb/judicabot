@@ -30,7 +30,7 @@ export function Indice({ entradas, marcas, activa, alSeccion, redaccion, abierto
           const marca = marcas[e.id];
           return (
             <Fragment key={e.id}>
-              {i === primerAnexo && <li class="bor-corte" role="presentation" />}
+              {i === primerAnexo && <li class="bor-corte" aria-hidden="true" />}
               <li class={cx(e.sub && "sub", e.anexo && "anexo")}>
                 <button type="button" aria-current={activa === e.id ? "location" : undefined} onClick={() => alSeccion(e.id)}>
                   <span>{e.titulo}</span>
