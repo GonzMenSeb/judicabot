@@ -73,7 +73,7 @@ describe("lo que se avisa antes de subir", () => {
     elegirRutas(container, ["Exp/01PrimeraInstancia/001.pdf", "Exp/01PrimeraInstancia/002.docx", "Exp/01PrimeraInstancia/Tutela.zip", "Exp/01PrimeraInstancia/foto.png", "Exp/Thumbs.db"]);
     await screen.findByRole("heading", { name: "Carpeta lista" });
     expect(screen.getByText("Se leerán 2 de 5 archivos.")).toBeTruthy();
-    expect(hayAviso(/Se omitirán 2 archivos que el sistema no lee \(«foto\.png», «Tutela\.zip»\)\. Solo se leen PDF/)).toBe(true);
+    expect(hayAviso(/No se leerán 2 archivos \(«foto\.png», «Tutela\.zip»\): se guardan con el caso, pero el sistema no los abre\. Solo se leen PDF/)).toBe(true);
     expect(botonCrear().disabled).toBe(false);
   });
 
@@ -152,20 +152,20 @@ describe("el árbol dice lo mismo que hará el servidor", () => {
       const { container } = render(<NuevoCaso />);
       elegirRutas(container, [`${raiz}/C01Principal/001.pdf`, `${raiz}/C01Principal/002.pdf`]);
       await screen.findByRole("heading", { name: "Carpeta lista" });
-      expect(within(arbol()).queryByText(/se ignora/)).toBeNull();
+      expect(within(arbol()).queryByText(/no se lee/)).toBeNull();
       expect(within(arbol()).getByText("001.pdf")).toBeTruthy();
       expect(within(arbol()).getByText("002.pdf")).toBeTruthy();
       expect(screen.getByText("Se leerán los 2 archivos.")).toBeTruthy();
     },
   );
 
-  it("la carpeta de segunda instancia hermana de la primera sí se ignora, con su número de archivos", async () => {
+  it("la carpeta de segunda instancia hermana de la primera sí se marca como «no se lee», con su número de archivos", async () => {
     simularFetch({});
     const { container } = render(<NuevoCaso />);
     elegirRutas(container, ["Tutela/01PrimeraInstancia/001.pdf", "Tutela/02SegundaInstancia/a.pdf", "Tutela/02SegundaInstancia/b/c.pdf"]);
     await screen.findByRole("heading", { name: "Carpeta lista" });
-    expect(within(arbol()).getByText("se ignora · 2 archivos")).toBeTruthy();
-    expect(within(arbol()).getAllByText(/se ignora/)).toHaveLength(1);
+    expect(within(arbol()).getByText("no se lee · 2 archivos")).toBeTruthy();
+    expect(within(arbol()).getAllByText(/no se lee/)).toHaveLength(1);
   });
 
   it("una subcarpeta con «segunda» dentro de la primera instancia se lee, como hace el servidor", async () => {
@@ -173,7 +173,7 @@ describe("el árbol dice lo mismo que hará el servidor", () => {
     const { container } = render(<NuevoCaso />);
     elegirRutas(container, ["T/01PrimeraInstancia/C01/001.pdf", "T/01PrimeraInstancia/Anexos segunda/002.pdf"]);
     await screen.findByRole("heading", { name: "Carpeta lista" });
-    expect(within(arbol()).queryByText(/se ignora/)).toBeNull();
+    expect(within(arbol()).queryByText(/no se lee/)).toBeNull();
     expect(screen.getByText("Se leerán los 2 archivos.")).toBeTruthy();
   });
 });
