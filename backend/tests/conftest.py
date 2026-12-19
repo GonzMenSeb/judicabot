@@ -75,3 +75,13 @@ def red_bloqueada() -> list[str]:
         mp.setattr(socket.socket, "connect", connect)
         yield intentos
     assert not intentos, f"La prueba intentó usar la red: {intentos}"
+
+
+@pytest.fixture(autouse=True)
+def proveedores_propios_limpios():
+    """Los proveedores propios, sus claves y las claves rechazadas viven en la memoria del proceso: ninguna prueba hereda los de otra."""
+    from tutela2 import proveedores
+
+    proveedores.reiniciar()
+    yield
+    proveedores.reiniciar()

@@ -3,7 +3,7 @@ import type { ComponentChildren } from "preact";
 import { api, cancelable, ErrorApi, esAbortado } from "../../api";
 import { esDetalleDescarte } from "../../api/contrato";
 import type { CasoResumen, InsumosAgregados, JobInicio, ProveedorCaso, RunCuerpo, Termino, TerminoRespuesta } from "../../api/contrato";
-import { cargarEstadoServidor, DATOS_PROVEEDOR, enumerar, estadoServidor, jobActual, casoActual, mostrarToast, nombreModelo, plural, proveedorDelCaso, proveedorSinClave, useTitulo } from "../../estado";
+import { cargarEstadoServidor, claveDe, DATOS_PROVEEDOR, enumerar, estadoServidor, jobActual, casoActual, mostrarToast, nombreModelo, plural, proveedorDelCaso, proveedorSinClave, useTitulo } from "../../estado";
 import { navegar } from "../../rutas";
 import { Aviso, Boton, Cargando, CasoNoEncontrado, DialogoSalida, Migas, Vacio } from "../../ui";
 import type { PropsVista } from "../tipos";
@@ -614,7 +614,14 @@ function VistaDocumentos({ caso }: { caso: string }) {
   const servidor = estadoServidor.value;
   const proveedorDeLaRedaccion = servidor ? (proveedor ?? servidor.proveedor) : null;
   const modelo = !servidor ? null : proveedorDeLaRedaccion === "fake" ? "el proveedor de prueba" : nombreModelo(modeloCaso ?? servidor.modelo);
-  const enviaA = proveedorDeLaRedaccion && proveedorDeLaRedaccion !== "fake" ? DATOS_PROVEEDOR[proveedorDeLaRedaccion].nombre : null;
+  const origenClave = servidor && proveedorDeLaRedaccion === servidor.proveedor ? servidor.clave_origen : "administracion";
+  const conOrigen = servidor && proveedorDeLaRedaccion && proveedorDeLaRedaccion !== "fake" && (proveedorDeLaRedaccion === servidor.proveedor || claveDe(servidor, proveedorDeLaRedaccion));
+  const enviaA =
+    proveedorDeLaRedaccion && proveedorDeLaRedaccion !== "fake"
+      ? `${DATOS_PROVEEDOR[proveedorDeLaRedaccion].nombre}${conOrigen ? `, ${origenClave === "propio" ? "con su propia clave" : "con la clave que configuró la administración"}` : ""}`
+      : null;
+  const claveProblema =
+    servidor && proveedorDeLaRedaccion === servidor.proveedor && servidor.clave_origen === "administracion" && servidor.clave_estado !== "lista" ? servidor.clave_mensaje : null;
   const previas = salidasPrevias(estado.salidas ?? []);
 
   const repetidos = info?.mismo_radicado ?? [];
@@ -828,6 +835,7 @@ function VistaDocumentos({ caso }: { caso: string }) {
         sinLeer={sinLeer.length > 0}
         modelo={modelo}
         enviaA={enviaA}
+        claveProblema={claveProblema}
         guardando={guardando}
         iniciando={iniciando}
         onGuardar={() => void guardar()}

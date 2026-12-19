@@ -1,24 +1,18 @@
-import type { APIRequestContext, Page } from "@playwright/test";
+import type { APIRequestContext } from "@playwright/test";
 import { casosDir, expect, test } from "../apoyo";
 import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const archivo = () => join(casosDir(), ".preferencias.json");
 
-async function asegurarClave(page: Page, request: APIRequestContext): Promise<void> {
-  const { api_key: conClave } = (await (await request.get("/api/ia")).json()) as { api_key: boolean };
-  if (conClave) return;
-  await page.getByRole("region", { name: "Anthropic" }).getByRole("button", { name: "Agregar clave" }).click();
-  const dialogo = page.getByRole("dialog", { name: /^Agregar la clave/ });
-  await dialogo.getByLabel("Clave de la API de Anthropic").fill("sk-ant-e2e-sin-uso");
-  await dialogo.getByRole("button", { name: "Guardar clave" }).click();
-  await expect(page.getByRole("region", { name: "Anthropic" }).getByText("Hay una clave lista.")).toBeVisible();
+async function asegurarClave(request: APIRequestContext): Promise<void> {
+  expect((await request.post("/api/api-key", { data: { key: "sk-ant-e2e-sin-uso" } })).ok()).toBeTruthy();
 }
 
 test("borrar o editar a mano .preferencias.json con el servidor encendido surte efecto y no se atribuye a una variable del servidor", async ({ page, request }) => {
   if (existsSync(archivo())) rmSync(archivo());
+  await asegurarClave(request);
   await page.goto("/#/configuracion/ia");
-  await asegurarClave(page, request);
   expect((await request.put("/api/ia", { data: { proveedor: "anthropic", modelo: "claude-haiku-5-5" } })).ok()).toBeTruthy();
   await page.reload();
   await expect(page.getByRole("radio", { name: /^Haiku 5\.5/ })).toBeChecked();

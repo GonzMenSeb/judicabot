@@ -18,7 +18,7 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from tutela2 import config as cfgmod
-from tutela2 import server, termino
+from tutela2 import proveedores, server, termino
 from tutela2.config import Config, LLMConfig
 from tutela2.correcciones import NoDescartable
 from tutela2.rutas_ajustes_apoderados import CMD_IDENTIFICAR
@@ -823,12 +823,12 @@ def test_api_key_solo_en_memoria(cliente, tmp_path, monkeypatch):
     r = cliente.post("/api/api-key", json={"key": "  sk-ant-prueba-123  "})
     assert r.status_code == 200
     assert "sk-ant" not in r.text
-    assert os.environ["ANTHROPIC_API_KEY"] == "sk-ant-prueba-123"
+    assert "ANTHROPIC_API_KEY" not in os.environ
+    assert proveedores.resolver("anthropic").clave == "sk-ant-prueba-123"
     assert cliente.get("/api/estado-servidor").json()["api_key"] is True
     assert "sk-ant" not in cliente.get("/api/estado-servidor").text
     _subir(cliente, "x", {"a.pdf": b"1"})
     assert not any(b"sk-ant-prueba" in p.read_bytes() for p in tmp_path.rglob("*") if p.is_file())
-    monkeypatch.delenv("ANTHROPIC_API_KEY")
 
 
 def test_estado_servidor_trae_los_festivos_del_anio_anterior_actual_y_siguiente(cliente, monkeypatch):
@@ -852,13 +852,13 @@ def test_clave_de_gemini_solo_en_memoria(cliente, tmp_path, monkeypatch):
     r = cliente.post("/api/gemini-key", json={"key": "  AIza-prueba-456  "})
     assert r.status_code == 200 and r.json() == {"gemini_key": True}
     assert "AIza" not in r.text
-    assert os.environ["GEMINI_API_KEY"] == "AIza-prueba-456"
+    assert "GEMINI_API_KEY" not in os.environ
+    assert proveedores.resolver("gemini").clave == "AIza-prueba-456"
     estado = cliente.get("/api/estado-servidor")
     assert estado.json()["gemini_key"] is True and estado.json()["api_key"] is False and "AIza" not in estado.text
     assert "AIza" not in cliente.get("/api/ia").text
     _subir(cliente, "x", {"a.pdf": b"1"})
     assert not any(b"AIza-prueba" in p.read_bytes() for p in tmp_path.rglob("*") if p.is_file())
-    monkeypatch.delenv("GEMINI_API_KEY")
 
 
 def test_clave_de_gemini_vacia_se_rechaza(cliente, monkeypatch):
@@ -914,8 +914,7 @@ def test_con_una_url_base_propia_se_acepta_una_clave_de_otro_formato(cliente, mo
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://pasarela.interna:4000")
     assert cliente.post("/api/api-key", json={"key": "pasarela-123"}).status_code == 200
-    assert os.environ["ANTHROPIC_API_KEY"] == "pasarela-123"
-    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    assert proveedores.resolver("anthropic").clave == "pasarela-123"
 
 
 def test_el_indicador_de_las_claves_del_entorno_ignora_espacios_y_no_da_por_lista_una_clave_inservible(cliente, monkeypatch):
@@ -1041,12 +1040,12 @@ def test_jev_key_se_guarda_solo_en_el_entorno(cliente, tmp_path, monkeypatch):
     r = cliente.post("/api/jev-key", json={"key": "  k-jev-prueba-123  "})
     assert r.status_code == 200 and r.json() == {"jev_key": True}
     assert "k-jev-prueba" not in r.text
-    assert os.environ["JEV_API_KEY"] == "k-jev-prueba-123"
+    assert "JEV_API_KEY" not in os.environ
+    assert proveedores.resolver("jev").clave == "k-jev-prueba-123"
     estado = cliente.get("/api/estado-servidor")
     assert estado.json()["jev_key"] is True and "k-jev-prueba" not in estado.text
     _subir(cliente, "x", {"a.pdf": b"1"})
     assert not any(b"k-jev-prueba" in p.read_bytes() for p in tmp_path.rglob("*") if p.is_file())
-    monkeypatch.delenv("JEV_API_KEY")
 
 
 def test_jev_key_vacia_se_rechaza(cliente, monkeypatch):

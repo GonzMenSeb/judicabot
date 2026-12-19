@@ -7,7 +7,6 @@ import http.client
 import json
 import logging
 import os
-import re
 import socket
 import ssl
 import threading
@@ -19,21 +18,22 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Callable, Protocol
 
+from tutela2 import proveedores
 from tutela2.config import Config
 from tutela2.models import LlamadaIA, limpiar_control
+from tutela2.proveedores import clave_valida
 
 log = logging.getLogger("tutela2.jev")
 
 MAX_CHARS_ERROR = 300
-CLAVE_VALIDA = re.compile(r"[\x21-\x7e]+")
 SONDEO_S = 0.1
 MIN_ESPERA_S = 0.001
 TROZO_BYTES = 65536
 SIN_ACCION = "Puede continuar sin esa opinión."
 ACCION_TRANSITORIA = "Puede continuar sin esa opinión o intentarlo de nuevo más tarde."
 ACCIONES = {
-    "clave_invalida": "Corrija JEV_API_KEY o use el botón de la clave en Configuración > Inteligencia artificial.",
-    "clave_rechazada": "Revise la clave en Configuración > Inteligencia artificial.",
+    "clave_invalida": "Avise al administrador del sistema (JEV_API_KEY) o agregue su propia clave de Jev en Configuración > Inteligencia artificial > Mis proveedores.",
+    "clave_rechazada": "Si es la clave de la administración, avise al administrador del sistema; si es la suya, revísela en Configuración > Inteligencia artificial > Mis proveedores.",
     "no_disponible": ACCION_TRANSITORIA,
     "saturado": ACCION_TRANSITORIA,
     "tiempo_agotado": ACCION_TRANSITORIA,
@@ -152,10 +152,6 @@ def _abridor(conexiones: _Conexiones) -> urllib.request.OpenerDirector:
     return urllib.request.build_opener(_SinRedireccion, ManejadorHttp, ManejadorHttps)
 
 
-def clave_valida(clave: str) -> bool:
-    return CLAVE_VALIDA.fullmatch(clave) is not None
-
-
 def descripcion_error(error: Exception) -> str:
     return str(error) if isinstance(error, ErrorJev) else MENSAJE_INESPERADO
 
@@ -267,6 +263,7 @@ class HttpJev:
         pausa_s: float = 1.0,
         base_url: str = "https://api.typesafe.ai",
         omitir: threading.Event | None = None,
+        al_rechazar: Callable[[], None] | None = None,
     ) -> None:
         self.clave = clave
         self.timeout_s = timeout_s
@@ -274,6 +271,7 @@ class HttpJev:
         self.pausa_s = pausa_s
         self.base_url = base_url.rstrip("/")
         self.omitir = omitir
+        self.al_rechazar = al_rechazar
 
     def _omitida(self) -> bool:
         return self.omitir is not None and self.omitir.is_set()
@@ -287,6 +285,8 @@ class HttpJev:
             try:
                 resp = self._enviar(datos, limite)
             except ErrorJev as e:
+                if e.causa == "clave_rechazada" and self.al_rechazar is not None:
+                    self.al_rechazar()
                 e.fallos_previos = list(previos)
                 pausa = self.pausa_s * 2**intento
                 if not e.reintentable or intento == self.reintentos or time.monotonic() + pausa >= limite:
@@ -425,17 +425,15 @@ def omitir_jev(job_id: str) -> bool:
 
 
 def estado_clave() -> tuple[bool, bool]:
-    """(clave utilizable, hay una clave pero no es válida) de la variable JEV_API_KEY."""
-    clave = os.environ.get("JEV_API_KEY", "").strip()
-    valida = clave_valida(clave)
-    return valida, bool(clave) and not valida
+    """(clave utilizable, hay una clave pero no es válida) de la clave de Jev que se usaría ahora (la propia elegida o la de la administración)."""
+    return proveedores.estado_jev()
 
 
 def cliente_jev(cfg: Config) -> JevClient | None:
-    clave = os.environ.get("JEV_API_KEY", "").strip()
+    clave = proveedores.resolver("jev").clave
     if cfg.jev.modo == "apagado" or not clave:
         return None
-    return HttpJev(clave, cfg.jev.timeout_s, omitir=_OMISION.get())
+    return HttpJev(clave, cfg.jev.timeout_s, omitir=_OMISION.get(), al_rechazar=lambda: proveedores.registrar_rechazo("jev"))
 
 
 def transcribir_preguntas(preguntas: dict[str, dict]) -> str:

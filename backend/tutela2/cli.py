@@ -21,6 +21,7 @@ COMANDOS = (
     "decidir",
     "continuar",
     "jev-bench",
+    "proveedores",
 )
 RAIZ_REPO = Path(__file__).resolve().parents[2]
 
@@ -102,10 +103,49 @@ def _jev_bench(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int
     return 0
 
 
+ESTADOS_ADMIN = {
+    "lista": "lista",
+    "sin_clave": "sin clave (no está configurada)",
+    "invalida": "no es válida",
+    "ilegible": "el archivo no se puede leer",
+    "rechazada": "rechazada por el proveedor",
+}
+
+
+def _proveedores(args: argparse.Namespace) -> int:
+    """Estado de lo que provee la administración, sin claves ni llamadas de red: sale con 0 solo si el proveedor predeterminado está listo."""
+    from tutela2 import proveedores
+
+    try:
+        archivo = Path(os.environ.get("CASOS_DIR") or RAIZ_REPO / "casos").expanduser() / ".preferencias.json"
+        resumen = proveedores.resumen_admin(archivo)
+    except Exception as e:
+        print(f"tutela2 proveedores: no se pudo leer la configuración ({type(e).__name__}).", file=sys.stderr)
+        return 2
+    predeterminado = next(p for p in resumen["redaccion"]["proveedores"] if p["predeterminado"])
+    if args.json:
+        print(json.dumps(resumen, ensure_ascii=False, indent=2))
+    else:
+        for grupo, titulo in (("redaccion", "Redacción"), ("jev", "Jev")):
+            for p in resumen[grupo]["proveedores"]:
+                origen = ""
+                if p["origen"] == "archivo":
+                    origen = ", el archivo indicado no existe" if p["estado"] == "sin_clave" else ", desde un archivo"
+                elif p["origen"] == "env":
+                    origen = ", desde una variable de entorno"
+                marca = " (predeterminado)" if p["predeterminado"] and grupo == "redaccion" else ""
+                print(f"{titulo}: {proveedores.NOMBRES[p['tipo']]}{marca}: {ESTADOS_ADMIN[p['estado']]}{origen}.")
+        print(f"Proveedores propios de los usuarios: {'permitidos' if resumen['propios_permitidos'] else 'bloqueados'}.")
+        for a in resumen["ajustes_guardados"]:
+            print(f"Ajuste guardado «{a['campo']}»: {'rige sobre la administración' if a['rige'] else 'no rige, se usa el de la administración'}.")
+    return 0 if predeterminado["estado"] == "lista" else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="tutela2", description="Proyecto de fallos de tutela de segunda instancia")
     parser.add_argument("comando", choices=COMANDOS)
     parser.add_argument("--caso", type=Path, help="Carpeta del caso")
+    parser.add_argument("--json", action="store_true", help="Solo para proveedores: el estado como un objeto JSON (versión 1)")
     parser.add_argument("--decision", type=Path, help="Archivo JSON con la decisión (solo para decidir)")
     parser.add_argument("--roles", type=Path, help="JSON {doc_id: rol} (solo para revisar)")
     parser.add_argument("--auto", type=Path, help="JSON con los datos del auto (solo para revisar)")
@@ -136,6 +176,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.comando == "jev-bench":
         return _jev_bench(parser, args)
+    if args.comando == "proveedores":
+        return _proveedores(args)
 
     if args.comando == "config-default":
         resultado = api.config_default()

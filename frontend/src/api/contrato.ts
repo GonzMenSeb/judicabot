@@ -427,12 +427,23 @@ export interface PreferenciasIaCuerpo {
   max_retries?: number;
 }
 
+export type EstadoClave = "lista" | "sin_clave" | "invalida" | "ilegible" | "rechazada";
+export type OrigenClave = "administracion" | "propio";
+
 export interface EstadoServidor {
   proveedor: Proveedor;
   api_key: boolean;
   gemini_key: boolean;
   jev_key: boolean;
   jev_key_invalida: boolean;
+  /** De quién es la clave que usaría hoy el proveedor que redacta: la de la administración o la de un proveedor propio del usuario. */
+  clave_origen: OrigenClave;
+  /** Estado de esa clave; «lista» es que está presente y bien formada (no se prueba con el proveedor hasta usarla). */
+  clave_estado: EstadoClave;
+  /** Qué pasa y quién debe corregirlo cuando la clave no está lista; `null` si está lista. */
+  clave_mensaje: string | null;
+  /** `false` si la administración no deja agregar proveedores propios en este servidor. */
+  propios_permitidos: boolean;
   modelo: string;
   modelos: string[];
   modelos_gemini: string[];
@@ -663,4 +674,59 @@ export interface PaginaExpediente {
   texto: string;
   ocr: boolean;
   es_pdf: boolean;
+}
+
+export type TipoProveedor = Proveedor | "jev";
+
+export interface ProveedorVista {
+  /** `admin-anthropic`, `admin-gemini` o `admin-jev` para los de la administración; `propio-…` para los del usuario. */
+  id: string;
+  tipo: TipoProveedor;
+  nombre: string;
+  origen: OrigenClave;
+  /** El modelo que fija este proveedor propio; `null` usa el de las preferencias (y siempre en los de la administración). */
+  modelo: string | null;
+  /** `lista` es que la clave está presente y bien formada: no se prueba con el proveedor hasta usarla. Nunca se devuelve la clave. */
+  estado: EstadoClave;
+  /** Qué pasa y quién debe corregirlo cuando el estado no es `lista`. */
+  mensaje: string | null;
+  /** El proveedor que dejó la administración: no se puede quitar y es el que rige cuando el usuario no eligió otro. */
+  predeterminado: boolean;
+  activo: boolean;
+  eliminable: boolean;
+}
+
+export interface GrupoProveedores {
+  activo: string;
+  predeterminado: string;
+  proveedores: ProveedorVista[];
+}
+
+export interface AjusteGuardado {
+  campo: string;
+  etiqueta: string;
+  guardado: string;
+  /** Lo que fija la administración para ese ajuste. */
+  administracion: string;
+  variable: string;
+  /** `true` si el usuario lo fijó a propósito y manda sobre la administración; `false` si es de antes y se usa el de la administración. */
+  rige: boolean;
+}
+
+export interface ProveedoresEstado {
+  /** `false` si la administración no deja agregar proveedores propios en este servidor. */
+  propios_permitidos: boolean;
+  max_propios: number;
+  /** Siempre `false`: las claves propias viven solo en la memoria del servidor y se pierden al reiniciarlo. */
+  propios_persisten: boolean;
+  redaccion: GrupoProveedores;
+  jev: GrupoProveedores;
+  ajustes_guardados: AjusteGuardado[];
+}
+
+export interface ProveedorNuevo {
+  tipo: TipoProveedor;
+  clave: string;
+  nombre?: string | null;
+  modelo?: string | null;
 }

@@ -4,9 +4,6 @@
 .ia-sec h2 { font-size: 1.15rem; font-weight: 600; }
 .ia-sec > .sub { font-size: 0.92rem; margin: 0.15rem 0 1rem; }
 
-.ia-aviso-clave { margin-top: 1rem; }
-.ia-aviso-datos { margin-bottom: 1rem; }
-.ia-aviso-datos a { color: inherit; }
 .ia-opciones { display: grid; gap: 1rem; margin-top: 1.4rem; }
 .ia-opciones h3 { font-size: 0.98rem; font-weight: 600; }
 .ia-razonamiento { max-width: 24rem; }
@@ -19,10 +16,6 @@
 .ia-op b { font-weight: 600; }
 .ia-op small { color: var(--suave); font-size: 0.86rem; }
 
-.ia-clave { display: flex; flex-wrap: wrap; align-items: center; gap: 0.7rem 1.2rem; max-width: 36rem; }
-.ia .estado-clave { display: flex; align-items: center; gap: 0.5rem; font-size: 0.9rem; }
-.ia .estado-clave .punto { background: var(--ok); }
-.ia .estado-clave .punto.mal { background: var(--alerta); }
 
 .ia-jev-detalle { display: grid; gap: 1.4rem; margin-top: 1.2rem; }
 .ia-rango { display: flex; align-items: center; gap: 0.9rem; max-width: 24rem; }
@@ -55,3 +48,36 @@
 @media (max-width: 560px) {
   .ia-tarjetas.ia-tarjetas-dos { grid-template-columns: 1fr; }
 }
+
+.prov-grupo { margin-top: 1.6rem; }
+.prov-grupo > h3 { font-size: 0.98rem; font-weight: 600; }
+.prov-grupo > .sub { margin: 0.15rem 0 0; font-size: 0.9rem; }
+.prov-lista { display: grid; gap: 0.6rem; margin: 0.8rem 0 0; padding: 0; list-style: none; }
+.prov-op { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.5rem 1rem; align-items: start; padding: 0.85rem 1rem; border: 1px solid var(--linea); border-radius: 10px; background: #fff; }
+.prov-op:hover { border-color: var(--acento); }
+.prov-op.sel { border-color: var(--acento); box-shadow: 0 0 0 2px var(--acento-fondo); }
+.prov-op:has(input:focus-visible) { outline: 2px solid var(--foco); outline-offset: 2px; }
+.prov-eleccion { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.2rem 0.75rem; align-items: start; cursor: pointer; }
+.prov-eleccion input[type=radio] { width: 1.1rem; height: 1.1rem; margin: 0.22rem 0 0; accent-color: var(--acento); }
+.prov-eleccion input:focus-visible { outline: none; }
+.prov-texto { display: grid; gap: 0.3rem; min-width: 0; }
+.prov-titulo { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.5rem; }
+.prov-titulo b { font-weight: 600; overflow-wrap: anywhere; }
+.prov-texto small { color: var(--suave); font-size: 0.86rem; }
+.prov-estado { display: flex; align-items: center; gap: 0.5rem; font-size: 0.9rem; }
+.prov-estado .punto { background: var(--ok); }
+.prov-estado.pendiente .punto { background: var(--alerta); }
+.prov-estado.malo .punto { background: var(--mal); }
+.prov-estado.malo { color: var(--mal); }
+.prov-fijo { display: flex; align-items: flex-start; gap: 0.4rem; }
+.prov-fijo svg { flex: none; margin-top: 0.18rem; color: var(--tenue); }
+.prov-acciones { display: flex; align-items: center; align-self: center; }
+.prov-agregar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 1rem; margin-top: 0.9rem; }
+.prov-nota { color: var(--suave); font-size: 0.88rem; }
+.prov-nota-ajustes { margin-top: 0.5rem; }
+.prov-aviso { margin-top: 0.9rem; }
+.prov-memoria { margin-top: 1.6rem; }
+.prov-modelo-fijo { margin-top: 0.8rem; }
+.prov-campos { display: grid; gap: 1rem; }
+.ia-tarjetas.prov-tipo .ia-op { padding: 0.7rem 0.9rem; }
+.dialogo p + p { margin-top: 0.6rem; }

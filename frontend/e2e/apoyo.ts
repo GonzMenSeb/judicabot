@@ -12,6 +12,19 @@ export const raiz = (): string => {
   if (!valor) throw new Error("E2E_RAIZ no está definida");
   return valor;
 };
+export const claveAdministracion = (): string => process.env.E2E_CLAVE_ADMINISTRACION ?? "";
+export const claveJevAdministracion = (): string => process.env.E2E_CLAVE_JEV_ADMINISTRACION ?? "";
+interface ListaProveedores {
+  proveedores: { id: string; origen: string }[];
+}
+
+export async function quitarProveedoresPropios(request: APIRequestContext): Promise<void> {
+  const estado = (await (await request.get("/api/ia/proveedores")).json()) as { redaccion: ListaProveedores; jev: ListaProveedores };
+  for (const p of [...estado.redaccion.proveedores, ...estado.jev.proveedores]) {
+    if (p.origen === "propio") await request.delete(`/api/ia/proveedores/${encodeURIComponent(p.id)}`);
+  }
+}
+
 export const insumos = (): string => join(raiz(), "insumos", "01PrimeraInstancia");
 export const casosDir = (servidor = "abierto"): string => join(raiz(), servidor, "casos");
 export const descargas = (): string => {

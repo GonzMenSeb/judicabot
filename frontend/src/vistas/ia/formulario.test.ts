@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ErrorApi, MENSAJE_NO_DISPONIBLE, MENSAJE_RED, MENSAJE_RESPUESTA } from "../../api/cliente";
 import type { PreferenciasIa } from "../../api/contrato";
-import { aCuerpo, aFormulario, avisoTokens, enteroConMiles, igual, leerErrorServidor, nivelAjustado, validar } from "./formulario";
+import { aCuerpo, aFormulario, avisoTokens, conservarEdiciones, enteroConMiles, igual, leerErrorServidor, nivelAjustado, validar } from "./formulario";
 
 const prefs: PreferenciasIa = {
   proveedor: "anthropic",
@@ -31,7 +31,6 @@ describe("formulario", () => {
     expect(igual(f, aFormulario(prefs))).toBe(true);
     expect(igual({ ...f, maxTokens: " 64000 " }, f)).toBe(true);
     expect(igual({ ...f, maxRetries: "2" }, f)).toBe(false);
-    expect(igual({ ...f, proveedor: "gemini" }, f)).toBe(false);
     expect(igual({ ...f, razonamiento: "low" }, f)).toBe(false);
   });
 
@@ -104,24 +103,30 @@ describe("formulario", () => {
       max_tokens: 32000,
       max_retries: 2,
     });
-    expect(aCuerpo(f, { ...prefs, gemini_key: false })).not.toHaveProperty("gemini");
-    const sinAnthropic = aCuerpo(f, { ...prefs, api_key: false });
-    expect(sinAnthropic).not.toHaveProperty("modelo");
-    expect(sinAnthropic).not.toHaveProperty("effort");
     expect(aCuerpo(f, { ...prefs, modelos_gemini: [] })).not.toHaveProperty("gemini");
-    expect(aCuerpo(f, { ...prefs, api_key: false, gemini_key: false })).toEqual({
+    expect(aCuerpo(f, { ...prefs, modelos: [] })).not.toHaveProperty("modelo");
+    expect(aCuerpo(f, { ...prefs, modelos: [], modelos_gemini: [] })).toEqual({
       jev: { modo: "relleno", umbral: 0.5 },
       max_tokens: 32000,
       max_retries: 2,
     });
   });
 
-  it("solo envía el proveedor cuando el usuario lo cambió", () => {
+  it("el proveedor ya no es parte del formulario: se elige en Mis proveedores y no viaja al guardar", () => {
     const f = aFormulario(prefs);
-    expect(aCuerpo(f, prefs)).not.toHaveProperty("proveedor");
-    expect(aCuerpo({ ...f, proveedor: "gemini" }, prefs)).toMatchObject({ proveedor: "gemini" });
-    expect(aCuerpo({ ...f, proveedor: "gemini" }, { ...prefs, proveedor: "gemini" })).not.toHaveProperty("proveedor");
-    expect(aCuerpo({ ...f, proveedor: "anthropic" }, { ...prefs, proveedor: "gemini" })).toMatchObject({ proveedor: "anthropic" });
+    expect(f).not.toHaveProperty("proveedor");
+    expect(aCuerpo({ ...f, maxRetries: "2" }, { ...prefs, proveedor: "gemini" })).toEqual({ max_retries: 2 });
+  });
+
+  it("conserva las ediciones sin guardar y toma del servidor lo que el usuario no tocó", () => {
+    const anterior = prefs;
+    const f = { ...aFormulario(anterior), maxRetries: "3", modo: "relleno" as const };
+    const nueva = { ...anterior, effort: "max" as const, jev: { ...anterior.jev, modo: "sombra" as const }, max_retries: 5 };
+    const fusion = conservarEdiciones(f, anterior, nueva);
+    expect(fusion.effort).toBe("max");
+    expect(fusion.maxRetries).toBe("3");
+    expect(fusion.modo).toBe("relleno");
+    expect(conservarEdiciones(aFormulario(anterior), anterior, nueva)).toEqual(aFormulario(nueva));
   });
 
   it("valida rangos, enteros y modelos desconocidos", () => {
@@ -140,13 +145,13 @@ describe("formulario", () => {
     expect(validar({ ...f, umbral: 101 }, prefs).umbral).toBeTruthy();
   });
 
-  it("valida el modelo y el nivel de Gemini solo con su clave", () => {
+  it("valida el modelo y el nivel de Gemini mientras el servidor permita modelos de Gemini", () => {
     const f = aFormulario(prefs);
     expect(validar({ ...f, modeloGemini: "gemini-4-carbon" }, prefs).gemini_modelo).toBe("Elija uno de los modelos disponibles.");
     expect(validar({ ...f, modeloGemini: "gemini-4-argon" }, prefs).razonamiento).toBe("Elija un nivel que admita el modelo.");
     expect(validar({ ...f, modeloGemini: "gemini-4-argon", razonamiento: "high" }, prefs)).toEqual({});
-    expect(validar({ ...f, modeloGemini: "gemini-4-carbon" }, { ...prefs, gemini_key: false })).toEqual({});
-    expect(validar({ ...f, modelo: "otro" }, { ...prefs, api_key: false })).toEqual({});
+    expect(validar({ ...f, modeloGemini: "gemini-4-carbon" }, { ...prefs, modelos_gemini: [] })).toEqual({});
+    expect(validar({ ...f, modelo: "otro" }, { ...prefs, modelos: [] })).toEqual({});
   });
 
   it("ajusta el nivel al cambiar a un modelo que no lo admite", () => {
@@ -163,7 +168,8 @@ describe("formulario", () => {
       new ErrorApi(422, { errores: [{ campo: "gemini.razonamiento", mensaje: "con gemini-4-argon debe ser uno de: low, medium o high." }, { campo: "proveedor", mensaje: "no." }] }, "Error 422"),
       "x",
     );
-    expect(gemini.campos).toEqual({ razonamiento: "Con gemini-4-argon debe ser uno de: low, medium o high.", proveedor: "No." });
+    expect(gemini.campos).toEqual({ razonamiento: "Con gemini-4-argon debe ser uno de: low, medium o high." });
+    expect(gemini.generales).toEqual(["proveedor: No."]);
     expect(leerErrorServidor(new ErrorApi(422, { errores: [{ campo: "gemini.modelo", mensaje: "m." }] }, "Error 422"), "x").campos).toEqual({ gemini_modelo: "M." });
     expect(leerErrorServidor(new ErrorApi(422, "Clave inválida.", "Clave inválida."), "x").generales).toEqual(["Clave inválida."]);
     expect(leerErrorServidor(new ErrorApi(502, null, "Error 502"), "x").generales).toEqual([MENSAJE_NO_DISPONIBLE]);

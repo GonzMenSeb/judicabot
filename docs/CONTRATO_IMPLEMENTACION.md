@@ -237,7 +237,7 @@ El cliente LLM sale de `llm.cliente_para(cfg)`, con `cfg` leído de `config.json
 
 - **Arranque:** FastAPI con `uv run tutela2-ui`, que levanta uvicorn en `127.0.0.1:8000`. `CASOS_DIR` vale por defecto `<repo>/casos`.
 - **Ejecución en segundo plano:** cada `run` corre en un hilo (`threading.Thread`) con un id de job. Un `logging.Handler` captura el log del job. Las salidas en `jobs[id] = {estado: corriendo|terminado|error, log: [...], resultado}`.
-- **API key:** `POST /api/api-key {key}` hace `os.environ["ANTHROPIC_API_KEY"] = key`, solo en memoria del proceso; nunca se escribe a disco ni se devuelve. `GET /api/estado-servidor` responde `{api_key, jev_key, modelo, modelos}`, donde `modelos` son los de `MODELOS` que permite la variable opcional `TUTELA2_MODELOS_PERMITIDOS` (todos si no está definida) y `modelo` puede quedar fuera de esa lista.
+- **API key:** la clave de la administración llega por `ANTHROPIC_API_KEY` o `ANTHROPIC_API_KEY_FILE` (igual para Gemini y Jev); `POST /api/api-key {key}` crea el proveedor propio `propio-anthropic` (solo en memoria del proceso, sin tocar `os.environ`; nunca se escribe a disco ni se devuelve). Ver *Proveedores de IA* en el README y `GET /api/ia/proveedores`. `GET /api/estado-servidor` responde `{api_key, jev_key, modelo, modelos}`, donde `modelos` son los de `MODELOS` que permite la variable opcional `TUTELA2_MODELOS_PERMITIDOS` (todos si no está definida) y `modelo` puede quedar fuera de esa lista.
 
 | Ruta | Respuesta |
 |---|---|

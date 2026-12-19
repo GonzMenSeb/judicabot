@@ -6,8 +6,9 @@ import logging
 import os
 import tempfile
 import threading
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Iterable, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, ValidationInfo, field_validator, model_validator
 from pydantic_core import PydanticCustomError
@@ -41,6 +42,20 @@ _VARIABLES = {
     ("effort",): "TUTELA2_EFFORT",
     ("max_tokens",): "TUTELA2_MAX_TOKENS",
     ("max_retries",): "TUTELA2_MAX_RETRIES",
+}
+
+CLAVE_FIJADAS = "fijadas"
+CAMPOS = tuple(".".join(ruta) for ruta in _VARIABLES)
+ETIQUETAS = {
+    "proveedor": "Proveedor de redacción",
+    "modelo": "Modelo de Anthropic",
+    "gemini.modelo": "Modelo de Gemini",
+    "gemini.razonamiento": "Nivel de razonamiento de Gemini",
+    "jev.modo": "Modo de Jev",
+    "jev.umbral": "Confianza mínima de Jev",
+    "effort": "Esfuerzo de razonamiento",
+    "max_tokens": "Máximo de tokens de salida",
+    "max_retries": "Reintentos por llamada",
 }
 
 _LOCK = threading.RLock()
@@ -181,19 +196,99 @@ def _depurar(bruto: Any, origen: str) -> Preferencias:
     return _depurar_con_ignoradas(bruto, origen)[0]
 
 
-def _leer_con_problema(archivo: Path) -> tuple[Preferencias, str | None]:
-    """Las preferencias del archivo y, si existe pero no se pudo usar (entero o en parte), por qué, en español."""
+def _separar_fijadas(datos: Any) -> tuple[Any, frozenset[str]]:
+    """Quita del objeto del archivo la lista ``fijadas`` (los ajustes que el usuario fijó a propósito sobre un valor de la administración)."""
+    if not isinstance(datos, dict) or CLAVE_FIJADAS not in datos:
+        return datos, frozenset()
+    crudas = datos[CLAVE_FIJADAS]
+    fijadas = frozenset(c for c in crudas if isinstance(c, str) and c in CAMPOS) if isinstance(crudas, list) else frozenset()
+    return {k: v for k, v in datos.items() if k != CLAVE_FIJADAS}, fijadas
+
+
+def _leer_completo(archivo: Path) -> tuple[Preferencias, str | None, frozenset[str]]:
+    """Las preferencias del archivo, por qué no se pudo usar (si existe y no, entero o en parte; en español) y los ajustes fijados."""
     if not archivo.is_file():
-        return Preferencias(), None
+        return Preferencias(), None, frozenset()
     datos, motivo = validacion.leer_json_objeto(archivo)
     if datos is None:
-        return Preferencias(), f"no se pudo leer: {motivo}"
+        return Preferencias(), f"no se pudo leer: {motivo}", frozenset()
+    datos, fijadas = _separar_fijadas(datos)
     prefs, ignoradas = _depurar_con_ignoradas(datos, archivo.name)
-    return prefs, (f"tiene valores que no se pueden usar y se ignoran: {', '.join(ignoradas)}" if ignoradas else None)
+    problema = f"tiene valores que no se pueden usar y se ignoran: {', '.join(ignoradas)}" if ignoradas else None
+    return prefs, problema, fijadas
+
+
+def _leer_con_problema(archivo: Path) -> tuple[Preferencias, str | None]:
+    """Las preferencias del archivo y, si existe pero no se pudo usar (entero o en parte), por qué, en español."""
+    prefs, problema, _ = _leer_completo(archivo)
+    return prefs, problema
 
 
 def leer(archivo: Path) -> Preferencias:
     return _leer_con_problema(archivo)[0]
+
+
+def entorno_administrado(variable: str) -> str | None:
+    """El valor que la administración dio a ``variable`` al arrancar el servidor: el del entorno sin lo que este proceso copió de lo guardado."""
+    with _LOCK:
+        valor = os.environ.get(variable)
+        if variable in _APLICADAS and valor == _APLICADAS[variable]:
+            return _ORIGINALES.get(variable)
+    return valor
+
+
+def desde_entorno_administrado() -> Preferencias:
+    bruto: dict[str, Any] = {}
+    for ruta, variable in _VARIABLES.items():
+        valor = (entorno_administrado(variable) or "").strip()
+        if valor:
+            destino = bruto
+            for parte in ruta[:-1]:
+                destino = destino.setdefault(parte, {})
+            destino[ruta[-1]] = valor
+    return _depurar(bruto, "el entorno")
+
+
+def _que_rigen(guardadas: Preferencias, fijadas: frozenset[str]) -> Preferencias:
+    """Lo guardado que de verdad rige: un valor que la administración también fija solo manda si el usuario lo fijó a propósito.
+
+    Lo guardado por versiones anteriores, o editado a mano, no tapa lo que la administración cambie después."""
+    admin, propias = _a_dict(desde_entorno_administrado()), _a_dict(guardadas)
+    datos = copy.deepcopy(propias)
+    for ruta in _VARIABLES:
+        if ".".join(ruta) not in fijadas and _valor(admin, ruta) is not None:
+            _quitar(datos, ruta)
+    if _valor(propias, ("gemini", "modelo")) is not None and _valor(datos, ("gemini", "modelo")) is None and "gemini.razonamiento" not in fijadas:
+        _quitar(datos, ("gemini", "razonamiento"))
+    return _depurar(datos, "lo guardado")
+
+
+def leer_que_rige(archivo: Path) -> Preferencias:
+    prefs, _, fijadas = _leer_completo(archivo)
+    return _que_rigen(prefs, fijadas)
+
+
+@dataclass(frozen=True)
+class Ajuste:
+    campo: str
+    etiqueta: str
+    guardado: str
+    administracion: str
+    variable: str
+    rige: bool
+
+
+def ajustes_guardados(archivo: Path) -> list[Ajuste]:
+    """Lo guardado que difiere de lo que fija la administración, con si rige (el usuario lo fijó a propósito) o ya no (se usa el de la administración)."""
+    prefs, _, fijadas = _leer_completo(archivo)
+    admin, propias = _a_dict(desde_entorno_administrado()), _a_dict(prefs)
+    ajustes = []
+    for ruta, variable in _VARIABLES.items():
+        campo = ".".join(ruta)
+        guardado, fijado = _valor(propias, ruta), _valor(admin, ruta)
+        if guardado is not None and fijado is not None and guardado != fijado:
+            ajustes.append(Ajuste(campo, ETIQUETAS[campo], str(guardado), str(fijado), variable, campo in fijadas))
+    return ajustes
 
 
 AVISO_ILEGIBLE = (
@@ -231,17 +326,63 @@ def _escribir(archivo: Path, datos: dict[str, Any]) -> None:
         raise
 
 
+def _datos_con_fijadas(datos: dict[str, Any], fijadas: Iterable[str]) -> dict[str, Any]:
+    return {**datos, CLAVE_FIJADAS: sorted(fijadas)} if fijadas else datos
+
+
 def actualizar_con_copia(archivo: Path, cambios: Preferencias) -> tuple[Preferencias, Path | None]:
     """Guarda ``cambios`` sobre lo que haya. Si el archivo existía y no se pudo usar (entero o en parte), antes se
-    guarda una copia y se devuelve su ruta: lo que se descartaba no se pierde sin avisar."""
+    guarda una copia y se devuelve su ruta: lo que se descartaba no se pierde sin avisar.
+
+    Lo que se guarda y difiere de un valor que la administración también fija queda anotado en ``fijadas``: así rige. Guardar
+    el mismo valor que la administración no es un ajuste propio y no se anota, así que un cambio posterior de la consola sí rige."""
     with _LOCK:
-        actuales, problema = _leer_con_problema(archivo)
-        datos = _fusionar(_a_dict(actuales), _a_dict(cambios))
+        actuales, problema, fijadas = _leer_completo(archivo)
+        nuevos = _a_dict(cambios)
+        datos = _fusionar(_a_dict(actuales), nuevos)
         prefs = Preferencias.model_validate(datos, context=COMPLETAS)
+        admin = _a_dict(desde_entorno_administrado())
+        fijadas = frozenset(
+            ".".join(ruta)
+            for ruta in _VARIABLES
+            if _valor(datos, ruta) is not None
+            and _valor(admin, ruta) is not None
+            and (".".join(ruta) in fijadas if _valor(nuevos, ruta) is None else _valor(nuevos, ruta) != _valor(admin, ruta))
+        )
         copia = almacenamiento.copia_de_respaldo(archivo) if problema is not None else None
-        _escribir(archivo, datos)
-        aplicar_entorno(prefs)
+        _escribir(archivo, _datos_con_fijadas(datos, fijadas))
+        aplicar_entorno(_que_rigen(prefs, fijadas))
         return prefs, copia
+
+
+def quitar_campos(archivo: Path, campos: Iterable[str]) -> None:
+    """Borra de lo guardado los ``campos`` (y su anotación de fijados): vuelve a regir lo que fije la administración o el valor por defecto."""
+    quitar = set(campos)
+    with _LOCK:
+        actuales, problema, fijadas = _leer_completo(archivo)
+        if not archivo.is_file() or not quitar & set(CAMPOS):
+            return
+        datos = _a_dict(actuales)
+        for ruta in _VARIABLES:
+            if ".".join(ruta) in quitar:
+                _quitar(datos, ruta)
+        fijadas = frozenset(c for c in fijadas if c not in quitar)
+        prefs = Preferencias.model_validate(datos, context=COMPLETAS)
+        if problema is not None:
+            almacenamiento.copia_de_respaldo(archivo)
+        _escribir(archivo, _datos_con_fijadas(datos, fijadas))
+        aplicar_entorno(_que_rigen(prefs, fijadas))
+
+
+def restablecer(archivo: Path) -> list[str]:
+    """Quita de lo guardado todo lo que la administración también fija (rija o no); devuelve los campos que quitó."""
+    with _LOCK:
+        prefs, _, _ = _leer_completo(archivo)
+        admin, propias = _a_dict(desde_entorno_administrado()), _a_dict(prefs)
+        campos = [".".join(ruta) for ruta in _VARIABLES if _valor(admin, ruta) is not None and _valor(propias, ruta) is not None]
+        if campos:
+            quitar_campos(archivo, campos)
+        return campos
 
 
 def actualizar(archivo: Path, cambios: Preferencias) -> Preferencias:
@@ -320,6 +461,11 @@ def origenes(guardadas: Preferencias, vigentes: Preferencias) -> dict[str, dict[
             origen = {"fuente": "entorno", "variable": variable}
         salida[".".join(ruta)] = origen
     return salida
+
+
+def proveedor_de_la_administracion() -> str:
+    """El tipo de proveedor que la administración dejó como predeterminado (``TUTELA2_PROVEEDOR_LLM``; sin ella, Anthropic)."""
+    return desde_entorno_administrado().proveedor or "anthropic"
 
 
 def proveedor_activo(prefs: Preferencias) -> str:

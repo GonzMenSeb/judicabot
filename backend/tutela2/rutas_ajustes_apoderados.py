@@ -324,7 +324,7 @@ def identificar(caso_dir: Path) -> dict:
     from tutela2 import graph, llm, preferencias, server
 
     api = server._api()
-    preferencias.aplicar_entorno(preferencias.leer(server._preferencias()))
+    preferencias.aplicar_entorno(preferencias.leer_que_rige(server._preferencias()))
     caso_dir = Path(caso_dir).resolve()
     cfg = cfgmod.cargar(caso_dir)
     # El grafo se arma sin cliente del modelo: ningún nodo que lo use puede correr durante el cambio.

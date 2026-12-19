@@ -604,7 +604,7 @@ def test_el_proveedor_del_entorno_se_informa_en_estado_servidor_y_en_ia(cliente,
 def test_la_preferencia_guardada_manda_sobre_el_proveedor_del_entorno(cliente, archivo, monkeypatch):
     monkeypatch.setenv("TUTELA2_PROVEEDOR_LLM", "gemini")
     archivo.parent.mkdir(parents=True)
-    archivo.write_text(json.dumps({"proveedor": "anthropic"}), encoding="utf-8")
+    archivo.write_text(json.dumps({"proveedor": "anthropic", "fijadas": ["proveedor"]}), encoding="utf-8")
     assert cliente.get("/api/estado-servidor").json()["proveedor"] == "anthropic"
     assert cliente.get("/api/ia").json()["proveedor"] == "anthropic"
 
@@ -763,7 +763,7 @@ def test_una_variable_que_no_se_entiende_se_ignora_y_figura_como_el_valor_por_de
 def test_guardar_un_solo_ajuste_no_congela_en_disco_lo_que_fija_el_servidor(cliente, operador, archivo):
     r = cliente.put("/api/ia", json={"max_retries": 2})
     assert r.status_code == 200
-    assert json.loads(archivo.read_text(encoding="utf-8")) == {"max_retries": 2}
+    assert json.loads(archivo.read_text(encoding="utf-8")) == {"max_retries": 2, "fijadas": ["max_retries"]}
     ia = cliente.get("/api/ia").json()
     assert ia["jev"] == {"modo": "sombra", "umbral": 0.7} and ia["origen"]["jev.modo"]["fuente"] == "entorno"
     assert ia["max_retries"] == 2 and ia["origen"]["max_retries"]["fuente"] == "guardado"

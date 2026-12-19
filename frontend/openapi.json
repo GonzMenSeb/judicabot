@@ -50,6 +50,46 @@
         "title": "AjusteCuerpo",
         "type": "object"
       },
+      "AjusteGuardado": {
+        "properties": {
+          "administracion": {
+            "description": "Lo que fija la administración para ese ajuste.",
+            "title": "Administracion",
+            "type": "string"
+          },
+          "campo": {
+            "title": "Campo",
+            "type": "string"
+          },
+          "etiqueta": {
+            "title": "Etiqueta",
+            "type": "string"
+          },
+          "guardado": {
+            "title": "Guardado",
+            "type": "string"
+          },
+          "rige": {
+            "description": "`true` si el usuario lo fijó a propósito y manda sobre la administración; `false` si es de antes y se usa el de la administración.",
+            "title": "Rige",
+            "type": "boolean"
+          },
+          "variable": {
+            "title": "Variable",
+            "type": "string"
+          }
+        },
+        "required": [
+          "campo",
+          "etiqueta",
+          "guardado",
+          "administracion",
+          "variable",
+          "rige"
+        ],
+        "title": "AjusteGuardado",
+        "type": "object"
+      },
       "ApiKeyBody": {
         "properties": {
           "key": {
@@ -1613,6 +1653,39 @@
             "title": "Api Key",
             "type": "boolean"
           },
+          "clave_estado": {
+            "description": "Estado de esa clave; «lista» es que está presente y bien formada (no se prueba con el proveedor hasta usarla).",
+            "enum": [
+              "lista",
+              "sin_clave",
+              "invalida",
+              "ilegible",
+              "rechazada"
+            ],
+            "title": "Clave Estado",
+            "type": "string"
+          },
+          "clave_mensaje": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Qué pasa y quién debe corregirlo cuando la clave no está lista; `null` si está lista.",
+            "title": "Clave Mensaje"
+          },
+          "clave_origen": {
+            "description": "De quién es la clave que usaría hoy el proveedor que redacta: la de la administración o la de un proveedor propio del usuario.",
+            "enum": [
+              "administracion",
+              "propio"
+            ],
+            "title": "Clave Origen",
+            "type": "string"
+          },
           "festivos": {
             "items": {
               "type": "string"
@@ -1650,6 +1723,11 @@
             "title": "Modelos Gemini",
             "type": "array"
           },
+          "propios_permitidos": {
+            "description": "`false` si la administración no deja agregar proveedores propios en este servidor.",
+            "title": "Propios Permitidos",
+            "type": "boolean"
+          },
           "proveedor": {
             "enum": [
               "anthropic",
@@ -1665,6 +1743,10 @@
           "gemini_key",
           "jev_key",
           "jev_key_invalida",
+          "clave_origen",
+          "clave_estado",
+          "clave_mensaje",
+          "propios_permitidos",
           "modelo",
           "modelos",
           "modelos_gemini",
@@ -2103,6 +2185,32 @@
           }
         },
         "title": "GeminiPreferencias",
+        "type": "object"
+      },
+      "GrupoProveedores": {
+        "properties": {
+          "activo": {
+            "title": "Activo",
+            "type": "string"
+          },
+          "predeterminado": {
+            "title": "Predeterminado",
+            "type": "string"
+          },
+          "proveedores": {
+            "items": {
+              "$ref": "#/components/schemas/ProveedorVista"
+            },
+            "title": "Proveedores",
+            "type": "array"
+          }
+        },
+        "required": [
+          "activo",
+          "predeterminado",
+          "proveedores"
+        ],
+        "title": "GrupoProveedores",
         "type": "object"
       },
       "HTTPValidationError": {
@@ -2853,6 +2961,185 @@
         "title": "Preferencias",
         "type": "object"
       },
+      "ProveedorNuevo": {
+        "properties": {
+          "clave": {
+            "title": "Clave",
+            "type": "string"
+          },
+          "modelo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modelo"
+          },
+          "nombre": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nombre"
+          },
+          "tipo": {
+            "enum": [
+              "anthropic",
+              "gemini",
+              "jev"
+            ],
+            "title": "Tipo",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tipo",
+          "clave"
+        ],
+        "title": "ProveedorNuevo",
+        "type": "object"
+      },
+      "ProveedorVista": {
+        "properties": {
+          "activo": {
+            "title": "Activo",
+            "type": "boolean"
+          },
+          "eliminable": {
+            "title": "Eliminable",
+            "type": "boolean"
+          },
+          "estado": {
+            "description": "`lista` es que la clave está presente y bien formada: no se prueba con el proveedor hasta usarla. Nunca se devuelve la clave.",
+            "enum": [
+              "lista",
+              "sin_clave",
+              "invalida",
+              "ilegible",
+              "rechazada"
+            ],
+            "title": "Estado",
+            "type": "string"
+          },
+          "id": {
+            "description": "`admin-anthropic`, `admin-gemini` o `admin-jev` para los de la administración; `propio-…` para los del usuario.",
+            "title": "Id",
+            "type": "string"
+          },
+          "mensaje": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Qué pasa y quién debe corregirlo cuando el estado no es `lista`.",
+            "title": "Mensaje"
+          },
+          "modelo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "El modelo que fija este proveedor propio; `null` usa el de las preferencias (y siempre en los de la administración).",
+            "title": "Modelo"
+          },
+          "nombre": {
+            "title": "Nombre",
+            "type": "string"
+          },
+          "origen": {
+            "enum": [
+              "administracion",
+              "propio"
+            ],
+            "title": "Origen",
+            "type": "string"
+          },
+          "predeterminado": {
+            "description": "El proveedor que dejó la administración: no se puede quitar y es el que rige cuando el usuario no eligió otro.",
+            "title": "Predeterminado",
+            "type": "boolean"
+          },
+          "tipo": {
+            "enum": [
+              "anthropic",
+              "gemini",
+              "jev"
+            ],
+            "title": "Tipo",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "tipo",
+          "nombre",
+          "origen",
+          "modelo",
+          "estado",
+          "mensaje",
+          "predeterminado",
+          "activo",
+          "eliminable"
+        ],
+        "title": "ProveedorVista",
+        "type": "object"
+      },
+      "ProveedoresEstado": {
+        "properties": {
+          "ajustes_guardados": {
+            "items": {
+              "$ref": "#/components/schemas/AjusteGuardado"
+            },
+            "title": "Ajustes Guardados",
+            "type": "array"
+          },
+          "jev": {
+            "$ref": "#/components/schemas/GrupoProveedores"
+          },
+          "max_propios": {
+            "title": "Max Propios",
+            "type": "integer"
+          },
+          "propios_permitidos": {
+            "description": "`false` si la administración no deja agregar proveedores propios en este servidor.",
+            "title": "Propios Permitidos",
+            "type": "boolean"
+          },
+          "propios_persisten": {
+            "description": "Siempre `false`: las claves propias viven solo en la memoria del servidor y se pierden al reiniciarlo.",
+            "title": "Propios Persisten",
+            "type": "boolean"
+          },
+          "redaccion": {
+            "$ref": "#/components/schemas/GrupoProveedores"
+          }
+        },
+        "required": [
+          "propios_permitidos",
+          "max_propios",
+          "propios_persisten",
+          "redaccion",
+          "jev",
+          "ajustes_guardados"
+        ],
+        "title": "ProveedoresEstado",
+        "type": "object"
+      },
       "RepetidosRespuesta": {
         "properties": {
           "repetidos": {
@@ -3488,6 +3775,8 @@
   "paths": {
     "/api/api-key": {
       "post": {
+        "deprecated": true,
+        "description": "Obsoleta: use POST /api/ia/proveedores.",
         "operationId": "guardar_api_key_api_api_key_post",
         "requestBody": {
           "content": {
@@ -5365,6 +5654,8 @@
     },
     "/api/gemini-key": {
       "post": {
+        "deprecated": true,
+        "description": "Obsoleta: use POST /api/ia/proveedores.",
         "operationId": "guardar_gemini_key_api_gemini_key_post",
         "requestBody": {
           "content": {
@@ -5465,8 +5756,175 @@
         ]
       }
     },
+    "/api/ia/proveedores": {
+      "get": {
+        "operationId": "listar_proveedores_api_ia_proveedores_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProveedoresEstado"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Listar Proveedores",
+        "tags": [
+          "ia"
+        ]
+      },
+      "post": {
+        "operationId": "agregar_proveedor_api_ia_proveedores_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProveedorNuevo"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProveedoresEstado"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Agregar Proveedor",
+        "tags": [
+          "ia"
+        ]
+      }
+    },
+    "/api/ia/proveedores/{id}": {
+      "delete": {
+        "operationId": "quitar_proveedor_api_ia_proveedores__id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "title": "Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProveedoresEstado"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Quitar Proveedor",
+        "tags": [
+          "ia"
+        ]
+      }
+    },
+    "/api/ia/proveedores/{id}/activo": {
+      "put": {
+        "operationId": "elegir_proveedor_api_ia_proveedores__id__activo_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "title": "Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProveedoresEstado"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Elegir Proveedor",
+        "tags": [
+          "ia"
+        ]
+      }
+    },
+    "/api/ia/restablecer": {
+      "post": {
+        "operationId": "restablecer_ajustes_api_ia_restablecer_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProveedoresEstado"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Restablecer Ajustes",
+        "tags": [
+          "ia"
+        ]
+      }
+    },
     "/api/jev-key": {
       "post": {
+        "deprecated": true,
+        "description": "Obsoleta: use POST /api/ia/proveedores.",
         "operationId": "guardar_jev_key_api_jev_key_post",
         "requestBody": {
           "content": {
