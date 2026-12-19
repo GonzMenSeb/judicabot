@@ -128,6 +128,12 @@ def test_get_sin_preferencias_devuelve_los_valores_por_defecto(cliente, archivo)
         "effort": "high",
         "max_tokens": 64000,
         "max_retries": 1,
+        "origen": {
+            campo: {"fuente": "defecto", "variable": None}
+            for campo in (
+                "proveedor", "modelo", "gemini.modelo", "gemini.razonamiento", "jev.modo", "jev.umbral", "effort", "max_tokens", "max_retries"
+            )
+        },
     }
     assert not archivo.exists()
 
@@ -644,3 +650,140 @@ def test_un_put_sin_proveedor_no_cambia_el_proveedor_del_entorno(cliente, archiv
     assert "proveedor" not in json.loads(archivo.read_text(encoding="utf-8"))
     assert os.environ["TUTELA2_PROVEEDOR_LLM"] == "gemini"
     assert cliente.get("/api/estado-servidor").json()["proveedor"] == "gemini"
+
+
+VARIABLES_DEL_OPERADOR = {
+    "TUTELA2_PROVEEDOR_LLM": "gemini",
+    "TUTELA2_GEMINI_MODELO": "gemini-4-hydrogen",
+    "TUTELA2_GEMINI_RAZONAMIENTO": "xhigh",
+    "TUTELA2_MODELO": "claude-haiku-5-5",
+    "TUTELA2_EFFORT": "low",
+    "TUTELA2_MAX_TOKENS": "20000",
+    "TUTELA2_MAX_RETRIES": "3",
+    "TUTELA2_JEV_MODO": "sombra",
+    "TUTELA2_JEV_UMBRAL": "0.7",
+}
+
+
+@pytest.fixture
+def operador(monkeypatch):
+    for variable, valor in VARIABLES_DEL_OPERADOR.items():
+        monkeypatch.setenv(variable, valor)
+    monkeypatch.setenv("JEV_API_KEY", "jev-secreta-456")
+    monkeypatch.setenv("GEMINI_API_KEY", "AIza-secreta-789")
+
+
+def _fuentes(ia: dict) -> dict[str, str]:
+    return {campo: origen["fuente"] for campo, origen in ia["origen"].items()}
+
+
+def test_get_ia_muestra_lo_que_rige_cuando_el_operador_fija_variables(cliente, operador):
+    ia = cliente.get("/api/ia").json()
+    assert ia["proveedor"] == "gemini"
+    assert ia["gemini"] == {"modelo": "gemini-4-hydrogen", "razonamiento": "xhigh"}
+    assert ia["modelo"] == "claude-haiku-5-5" and ia["effort"] == "low"
+    assert ia["max_tokens"] == 20000 and ia["max_retries"] == 3
+    assert ia["jev"] == {"modo": "sombra", "umbral": 0.7}
+
+
+def test_jev_encendido_por_entorno_no_figura_apagado_y_dice_quien_lo_fija(cliente, operador):
+    ia = cliente.get("/api/ia").json()
+    assert ia["jev"]["modo"] == "sombra" and ia["jev_key"] is True
+    assert ia["origen"]["jev.modo"] == {"fuente": "entorno", "variable": "TUTELA2_JEV_MODO"}
+    assert ia["origen"]["jev.umbral"] == {"fuente": "entorno", "variable": "TUTELA2_JEV_UMBRAL"}
+
+
+def test_la_pantalla_y_el_estado_del_servidor_cuentan_lo_mismo(cliente, operador):
+    ia, servidor = cliente.get("/api/ia").json(), cliente.get("/api/estado-servidor").json()
+    assert (ia["proveedor"], servidor["proveedor"]) == ("gemini", "gemini")
+    assert servidor["modelo"] == ia["gemini"]["modelo"] == "gemini-4-hydrogen"
+
+
+def test_cada_valor_dice_si_sale_del_entorno_de_lo_guardado_o_del_defecto(cliente, monkeypatch, archivo):
+    monkeypatch.setenv("TUTELA2_JEV_MODO", "sombra")
+    monkeypatch.setenv("TUTELA2_EFFORT", "low")
+    cliente.put("/api/ia", json={"max_retries": 2, "effort": "max"})
+    ia = cliente.get("/api/ia").json()
+    assert _fuentes(ia) == {
+        "proveedor": "defecto",
+        "modelo": "defecto",
+        "gemini.modelo": "defecto",
+        "gemini.razonamiento": "defecto",
+        "jev.modo": "entorno",
+        "jev.umbral": "defecto",
+        "effort": "guardado",
+        "max_tokens": "defecto",
+        "max_retries": "guardado",
+    }
+    assert ia["effort"] == "max" and ia["max_retries"] == 2 and ia["jev"]["modo"] == "sombra"
+    assert ia["origen"]["jev.modo"]["variable"] == "TUTELA2_JEV_MODO"
+    assert ia["origen"]["effort"]["variable"] is None and ia["origen"]["max_retries"]["variable"] is None
+
+
+def test_lo_guardado_manda_sobre_la_variable_y_la_pantalla_lo_dice(cliente, operador, archivo):
+    r = cliente.put("/api/ia", json={"jev": {"modo": "apagado"}})
+    assert r.status_code == 200
+    assert r.json()["jev"]["modo"] == "apagado" and r.json()["origen"]["jev.modo"] == {"fuente": "guardado", "variable": None}
+    assert r.json()["jev"]["umbral"] == 0.7 and r.json()["origen"]["jev.umbral"]["fuente"] == "entorno"
+
+
+def test_una_variable_que_no_se_entiende_se_ignora_y_figura_como_el_valor_por_defecto(cliente, monkeypatch):
+    monkeypatch.setenv("TUTELA2_JEV_MODO", "siempre")
+    monkeypatch.setenv("TUTELA2_MAX_TOKENS", "10")
+    ia = cliente.get("/api/ia").json()
+    assert ia["jev"]["modo"] == "apagado" and ia["max_tokens"] == 64000
+    assert ia["origen"]["jev.modo"] == {"fuente": "defecto", "variable": None}
+    assert ia["origen"]["max_tokens"] == {"fuente": "defecto", "variable": None}
+
+
+def test_guardar_un_solo_ajuste_no_congela_en_disco_lo_que_fija_el_servidor(cliente, operador, archivo):
+    r = cliente.put("/api/ia", json={"max_retries": 2})
+    assert r.status_code == 200
+    assert json.loads(archivo.read_text(encoding="utf-8")) == {"max_retries": 2}
+    ia = cliente.get("/api/ia").json()
+    assert ia["jev"] == {"modo": "sombra", "umbral": 0.7} and ia["origen"]["jev.modo"]["fuente"] == "entorno"
+    assert ia["max_retries"] == 2 and ia["origen"]["max_retries"]["fuente"] == "guardado"
+
+
+def test_la_respuesta_nombra_las_variables_pero_nunca_las_claves(cliente, operador):
+    texto = cliente.get("/api/ia").text
+    for secreto in ("jev-secreta-456", "AIza-secreta-789", "secreta"):
+        assert secreto not in texto
+    assert "JEV_API_KEY" not in texto and "GEMINI_API_KEY" not in texto
+
+
+@pytest.mark.parametrize(
+    "variables, guardado",
+    [
+        pytest.param(VARIABLES_DEL_OPERADOR, {}, id="todo-del-entorno"),
+        pytest.param({**VARIABLES_DEL_OPERADOR, "TUTELA2_PROVEEDOR_LLM": "anthropic"}, {}, id="anthropic-del-entorno"),
+        pytest.param(VARIABLES_DEL_OPERADOR, {"jev": {"modo": "relleno"}, "effort": "max", "proveedor": "anthropic"}, id="lo-guardado-manda"),
+        pytest.param({}, {"modelo": "claude-opus-5-5", "max_tokens": 32000}, id="solo-guardado"),
+        pytest.param({}, {}, id="solo-valores-por-defecto"),
+    ],
+)
+def test_lo_que_muestra_la_pantalla_es_lo_que_usara_la_siguiente_redaccion(cliente, casos, archivo, monkeypatch, variables, guardado):
+    caso = casos / "neutro"
+    caso.mkdir(parents=True)
+    cfgmod.guardar(caso, Config())
+    for variable, valor in variables.items():
+        monkeypatch.setenv(variable, valor)
+    if guardado:
+        assert cliente.put("/api/ia", json=guardado).status_code == 200
+    ia = cliente.get("/api/ia").json()
+    pref.aplicar_entorno(pref.leer(archivo))
+    cfg = cfgmod.cargar(caso)
+    assert (cfg.jev.modo, cfg.jev.umbral_confianza) == (ia["jev"]["modo"], ia["jev"]["umbral"])
+    assert (cfg.llm.max_tokens, cfg.llm.max_retries) == (ia["max_tokens"], ia["max_retries"])
+    assert cfg.llm.proveedor == ia["proveedor"]
+    if ia["proveedor"] == "gemini":
+        assert (cfg.llm.modelo, cfg.llm.effort) == (ia["gemini"]["modelo"], ia["gemini"]["razonamiento"])
+    else:
+        assert (cfg.llm.modelo, cfg.llm.effort) == (ia["modelo"], ia["effort"])
+
+
+def test_sin_variable_ni_preferencia_rige_el_config_json_de_cada_caso_y_la_pantalla_solo_dice_defecto(cliente, caso, archivo):
+    ia = cliente.get("/api/ia").json()
+    assert ia["origen"]["jev.modo"] == {"fuente": "defecto", "variable": None}
+    assert ia["jev"]["modo"] == "apagado"
+    assert cfgmod.cargar(caso).jev.modo == "relleno"

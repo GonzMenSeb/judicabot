@@ -23,6 +23,7 @@ const base = (): PreferenciasIa => ({
   effort: "high",
   max_tokens: 64000,
   max_retries: 1,
+  origen: {},
 });
 
 interface Respuesta {
@@ -51,6 +52,11 @@ function simular(rutas: Record<string, Manejador>) {
 const estadoServidor: Manejador = () => ({
   cuerpo: { proveedor: "anthropic", api_key: true, gemini_key: false, jev_key: false, jev_key_invalida: false, modelo: "claude-sonnet-5-5", modelos: [], modelos_gemini: [] },
 });
+
+const fusionar = (estado: PreferenciasIa, cuerpo: unknown): PreferenciasIa => {
+  const c = cuerpo as Partial<PreferenciasIa>;
+  return { ...estado, ...c, jev: { ...estado.jev, ...c.jev }, gemini: { ...estado.gemini, ...c.gemini } };
+};
 
 async function montar(extra: Record<string, Manejador> = {}, inicial: PreferenciasIa = base()) {
   const llamadas = simular({ "GET /api/ia": () => ({ cuerpo: inicial }), "GET /api/estado-servidor": estadoServidor, ...extra });
@@ -135,7 +141,7 @@ describe("Inteligencia artificial", () => {
 
   it("guarda los cambios, confirma y refresca el estado del servidor", async () => {
     const llamadas = await montar({
-      "PUT /api/ia": (cuerpo) => ({ cuerpo: { ...base(), ...(cuerpo as object), api_key: true, jev_key: false, jev_key_invalida: false, modelos: base().modelos } }),
+      "PUT /api/ia": (cuerpo) => ({ cuerpo: fusionar(base(), cuerpo) }),
     });
     fireEvent.click(screen.getByRole("radio", { name: /Opus 5\.5/ }));
     fireEvent.click(screen.getByRole("radio", { name: /Relleno/ }));
@@ -146,10 +152,7 @@ describe("Inteligencia artificial", () => {
     const put = llamadas.find((l) => l.clave === "PUT /api/ia");
     expect(put?.cuerpo).toEqual({
       modelo: "claude-opus-5-5",
-      effort: "high",
       jev: { modo: "relleno", umbral: 0.8 },
-      max_tokens: 64000,
-      max_retries: 1,
     });
     expect(toasts.value.map((t) => t.texto)).toContain("Preferencias guardadas.");
     await waitFor(() => expect(llamadas.some((l) => l.clave === "GET /api/estado-servidor")).toBe(true));
@@ -269,7 +272,7 @@ describe("Modelos permitidos por el servidor", () => {
 
   it("no guarda mientras no se elija uno permitido y retira el aviso al guardarlo", async () => {
     const llamadas = await montar(
-      { "PUT /api/ia": (cuerpo) => ({ cuerpo: { ...restringido(), ...(cuerpo as object), api_key: true, jev_key: false, jev_key_invalida: false, modelos: ["claude-sonnet-5-5"] } }) },
+      { "PUT /api/ia": (cuerpo) => ({ cuerpo: fusionar(restringido(), cuerpo) }) },
       restringido(),
     );
     fireEvent.click(screen.getByRole("radio", { name: /Sombra/ }));
@@ -282,7 +285,7 @@ describe("Modelos permitidos por el servidor", () => {
     expect(screen.queryByText("Elija uno de los modelos disponibles.")).toBeNull();
     fireEvent.click(guardar());
     await screen.findByText("Cambios guardados.");
-    expect(llamadas.find((l) => l.clave === "PUT /api/ia")?.cuerpo).toMatchObject({ modelo: "claude-sonnet-5-5" });
+    expect(llamadas.find((l) => l.clave === "PUT /api/ia")?.cuerpo).toEqual({ modelo: "claude-sonnet-5-5", jev: { modo: "sombra" } });
     expect(screen.queryByText("El modelo guardado no está permitido en este servidor")).toBeNull();
     expect(radiosModelo().filter((r) => r.checked).length).toBe(1);
   });
@@ -389,7 +392,7 @@ describe("Proveedores", () => {
   });
 
   it("sin la clave de Gemini oculta sus opciones, avisa al elegirlo y guarda solo el proveedor", async () => {
-    const llamadas = await montar({ "PUT /api/ia": (cuerpo) => ({ cuerpo: { ...base(), ...(cuerpo as object) } }) });
+    const llamadas = await montar({ "PUT /api/ia": (cuerpo) => ({ cuerpo: fusionar(base(), cuerpo) }) });
     expect(radiosGemini()).toHaveLength(0);
     expect(within(seccion("Gemini (Google)")).queryByLabelText("Nivel de razonamiento")).toBeNull();
     expect(within(seccion("Gemini (Google)")).getByText("No hay clave. Agréguela para elegir el modelo de Gemini.")).toBeTruthy();
@@ -400,13 +403,11 @@ describe("Proveedores", () => {
     fireEvent.click(guardar());
     await screen.findByText("Cambios guardados.");
     const put = llamadas.find((l) => l.clave === "PUT /api/ia")?.cuerpo as Record<string, unknown>;
-    expect(put.proveedor).toBe("gemini");
-    expect(put).not.toHaveProperty("gemini");
-    expect(put.modelo).toBe("claude-sonnet-5-5");
+    expect(put).toEqual({ proveedor: "gemini" });
   });
 
   it("sin la clave de Anthropic oculta su modelo y su esfuerzo y no los envía", async () => {
-    const llamadas = await montar({ "PUT /api/ia": (cuerpo) => ({ cuerpo: { ...base(), api_key: false, ...(cuerpo as object) } }) }, { ...base(), api_key: false });
+    const llamadas = await montar({ "PUT /api/ia": (cuerpo) => ({ cuerpo: fusionar({ ...base(), api_key: false }, cuerpo) }) }, { ...base(), api_key: false });
     expect(screen.queryAllByRole("radio", { name: /5\.5/ })).toHaveLength(0);
     expect(screen.queryByLabelText("Esfuerzo de razonamiento")).toBeNull();
     expect(screen.getByText("Falta la clave de Anthropic")).toBeTruthy();
@@ -416,7 +417,7 @@ describe("Proveedores", () => {
     const put = llamadas.find((l) => l.clave === "PUT /api/ia")?.cuerpo as Record<string, unknown>;
     expect(put).not.toHaveProperty("modelo");
     expect(put).not.toHaveProperty("effort");
-    expect(put.jev).toEqual({ modo: "sombra", umbral: 0.9 });
+    expect(put).toEqual({ jev: { modo: "sombra" } });
   });
 
   it("no envía el proveedor si el usuario no lo cambió, para no pisar el del servidor", async () => {
@@ -463,7 +464,7 @@ describe("Proveedores", () => {
   });
 
   it("lista solo los niveles que admite el modelo y ajusta el nivel al cambiarlo", async () => {
-    const llamadas = await montar({ "PUT /api/ia": (cuerpo) => ({ cuerpo: { ...conGemini(), ...(cuerpo as object) } }) }, conGemini());
+    const llamadas = await montar({ "PUT /api/ia": (cuerpo) => ({ cuerpo: fusionar(conGemini(), cuerpo) }) }, conGemini());
     fireEvent.click(screen.getByRole("radio", { name: /^Gemini 4 Hydrogen/ }));
     expect(opcionesNivel()).toEqual(["low", "medium", "high", "xhigh"]);
     fireEvent.change(nivel(), { target: { value: "xhigh" } });
@@ -475,9 +476,8 @@ describe("Proveedores", () => {
     fireEvent.click(screen.getByRole("radio", { name: /^Gemini \(Google\)/ }));
     fireEvent.click(guardar());
     await screen.findByText("Cambios guardados.");
-    expect(llamadas.find((l) => l.clave === "PUT /api/ia")?.cuerpo).toMatchObject({
+    expect(llamadas.find((l) => l.clave === "PUT /api/ia")?.cuerpo).toEqual({
       proveedor: "gemini",
-      modelo: "claude-sonnet-5-5",
       gemini: { modelo: "gemini-4-carbon", razonamiento: "medium" },
     });
   });
@@ -510,5 +510,73 @@ describe("Proveedores", () => {
     expect(within(detalles).queryByLabelText("Esfuerzo de razonamiento")).toBeNull();
     expect(within(detalles).getByLabelText("Máximo de tokens de salida")).toBeTruthy();
     expect(within(detalles).getByLabelText("Reintentos por llamada")).toBeTruthy();
+  });
+});
+
+describe("Valores que rigen y de dónde salen", () => {
+  const entorno = (variable: string) => ({ fuente: "entorno" as const, variable });
+  const delServidor = (): PreferenciasIa => ({
+    ...base(),
+    jev: { modo: "sombra", umbral: 0.7 },
+    jev_key: true,
+    effort: "low",
+    max_tokens: 20000,
+    max_retries: 3,
+    origen: {
+      "jev.modo": entorno("TUTELA2_JEV_MODO"),
+      "jev.umbral": entorno("TUTELA2_JEV_UMBRAL"),
+      effort: entorno("TUTELA2_EFFORT"),
+      max_tokens: entorno("TUTELA2_MAX_TOKENS"),
+    },
+  });
+  const radio = (nombre: RegExp) => screen.getByRole("radio", { name: nombre }) as HTMLInputElement;
+
+  it("muestra a Jev encendido, con el aviso de privacidad, cuando lo enciende la variable del servidor", async () => {
+    await montar({}, delServidor());
+    expect(radio(/Sombra/).checked).toBe(true);
+    expect(radio(/Apagado/).checked).toBe(false);
+    const aviso = screen.getByText("Esta información sale del despacho").closest(".aviso") as HTMLElement;
+    expect(aviso.textContent).toContain("TypeSafe AI");
+    expect((screen.getByLabelText("Confianza mínima de Jev") as HTMLInputElement).value).toBe("70");
+    expect(within(seccion("Jev, segunda opinión")).getByText("Hay una clave de Jev lista.")).toBeTruthy();
+  });
+
+  it("muestra el esfuerzo y los tokens que rigen y nombra la variable que los fija, sin ningún valor secreto", async () => {
+    await montar({}, delServidor());
+    expect((screen.getByLabelText("Esfuerzo de razonamiento") as HTMLSelectElement).value).toBe("low");
+    expect((screen.getByLabelText("Máximo de tokens de salida") as HTMLInputElement).value).toBe("20000");
+    expect(within(seccion("Jev, segunda opinión")).getByText(/TUTELA2_JEV_MODO/).textContent).toContain("Lo fija el servidor con TUTELA2_JEV_MODO");
+    expect(screen.getByText(/TUTELA2_JEV_UMBRAL/)).toBeTruthy();
+    expect(screen.getByText(/TUTELA2_EFFORT/)).toBeTruthy();
+    expect(screen.getByText(/TUTELA2_MAX_TOKENS/)).toBeTruthy();
+    expect(screen.queryByText(/TUTELA2_MAX_RETRIES/)).toBeNull();
+    expect(document.body.textContent).toMatch(/lo guardado manda sobre la variable/);
+  });
+
+  it("no habla de variables cuando el valor es el guardado o el de por defecto, pero avisa que cada caso puede fijar el modo de Jev", async () => {
+    await montar({}, { ...base(), origen: { effort: { fuente: "guardado", variable: null }, "jev.modo": { fuente: "defecto", variable: null } } });
+    expect(screen.queryByText(/Lo fija el servidor/)).toBeNull();
+    expect(within(seccion("Jev, segunda opinión")).getByText(/cada caso usa el modo de su config\.json/)).toBeTruthy();
+  });
+
+  it("guardar un solo ajuste no envía los valores que fija el servidor, y la respuesta los sigue marcando", async () => {
+    const llamadas = await montar({ "PUT /api/ia": (cuerpo) => ({ cuerpo: { ...fusionar(delServidor(), cuerpo), origen: { ...delServidor().origen, max_retries: { fuente: "guardado", variable: null } } } }) }, delServidor());
+    fireEvent.input(screen.getByLabelText("Reintentos por llamada"), { target: { value: "2" } });
+    fireEvent.click(guardar());
+    await screen.findByText("Cambios guardados.");
+    expect(llamadas.find((l) => l.clave === "PUT /api/ia")?.cuerpo).toEqual({ max_retries: 2 });
+    expect(screen.getByText(/TUTELA2_JEV_MODO/)).toBeTruthy();
+    expect(radio(/Sombra/).checked).toBe(true);
+  });
+
+  it("al cambiar a mano un valor del servidor envía solo ese cambio", async () => {
+    const llamadas = await montar(
+      { "PUT /api/ia": (cuerpo) => ({ cuerpo: { ...fusionar(delServidor(), cuerpo), origen: { ...delServidor().origen, "jev.modo": { fuente: "guardado", variable: null } } } }) },
+      delServidor(),
+    );
+    fireEvent.click(radio(/Apagado/));
+    fireEvent.click(guardar());
+    await screen.findByText("Cambios guardados.");
+    expect(llamadas.find((l) => l.clave === "PUT /api/ia")?.cuerpo).toEqual({ jev: { modo: "apagado" } });
   });
 });

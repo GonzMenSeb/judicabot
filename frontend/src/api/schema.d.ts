@@ -1546,6 +1546,10 @@ export interface components {
             modelos: string[];
             /** Modelos Gemini */
             modelos_gemini: string[];
+            /** Origen */
+            origen: {
+                [key: string]: components["schemas"]["IAOrigen"];
+            };
             /**
              * Proveedor
              * @enum {string}
@@ -1578,6 +1582,16 @@ export interface components {
             modo: "apagado" | "sombra" | "relleno";
             /** Umbral */
             umbral: number;
+        };
+        /** IAOrigen */
+        IAOrigen: {
+            /**
+             * Fuente
+             * @enum {string}
+             */
+            fuente: "guardado" | "entorno" | "defecto";
+            /** Variable */
+            variable: string | null;
         };
         /** JevPreferencias */
         JevPreferencias: {

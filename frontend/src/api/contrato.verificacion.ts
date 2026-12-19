@@ -73,6 +73,8 @@ export type VerificacionContrato = [
   Effort: Afirmar<Igual<C.Effort, S["IAEstado"]["effort"]>>,
   Proveedor: Afirmar<Igual<C.Proveedor, S["IAEstado"]["proveedor"]>>,
   RazonamientoGemini: Afirmar<Igual<C.RazonamientoGemini, S["IAGemini"]["razonamiento"]>>,
+  OrigenIa: Afirmar<Igual<C.OrigenIa, S["IAOrigen"]>>,
+  FuenteIa: Afirmar<Igual<C.FuenteIa, S["IAOrigen"]["fuente"]>>,
   PreferenciasIa: Afirmar<Igual<Sin<C.PreferenciasIa, "modelo" | "gemini">, Sin<S["IAEstado"], "modelo" | "gemini">>>,
   PreferenciasIaModelo: Afirmar<S["IAEstado"]["modelo"] extends C.PreferenciasIa["modelo"] ? true : false>,
   PreferenciasIaGemini: Afirmar<Igual<Sin<C.PreferenciasGemini, "modelo">, Sin<S["IAGemini"], "modelo">>>,

@@ -389,6 +389,25 @@ describe("Documentos", () => {
     expect(screen.getByRole("button", { name: "Procesar los documentos" })).toBeTruthy();
   });
 
+  it("avisa antes de iniciar que el config.json del caso no es válido, sin ocultar los documentos ya leídos", async () => {
+    const aviso =
+      "El config.json del caso «c1» no es válido: max_intentos: debe ser al menos 1. Pida al administrador que lo corrija o lo restaure desde una copia y vuelva a intentar.";
+    base({ ...estadoRevision(), ok: false, error: aviso });
+    render(<Documentos caso="c1" />);
+    expect((await screen.findByRole("alert")).textContent).toContain(aviso);
+    expect(await screen.findByLabelText("Rol de 001.pdf")).toBeTruthy();
+    expect(screen.queryByText("Los documentos aún no se han leído")).toBeNull();
+    expect(screen.queryByText(/La redacción ya inició/)).toBeNull();
+    expect(screen.queryByText(/validation error|pydantic/i)).toBeNull();
+  });
+
+  it("sin error de configuración no muestra ningún aviso rojo al revisar los documentos", async () => {
+    base(estadoRevision());
+    render(<Documentos caso="c1" />);
+    expect(await screen.findByLabelText("Rol de 001.pdf")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("muestra el error de la API y permite reintentar", async () => {
     let intento = 0;
     base(estadoRevision(), {

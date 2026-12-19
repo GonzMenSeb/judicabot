@@ -348,6 +348,14 @@ export interface PreferenciasGemini {
   razonamiento: RazonamientoGemini;
 }
 
+export type FuenteIa = "guardado" | "entorno" | "defecto";
+
+/** De dónde sale un valor vigente; `variable` nombra la variable TUTELA2_* del servidor cuando la fuente es el entorno. */
+export interface OrigenIa {
+  fuente: FuenteIa;
+  variable: string | null;
+}
+
 export interface PreferenciasIa {
   proveedor: Proveedor;
   modelo: string;
@@ -363,16 +371,19 @@ export interface PreferenciasIa {
   effort: Effort;
   max_tokens: number;
   max_retries: number;
+  /** Claves: proveedor, modelo, effort, gemini.modelo, gemini.razonamiento, jev.modo, jev.umbral, max_tokens, max_retries. */
+  origen: Record<string, OrigenIa>;
 }
 
+/** Solo lo que cambió: lo que no se envía no se guarda y sigue valiendo lo que fije el servidor. */
 export interface PreferenciasIaCuerpo {
   proveedor?: Proveedor;
   modelo?: string;
   effort?: Effort;
-  gemini?: PreferenciasGemini;
-  jev: { modo: ModoJev; umbral: number };
-  max_tokens: number;
-  max_retries: number;
+  gemini?: Partial<PreferenciasGemini>;
+  jev?: { modo?: ModoJev; umbral?: number };
+  max_tokens?: number;
+  max_retries?: number;
 }
 
 export interface EstadoServidor {

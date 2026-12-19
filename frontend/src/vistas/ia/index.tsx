@@ -24,6 +24,7 @@ import {
 } from "./formulario";
 import type { CampoForm, ErroresForm, Formulario } from "./formulario";
 import { opcionesModelo, OPCIONES_JEV } from "./modelos";
+import { Origen } from "./Origen";
 import { Tarjetas } from "./Tarjetas";
 import "./estilos.css";
 
@@ -209,6 +210,7 @@ export default function InteligenciaArtificial() {
             idDescripcion={`${idProveedor}-d`}
             idError={errores.proveedor ? `${idProveedor}-e` : undefined}
           />
+          <Origen origen={base.origen.proveedor} />
           <MensajeError id={`${idProveedor}-e`} texto={errores.proveedor} />
           {!claveDe(base, form.proveedor) && (
             <Aviso class="ia-aviso-clave" tipo="alerta" titulo={`Falta la clave de ${nombreActivo}`}>
@@ -250,6 +252,7 @@ export default function InteligenciaArtificial() {
                       onCambio={(v) => editar({ modelo: v }, ["modelo"])}
                       idError={errores.modelo ? `${idModelo}-e` : undefined}
                     />
+                    <Origen origen={base.origen.modelo} />
                     <MensajeError id={`${idModelo}-e`} texto={errores.modelo} />
                   </div>
                   <div class="campo ia-razonamiento">
@@ -268,6 +271,7 @@ export default function InteligenciaArtificial() {
                       ))}
                     </select>
                     <small id={`${idEsfuerzo}-d`}>Más esfuerzo razona más a fondo, pero tarda más y cuesta más.</small>
+                    <Origen origen={base.origen.effort} />
                     <MensajeError id={`${idEsfuerzo}-e`} texto={errores.effort} />
                   </div>
                 </>
@@ -317,6 +321,7 @@ export default function InteligenciaArtificial() {
                       onCambio={(v) => editar({ modeloGemini: v, razonamiento: nivelAjustado(base, v, form.razonamiento) }, ["gemini_modelo", "razonamiento"])}
                       idError={errores.gemini_modelo ? `${idModeloGemini}-e` : undefined}
                     />
+                    <Origen origen={base.origen["gemini.modelo"]} />
                     <MensajeError id={`${idModeloGemini}-e`} texto={errores.gemini_modelo} />
                   </div>
                   <div class="campo ia-razonamiento">
@@ -335,6 +340,7 @@ export default function InteligenciaArtificial() {
                       ))}
                     </select>
                     <small id={`${idNivel}-d`}>Solo los niveles que admite {nombreModelo(form.modeloGemini)}. Más razonamiento piensa más a fondo, pero tarda más y cuesta más.</small>
+                    <Origen origen={base.origen["gemini.razonamiento"]} />
                     <MensajeError id={`${idNivel}-e`} texto={errores.razonamiento} />
                   </div>
                 </>
@@ -358,6 +364,10 @@ export default function InteligenciaArtificial() {
             idDescripcion={`${idModo}-d`}
             idError={errores.modo ? `${idModo}-e` : undefined}
           />
+          <Origen origen={base.origen["jev.modo"]} />
+          {base.origen["jev.modo"]?.fuente === "defecto" && (
+            <small class="ia-origen">Sin ajuste del servidor ni guardado aquí, cada caso usa el modo de su config.json (apagado por defecto).</small>
+          )}
           <MensajeError id={`${idModo}-e`} texto={errores.modo} />
           {encendido && (
             <div class="ia-jev-detalle">
@@ -383,6 +393,7 @@ export default function InteligenciaArtificial() {
                   <output for={idUmbral}>{porcentaje(form.umbral / 100)}</output>
                 </div>
                 <small id={`${idUmbral}-d`}>Jev solo se tiene en cuenta cuando su confianza llega a este valor; por debajo, su opinión se ignora.</small>
+                <Origen origen={base.origen["jev.umbral"]} />
                 <MensajeError id={`${idUmbral}-e`} texto={errores.umbral} />
               </div>
               <EstadoClave
@@ -425,6 +436,7 @@ export default function InteligenciaArtificial() {
                     {avisoTokens(form.maxTokens)}
                   </small>
                 )}
+                <Origen origen={base.origen.max_tokens} />
                 <MensajeError id={`${idTokens}-e`} texto={errores.max_tokens} />
               </div>
               <div class="campo">
@@ -442,6 +454,7 @@ export default function InteligenciaArtificial() {
                   onInput={(ev) => editar({ maxRetries: ev.currentTarget.value }, ["max_retries"])}
                 />
                 <small id={`${idReintentos}-d`}>Entre 0 y {MAX_REINTENTOS}. Veces que se vuelve a intentar una llamada al modelo si falla.</small>
+                <Origen origen={base.origen.max_retries} />
                 <MensajeError id={`${idReintentos}-e`} texto={errores.max_retries} />
               </div>
               <div class="campo">

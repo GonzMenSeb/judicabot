@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Awaitable, Callable
+from typing import Any, Awaitable, Callable, Literal
 
 from fastapi import APIRouter, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -22,6 +22,11 @@ class IAGemini(BaseModel):
     razonamiento: pref.RazonamientoGemini
 
 
+class IAOrigen(BaseModel):
+    fuente: Literal["guardado", "entorno", "defecto"]
+    variable: str | None
+
+
 class IAEstado(BaseModel):
     proveedor: pref.Proveedor
     modelo: pref.Modelo
@@ -37,6 +42,7 @@ class IAEstado(BaseModel):
     effort: pref.Effort
     max_tokens: int
     max_retries: int
+    origen: dict[str, IAOrigen]
 
 
 class IAErrorCampo(BaseModel):
@@ -112,15 +118,16 @@ def _estado() -> IAEstado:
     from tutela2 import server
 
     guardadas = pref.leer(server._preferencias())
+    vigentes = pref.efectivas(guardadas)
     llm, jev = cfgmod.LLMConfig(), cfgmod.JevConfig()
     claves = server.estado_servidor()
     return IAEstado(
-        proveedor=claves["proveedor"],
-        modelo=_o(guardadas.modelo, llm.modelo),
+        proveedor=pref.proveedor_activo(vigentes),
+        modelo=_o(vigentes.modelo, llm.modelo),
         modelos=list(cfgmod.modelos_permitidos()),
         gemini=IAGemini(
-            modelo=_o(guardadas.gemini.modelo, cfgmod.MODELO_GEMINI),
-            razonamiento=_o(guardadas.gemini.razonamiento, cfgmod.RAZONAMIENTO_GEMINI),
+            modelo=_o(vigentes.gemini.modelo, cfgmod.MODELO_GEMINI),
+            razonamiento=_o(vigentes.gemini.razonamiento, cfgmod.RAZONAMIENTO_GEMINI),
         ),
         modelos_gemini=list(cfgmod.modelos_permitidos("gemini")),
         razonamientos_gemini={m: list(n) for m, n in cfgmod.RAZONAMIENTOS_GEMINI.items()},
@@ -128,10 +135,11 @@ def _estado() -> IAEstado:
         gemini_key=claves["gemini_key"],
         jev_key=claves["jev_key"],
         jev_key_invalida=claves["jev_key_invalida"],
-        jev=IAJev(modo=_o(guardadas.jev.modo, jev.modo), umbral=_o(guardadas.jev.umbral, jev.umbral_confianza)),
-        effort=_o(guardadas.effort, llm.effort),
-        max_tokens=_o(guardadas.max_tokens, llm.max_tokens),
-        max_retries=_o(guardadas.max_retries, llm.max_retries),
+        jev=IAJev(modo=_o(vigentes.jev.modo, jev.modo), umbral=_o(vigentes.jev.umbral, jev.umbral_confianza)),
+        effort=_o(vigentes.effort, llm.effort),
+        max_tokens=_o(vigentes.max_tokens, llm.max_tokens),
+        max_retries=_o(vigentes.max_retries, llm.max_retries),
+        origen=pref.origenes(guardadas, vigentes),
     )
 
 

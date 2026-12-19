@@ -29,7 +29,7 @@ Effort = Literal[cfgmod.ESFUERZOS]
 RazonamientoGemini = Literal[cfgmod.NIVELES_GEMINI]
 
 COMPLETAS = {"completas": True}
-_SOLO_LECTURA = ("modelos", "modelos_gemini", "razonamientos_gemini", "api_key", "gemini_key", "jev_key", "jev_key_invalida")
+_SOLO_LECTURA = ("modelos", "modelos_gemini", "razonamientos_gemini", "api_key", "gemini_key", "jev_key", "jev_key_invalida", "origen")
 _VARIABLES = {
     ("proveedor",): "TUTELA2_PROVEEDOR_LLM",
     ("modelo",): "TUTELA2_MODELO",
@@ -223,6 +223,30 @@ def desde_entorno() -> Preferencias:
 
 def efectivas(guardadas: Preferencias) -> Preferencias:
     return _depurar(_fusionar(_a_dict(desde_entorno()), _a_dict(guardadas)), "el entorno")
+
+
+def _valor(datos: dict[str, Any], ruta: tuple[str, ...]) -> Any:
+    for parte in ruta:
+        datos = datos.get(parte) if isinstance(datos, dict) else None
+    return datos
+
+
+def origenes(guardadas: Preferencias, vigentes: Preferencias) -> dict[str, dict[str, str | None]]:
+    """De dónde sale cada preferencia vigente: lo guardado en la pantalla, una variable TUTELA2_* del servidor o el valor por defecto.
+
+    Solo nombra la variable, nunca su valor: no pasa por aquí ninguna clave."""
+    propias, efectivas_ = _a_dict(guardadas), _a_dict(vigentes)
+    salida: dict[str, dict[str, str | None]] = {}
+    for ruta, variable in _VARIABLES.items():
+        vigente = _valor(efectivas_, ruta)
+        if vigente is None:
+            origen: dict[str, str | None] = {"fuente": "defecto", "variable": None}
+        elif _valor(propias, ruta) == vigente:
+            origen = {"fuente": "guardado", "variable": None}
+        else:
+            origen = {"fuente": "entorno", "variable": variable}
+        salida[".".join(ruta)] = origen
+    return salida
 
 
 def proveedor_activo(prefs: Preferencias) -> str:
