@@ -7,6 +7,7 @@ import logging
 import shutil
 import sqlite3
 import threading
+from collections.abc import Callable
 from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any, Iterator, get_args
@@ -72,14 +73,14 @@ def _respuesta(
     }
 
 
-def _doc_resumen(ing: Ingesta, d: Any) -> dict:
+def _doc_resumen(ing: Ingesta, d: Any, visible: Callable[[str], str]) -> dict:
     return {
         "doc_id": d.doc_id,
         "ruta": d.ruta,
         "nombre": d.nombre,
         "rol": d.rol,
         "rol_origen": d.rol_origen,
-        "evidencia": d.evidencia,
+        "evidencia": visible(d.evidencia),
         "paginas": len(d.paginas),
         "paginas_sin_texto": sum(1 for p in d.paginas if p.sin_texto),
         "ruido": d.ruido,
@@ -88,10 +89,13 @@ def _doc_resumen(ing: Ingesta, d: Any) -> dict:
         "jev_rol": d.jev_rol,
         "jev_confianza": d.jev_confianza,
         "jev_umbral": d.jev_umbral,
+        "motivo_ilegible": d.motivo_ilegible or None,
+        "rol_si_es_del_caso": d.rol_si_es_del_caso if d.rol == "otro" and d.rol_origen != "usuario" else None,
     }
 
 
 def _resumen_ingesta(caso_dir: Path, ing: Ingesta) -> dict:
+    visible = ingest.con_nombres_de_archivo(ing)
     ruidosos = {d.doc_id for d in ing.documentos if d.ruido}
     try:
         guardado = expediente.leer_auto(caso_dir)
@@ -104,11 +108,13 @@ def _resumen_ingesta(caso_dir: Path, ing: Ingesta) -> dict:
     auto["accionada"] = "; ".join(md.accionadas) or None
     return {
         "n_documentos": len(ing.documentos),
-        "documentos": [_doc_resumen(ing, d) for d in ing.documentos],
+        "documentos": [_doc_resumen(ing, d, visible) for d in ing.documentos],
         "faltantes": ing.faltantes,
         "obligatorios_sin_texto": [d.doc_id for d in ingest.obligatorios_sin_texto(ing)],
+        "sin_lectura": [d.doc_id for d in ing.documentos_sin_lectura()],
         "esperados_faltantes": ing.esperados_faltantes,
-        "alertas": _alertas_de_partes(ing, guardado, md),
+        "alertas": [visible(a) for a in _alertas_de_partes(ing, guardado, md) if a not in ing.alertas_servidor],
+        "alertas_servidor": ing.alertas_servidor,
         "docs_ajenos": ing.docs_ajenos,
         "docs_revisar": [i for i in ing.docs_revisar if i not in ruidosos],
         "metadatos": md.model_dump(mode="json"),

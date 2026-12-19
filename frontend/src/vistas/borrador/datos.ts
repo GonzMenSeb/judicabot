@@ -223,7 +223,7 @@ export function humanizarAlerta(nodo: string, mensaje: string, bloquea: boolean)
     };
   }
 
-  if ((m = /^(\S+) (.+) \((\w+)\): páginas sin texto legible: (.+)\.$/.exec(mensaje))) {
+  if ((m = /^(\S+) (.+) \(([^)]+)\): páginas sin texto legible: ([^.]+)\.(?: .*)?$/.exec(mensaje))) {
     const [, docId = "", archivo = "", , lista = ""] = m;
     const varias = lista.includes(",");
     return {

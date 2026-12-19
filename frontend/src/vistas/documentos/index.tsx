@@ -24,7 +24,7 @@ import { conRepartoEditado, cuerpoTermino, errorTermino, motivoDelServidor, term
 import type { EdicionTermino } from "./termino";
 import type { CampoTermino } from "./FormTermino";
 import { avisoPosteriorAHoy, ETIQUETA, hoyColombia } from "../../estado/fechas";
-import { avisosAuto, cambiosAuto, cuerpoRevision, erroresAuto, erroresDeRevision, hayCambios, obligatoriosSinTexto, sinConfirmar, textoPartesRestauradas } from "./revision";
+import { avisosAuto, cambiosAuto, cuerpoRevision, documentosSinLectura, erroresAuto, erroresDeRevision, hayCambios, obligatoriosSinTexto, piezasSoloDeJev, sinConfirmar, textoPartesRestauradas } from "./revision";
 import type { CambiosRoles, EdicionAuto, TextosAuto } from "./revision";
 import { OBLIGATORIOS, etiquetaRol, ingestaDe, salidasPrevias } from "./tipos";
 import type { ClaveAuto, DatosAuto, DocResumen, EstadoCaso, JobEstado, ResumenIngesta, RolDoc } from "./tipos";
@@ -141,6 +141,9 @@ function VistaDocumentos({ caso }: { caso: string }) {
   const porConfirmar = ingesta ? sinConfirmar(ingesta.documentos, cambios) : [];
   const sinTexto = ingesta ? obligatoriosSinTexto(ingesta) : [];
   const sinTextoAlIniciar = ingesta && nRoles ? obligatoriosSinTexto(ingesta, cambios) : sinTexto;
+  const soloJev = ingesta ? piezasSoloDeJev(ingesta, cambios) : {};
+  const piezasDeJev = OBLIGATORIOS.filter((rol) => soloJev[rol]);
+  const sinLectura = ingesta ? documentosSinLectura(ingesta, cambios) : [];
   const nAuto = Object.keys(cambiosAuto(autoBase, edicion)).length;
   // Mientras el término es el propuesto, "Recibido el" sigue a la fecha de reparto que se está editando.
   const terminoVista = termino && conRepartoEditado(termino, edicion.fecha_reparto);
@@ -447,7 +450,8 @@ function VistaDocumentos({ caso }: { caso: string }) {
     setCambios((previo) => {
       const siguiente = { ...previo };
       const actual = previo[doc.doc_id] ?? doc.rol;
-      if (marcado || actual !== doc.rol) siguiente[doc.doc_id] = actual;
+      if (marcado) siguiente[doc.doc_id] = actual === doc.rol && doc.rol_si_es_del_caso ? doc.rol_si_es_del_caso : actual;
+      else if (actual !== doc.rol && actual !== doc.rol_si_es_del_caso) siguiente[doc.doc_id] = actual;
       else delete siguiente[doc.doc_id];
       return siguiente;
     });
@@ -562,6 +566,7 @@ function VistaDocumentos({ caso }: { caso: string }) {
   const faltantes = ingesta.faltantes;
   const esperados = ingesta.esperados_faltantes;
   const alertas = ingesta.alertas;
+  const alertasServidor = ingesta.alertas_servidor ?? [];
   const modelo = estadoServidor.value ? nombreModelo(estadoServidor.value.modelo) : null;
   const previas = salidasPrevias(estado.salidas ?? []);
 
@@ -621,22 +626,47 @@ function VistaDocumentos({ caso }: { caso: string }) {
           </Aviso>
         )}
         <Aviso
-          tipo={faltantes.length || sinTexto.length ? "alerta" : "ok"}
-          titulo={faltantes.length ? "Faltan piezas obligatorias" : sinTexto.length ? "Hay piezas obligatorias sin texto legible" : "Están las piezas obligatorias"}
+          tipo={faltantes.length || sinTexto.length || piezasDeJev.length ? "alerta" : "ok"}
+          titulo={
+            faltantes.length
+              ? "Faltan piezas obligatorias"
+              : sinTexto.length
+                ? "Hay piezas obligatorias sin texto legible"
+                : piezasDeJev.length
+                  ? "Hay piezas obligatorias que solo sugiere Jev"
+                  : "Están las piezas obligatorias"
+          }
         >
           <span class="docs-piezas">
             {OBLIGATORIOS.map((rol) => {
               const falta = faltantes.includes(rol);
               const ilegibles = sinTexto.filter((d) => d.rol === rol);
+              const deJev = soloJev[rol] ?? [];
               return (
                 <span key={rol}>
-                  <span aria-hidden="true">{falta ? "✗" : ilegibles.length ? "⚠" : "✓"}</span>
-                  {!ilegibles.length && <span class="solo-lectura">{falta ? "Falta: " : "Está: "}</span>} {etiquetaRol(rol)}
+                  <span aria-hidden="true">{falta ? "✗" : ilegibles.length || deJev.length ? "⚠" : "✓"}</span>
+                  {!ilegibles.length && !deJev.length && <span class="solo-lectura">{falta ? "Falta: " : "Está: "}</span>} {etiquetaRol(rol)}
                   {ilegibles.length > 0 && <span class="docs-sin-texto"> ({ilegibles.map((d) => d.nombre).join(", ")} sin texto legible)</span>}
+                  {ilegibles.length === 0 && deJev.length > 0 && (
+                    <span class="docs-sin-texto"> (solo la sugiere Jev: {deJev.map((d) => d.nombre).join(", ")})</span>
+                  )}
                 </span>
               );
             })}
           </span>
+          {faltantes.length > 0 && sinLectura.length > 0 && (
+            <span class="docs-nota">
+              {enumerar(sinLectura.map((d) => `«${d.nombre}»`))} {sinLectura.length === 1 ? "no tiene texto legible (es imagen o no se pudo abrir)" : "no tienen texto legible (son imagen o no se pudieron abrir)"}:{" "}
+              {sinLectura.length === 1 ? "puede ser" : "pueden ser"} {faltantes.length === 1 ? "la pieza que falta" : "las piezas que faltan"}. Si {sinLectura.length === 1 ? "lo es" : "lo son"}, asigne el rol a
+              mano en la lista; si no, pida {sinLectura.length === 1 ? "una versión legible" : "versiones legibles"}. El requerimiento de abajo ya distingue lo que no se recibió de lo que no se pudo leer.
+            </span>
+          )}
+          {piezasDeJev.length > 0 && (
+            <span class="docs-nota">
+              El código no halló rasgos de {enumerar(piezasDeJev.map((rol) => `«${etiquetaRol(rol)}»`))} en esos documentos: el rol lo asignó Jev. Revise que sean las piezas correctas y, si no lo son,
+              cambie su rol.
+            </span>
+          )}
           {faltantes.length > 0 && editable && (
             <span class="docs-nota">
               Si algún documento está mal clasificado, corrija su rol. Si faltan archivos, suba de nuevo la carpeta completa con ellos desde la lista de casos. Las correcciones
@@ -654,6 +684,15 @@ function VistaDocumentos({ caso }: { caso: string }) {
           <Aviso tipo="alerta" titulo="Alertas de la lectura">
             <ul class="docs-alertas">
               {alertas.map((texto) => (
+                <li key={texto}>{texto}</li>
+              ))}
+            </ul>
+          </Aviso>
+        )}
+        {alertasServidor.length > 0 && (
+          <Aviso tipo="info" class="aviso-servidor" titulo="Aviso para quien administra el servidor">
+            <ul class="docs-alertas">
+              {alertasServidor.map((texto) => (
                 <li key={texto}>{texto}</li>
               ))}
             </ul>

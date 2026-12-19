@@ -120,3 +120,28 @@ export function obligatoriosSinTexto(ingesta: ResumenIngesta, cambios: CambiosRo
   const legibles = new Set(cubiertos.filter((d) => !d.ruido && d.paginas_sin_texto < d.paginas).map((d) => d.rol));
   return cubiertos.filter((d) => !legibles.has(d.rol));
 }
+
+/**
+ * Piezas obligatorias que están cubiertas solo por documentos a los que Jev les dio el rol (el código no halló rasgos de ninguna
+ * pieza en ellos). Una pieza que el usuario fijó o confirmó a mano ya no cuenta como sugerida.
+ */
+export function piezasSoloDeJev(ingesta: ResumenIngesta, cambios: CambiosRoles = {}): Partial<Record<RolDoc, DocResumen[]>> {
+  const cubren = new Map<RolDoc, DocResumen[]>();
+  for (const d of ingesta.documentos) {
+    const tocado = d.doc_id in cambios;
+    const rol = cambios[d.doc_id] ?? d.rol;
+    if (!OBLIGATORIOS.includes(rol) || d.ruido || ((d.ajeno || d.revisar) && !tocado)) continue;
+    cubren.set(rol, [...(cubren.get(rol) ?? []), { ...d, rol_origen: tocado ? "usuario" : d.rol_origen }]);
+  }
+  const resultado: Partial<Record<RolDoc, DocResumen[]>> = {};
+  for (const [rol, docs] of cubren) {
+    if (docs.every((d) => d.rol_origen === "jev")) resultado[rol] = docs;
+  }
+  return resultado;
+}
+
+/** Documentos recibidos que no se pueden leer y que no se les ha dado rol: los que podrían ser la pieza que falta. */
+export function documentosSinLectura(ingesta: ResumenIngesta, cambios: CambiosRoles = {}): DocResumen[] {
+  const ids = new Set(ingesta.sin_lectura ?? []);
+  return ingesta.documentos.filter((d) => ids.has(d.doc_id) && (cambios[d.doc_id] ?? d.rol) === "otro");
+}

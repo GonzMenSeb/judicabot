@@ -85,6 +85,8 @@ class Doc(BaseModel):
     jev_confianza: Optional[float] = None
     jev_umbral: Optional[float] = None
     jev_probabilidades: dict[str, float] = {}
+    motivo_ilegible: str = ""
+    rol_si_es_del_caso: Optional[Rol] = None
 
     def texto(self) -> str:
         return "\n".join(p.texto for p in self.paginas)
@@ -142,6 +144,7 @@ class Ingesta(BaseModel):
     alertas: list[str] = []
     esperados_faltantes: list[str] = []
     alertas_lectura: list[str] = []
+    alertas_servidor: list[str] = []
     ignorados: list[str] = []
     metadatos: Metadatos = Metadatos()
     llamadas_jev: list[dict] = []
@@ -149,6 +152,22 @@ class Ingesta(BaseModel):
     @property
     def completo(self) -> bool:
         return not self.faltantes
+
+    def documentos_sin_lectura(self) -> list[Doc]:
+        """Documentos recibidos que el modelo no podrá leer ni en parte y que ningún rol cubre: escaneados sin texto legible o dañados.
+
+        Pueden ser la pieza que figura como faltante y el código no puede saberlo. Con un rol fijado por el usuario,
+        o con uno de las piezas obligatorias, ya se tratan como parte del expediente (``obligatorios_sin_texto``)."""
+        fuera = {*self.docs_ajenos, *self.docs_revisar}
+        return [
+            d
+            for d in self.documentos
+            if d.rol == "otro"
+            and d.rol_origen != "usuario"
+            and not d.ruido
+            and d.doc_id not in fuera
+            and not any(not p.sin_texto and p.texto.strip() for p in d.paginas)
+        ]
 
     def textos_visibles(self) -> list[str]:
         return [
