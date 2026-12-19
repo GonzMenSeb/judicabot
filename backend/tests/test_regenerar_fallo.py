@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import threading
+import zipfile
 
 import pytest
 from fastapi.testclient import TestClient
@@ -253,6 +254,14 @@ def test_regenerar_se_puede_repetir_y_da_los_mismos_archivos(caso, monkeypatch):
     una = huellas(caso)
     assert api.regenerar_fallo(caso)["ok"]
     assert huellas(caso) == una
+
+
+def test_todos_los_docx_generados_llevan_la_misma_fecha_en_el_zip(caso, monkeypatch):
+    terminado(caso, monkeypatch)
+    docx = sorted((caso / "salidas").rglob("*.docx"))
+    assert len(docx) >= 7
+    fechas = {p.relative_to(caso / "salidas").as_posix(): {i.date_time for i in zipfile.ZipFile(p).infolist()} for p in docx}
+    assert fechas == {nombre: {(1980, 1, 1, 0, 0, 0)} for nombre in fechas}
 
 
 def test_la_ruta_run_regenera_el_fallo_como_una_ejecucion_con_seguimiento_y_sin_proveedor(caso, monkeypatch):

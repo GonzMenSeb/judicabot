@@ -2,7 +2,7 @@ import { useState } from "preact/hooks";
 import { descargarArchivo, ErrorApi } from "../../api";
 import { Aviso, Boton, Chip } from "../../ui";
 import type { TonoChip } from "../../ui";
-import { nombreArchivo, urlSalida, urlZip } from "./datos";
+import { faltanSalidas, nombreArchivo, urlSalida, urlZip } from "./datos";
 import type { AvisosFallo, EstadoCaso, GrupoSalidas } from "./tipos";
 
 interface Props {
@@ -31,8 +31,9 @@ const ETIQUETA_ESTADO: Record<EstadoCaso["estado"], string> = {
 const figuraTerminado = (estado: EstadoCaso | null): boolean => !estado || (estado.estado === "terminado" && !estado.job_activo);
 
 function estadoChip(estado: EstadoCaso | null, hayFallo: boolean, requiereRevision: boolean): { tono: TonoChip; texto: string } {
-  if (!estado || figuraTerminado(estado)) {
+  if (!estado || figuraTerminado(estado) || faltanSalidas(estado)) {
     if (!hayFallo) return { tono: "mal", texto: "Falta el archivo del fallo" };
+    if (faltanSalidas(estado)) return { tono: "alerta", texto: "Faltan archivos del caso" };
     return requiereRevision ? { tono: "alerta", texto: "Requiere revisión" } : { tono: "ok", texto: "Fallo generado" };
   }
   if (estado.job_activo) return { tono: "info", texto: "Proceso en curso" };
@@ -65,9 +66,14 @@ export function Descargas({ caso, principal, grupos, avisos, estado, requiereRev
         <Chip tono={chip.tono}>{chip.texto}</Chip>
         <h2 id="fallo-titulo-descarga">Fallo de segunda instancia</h2>
         {principal && <p class="sub archivo-principal">{nombreArchivo(principal)}</p>}
-        {!principal && figuraTerminado(estado) && (
+        {!principal && (figuraTerminado(estado) || faltanSalidas(estado)) && (
           <Aviso tipo="error" titulo="Falta el archivo del fallo (.docx)">
             El .docx no está entre los archivos del servidor y no se incluirá en el .zip. No firme hasta recuperarlo: avise a quien administra la herramienta.
+          </Aviso>
+        )}
+        {principal && faltanSalidas(estado) && (
+          <Aviso tipo="error" titulo="Faltan archivos finales del caso">
+            {estado?.error ?? "Faltan archivos finales de este caso."}
           </Aviso>
         )}
         {fallida && (

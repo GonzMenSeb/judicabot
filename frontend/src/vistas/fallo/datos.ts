@@ -247,6 +247,9 @@ export function calcularAvisos({ citas, alertas, reglas, archivos, faltas }: Ent
   return { revise, recuerde, citasVerificadas: citas ? citas.filter((c) => c.estado === "verificada").length : 0 };
 }
 
+/** El servidor da por registrada la decisión, pero faltan archivos finales en la carpeta del caso: lo informa como error. */
+export const faltanSalidas = (estado: EstadoCaso | null): boolean => estado?.estado === "error" && estado.salidas_incompletas === true;
+
 export function destinoSinFallo(caso: string, estado: EstadoCaso | null): { texto: string; destino: Destino } {
   const base = `#/segunda/${encodeURIComponent(caso)}`;
   if (!estado) {

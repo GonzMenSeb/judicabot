@@ -363,7 +363,7 @@ def _idioma_es(doc) -> None:
 _FECHA_ZIP = (1980, 1, 1, 0, 0, 0)
 
 
-def _docx_determinista(doc) -> bytes:
+def docx_determinista(doc) -> bytes:
     """Los bytes del .docx con una fecha fija en cada entrada del zip.
 
     python-docx fecha cada entrada con la hora de guardado, así que el mismo documento guardado dos
@@ -773,7 +773,7 @@ class _Docx:
     def guardar(self, ruta: Path | str) -> Path:
         ruta = Path(ruta)
         ruta.parent.mkdir(parents=True, exist_ok=True)
-        ruta.write_bytes(_docx_determinista(self.doc))
+        ruta.write_bytes(docx_determinista(self.doc))
         return ruta
 
     def guardar_con_vista(self, ruta: Path | str, tipo: str) -> Path:

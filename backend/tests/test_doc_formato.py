@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import zipfile
+
 from docx import Document
 from docx.oxml.ns import qn
 from docx.enum.text import WD_COLOR_INDEX
@@ -172,3 +174,8 @@ def test_celdas_no_aplica_con_rayado_diagonal(tmp_path):
     doc = generar(tmp_path)
     shd = doc.tables[0]._tbl.xpath(".//w:shd")
     assert shd and all(s.get(qn("w:val")) == "thinDiagStripe" for s in shd)
+
+
+def test_el_zip_lleva_la_fecha_fija_y_no_la_hora_de_guardado(tmp_path):
+    ruta = render_formato(metadatos(), Decision(accion="decidir"), Config(), tmp_path / "x.docx")
+    assert {i.date_time for i in zipfile.ZipFile(ruta).infolist()} == {(1980, 1, 1, 0, 0, 0)}

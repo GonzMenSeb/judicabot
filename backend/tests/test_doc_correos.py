@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import zipfile
+
 import pytest
 from docx import Document
 
@@ -309,3 +311,13 @@ def test_destinatario_truncado_ignora_documentos_para_revisar():
     ing = Ingesta(documentos=[doc("n.pdf", "notificacion", NOTIF_CORTADA), c], docs_revisar=["c.pdf"])
     assert "persona.apellido@ejemplo.gov.co" not in correos.destinatarios_propuestos(ing)
 
+
+def test_los_correos_llevan_la_fecha_fija_en_el_zip_y_no_la_hora_de_guardado(tmp_path):
+    dec = Decision(accion="decidir", compulsa=Compulsa(respecto_de="el Juzgado Ficticio", organo="Comisión Seccional de Prueba"))
+    rutas = [
+        correos.render_notificacion(md(), Ingesta(documentos=[]), Config(), "f.pdf", tmp_path / "n.docx"),
+        correos.render_envio_formato(md(), Config(), "f.pdf", tmp_path / "e.docx"),
+        correos.render_compulsa(md(), dec, Config(), "f.pdf", tmp_path / "c.docx"),
+    ]
+    for ruta in rutas:
+        assert {i.date_time for i in zipfile.ZipFile(ruta).infolist()} == {(1980, 1, 1, 0, 0, 0)}, ruta.name
