@@ -34,13 +34,17 @@ Chrome o Edge, versión 120 o más.
 5. Abrir la ventana de la extensión desde su ícono en la barra del navegador.
 6. Revisar el servidor (por defecto `https://judicabot.web.vespiridion.org`), escribir la contraseña de judicabot y pulsar "Conectar". La ventana debe mostrar "Conectada".
 
-El ícono muestra `!` mientras la extensión no esté conectada.
+El ícono muestra `!` si la extensión no está conectada o no tiene permiso para leer la relatoría. En ese caso, abra los detalles de la extensión y, en **Acceso al sitio**, permita `www.corteconstitucional.gov.co`; si el equipo no permite cambiarlo, consulte al administrador.
+
+Si judicabot no responde al conectar, la extensión reintenta durante dos minutos mientras el trabajador del navegador esté activo; nunca escribe la contraseña en el almacenamiento. Si vence el plazo, o si el servidor ya no acepta la ficha guardada, la ventana indica que debe volver a escribirla.
 
 ## Actualización
 
 Descargar el .zip de nuevo desde **Configuración → Extensión de consultas públicas**, descomprimirlo y copiar el contenido de su carpeta `judicabot-relatoria` sobre la carpeta ya instalada, reemplazando los archivos. Después pulsar el botón de volver a cargar (la flecha circular) en la tarjeta de la extensión, en `chrome://extensions` o `edge://extensions`. Si se carga otra carpeta, el navegador la instala como una extensión distinta, sin la conexión guardada.
 
 El certificado de vigencia necesita la versión 1.1.0 o más. Con la 1.0.0 la relatoría sigue funcionando, pero el servidor nunca le pide certificados: el borrador la muestra como desactualizada y ofrece subir el certificado a mano. Al volver a cargarla, el navegador puede pedir que se acepte el acceso al nuevo sitio (la página de certificados de la Rama Judicial).
+
+El latido confirmado, el aviso de permiso y los diagnósticos de conexión requieren la extensión 1.2.0. El latido confirmado se activa cuando el servidor también lo admite.
 
 ## Descargarla desde judicabot
 

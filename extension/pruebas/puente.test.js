@@ -3,9 +3,12 @@ import assert from "node:assert/strict";
 import { setImmediate as turno } from "node:timers/promises";
 import { readFileSync } from "node:fs";
 import {
+  APERTURA_MS,
+  CLAVE_EN_MEMORIA_MS,
   DESCARGA_MS,
   LATIDO_MS,
   REINTENTO_MS,
+  RESPUESTA_LATIDO_MS,
   SERVICIOS,
   SERVIDOR_POR_DEFECTO,
   URL_VIGENCIA,
@@ -70,14 +73,22 @@ function crearReloj() {
   };
   reloj.cancelar = (id) => reloj.cancelados.push(id);
   reloj.luego = (ms, fn) => {
-    reloj.luegos.push({ ms, fn });
-    return ++reloj.siguiente;
+    const id = ++reloj.siguiente;
+    reloj.luegos.push({ id, ms, fn });
+    return id;
+  };
+  reloj.pendientes = (ms) => reloj.luegos.filter((t) => t.ms === ms && !reloj.cancelados.includes(t.id));
+  reloj.pasar = (ms) => {
+    const [t] = reloj.pendientes(ms);
+    assert.ok(t, `no hay temporizador de ${ms} ms`);
+    reloj.cancelar(t.id);
+    t.fn();
   };
   return reloj;
 }
 
-function armar({ servidor = "https://judicabot.example", ficha, descargar = async () => assert.fail("no debía descargar") } = {}) {
-  const datos = { servidor, ficha };
+function armar({ servidor = "https://judicabot.example", ficha, estado, tienePermiso, descargar = async () => assert.fail("no debía descargar") } = {}) {
+  const datos = { servidor, ficha, estado };
   const almacen = {
     guardados: [],
     leer: async () => ({ ...datos }),
@@ -96,6 +107,7 @@ function armar({ servidor = "https://judicabot.example", ficha, descargar = asyn
       return socket;
     },
     descargar,
+    tienePermiso,
     almacen,
     reloj,
     version: "1.0.0",
@@ -107,12 +119,13 @@ function armar({ servidor = "https://judicabot.example", ficha, descargar = asyn
   return { puente, sockets, estados, reloj, almacen, datos };
 }
 
-async function conectado(opciones) {
+async function conectado(opciones, listo = {}) {
   const armado = armar({ ficha: "abc", ...opciones });
   await armado.puente.conectar();
   const socket = armado.sockets[0];
   socket.abrir();
-  socket.recibir({ tipo: "listo", ficha: "abc" });
+  socket.recibir({ tipo: "listo", ficha: "abc", ...listo });
+  await turno();
   return { ...armado, socket };
 }
 
@@ -169,6 +182,7 @@ test("con contraseña manda hola y guarda solo la ficha", async () => {
   socket.abrir();
   assert.equal(socket.enviados[0], '{"tipo":"hola","version":"1.0.0","contrasena":"x"}');
   socket.recibir({ tipo: "listo", ficha: "f1" });
+  await turno();
   assert.deepEqual(almacen.guardados, [{ ficha: "f1" }]);
   assert.deepEqual(estados, [["conectando", ""], ["conectada", ""]]);
   assert.equal(puente.abierto(), true);
@@ -198,10 +212,10 @@ test("sin servidor guardado usa el servidor por defecto", async () => {
 test("cierre 4401 borra la ficha y no reintenta", async () => {
   const { socket, estados, reloj, almacen, datos } = await conectado();
   socket.cerrar(4401);
-  assert.deepEqual(estados.at(-1), ["rechazada", ""]);
+  assert.deepEqual(estados.at(-1), ["ficha_vencida", ""]);
   assert.deepEqual(almacen.guardados.at(-1), { ficha: null });
   assert.equal(datos.ficha, null);
-  assert.equal(reloj.luegos.length, 0);
+  assert.equal(reloj.pendientes(REINTENTO_MS).length, 0);
 });
 
 test("cierre 4401 tras una contraseña conserva la ficha guardada", async () => {
@@ -212,7 +226,7 @@ test("cierre 4401 tras una contraseña conserva la ficha guardada", async () => 
   assert.deepEqual(estados.at(-1), ["rechazada", ""]);
   assert.deepEqual(almacen.guardados, []);
   assert.equal(datos.ficha, "abc");
-  assert.equal(reloj.luegos.length, 0);
+  assert.equal(reloj.pendientes(REINTENTO_MS).length, 0);
 });
 
 for (const [codigo, estado] of [
@@ -229,6 +243,7 @@ for (const [codigo, estado] of [
     assert.deepEqual(estados, [
       ["conectando", ""],
       [estado, ""],
+      [estado, ""],
     ]);
   });
 }
@@ -237,7 +252,7 @@ test("cierre 4429 da estado bloqueada y no reintenta", async () => {
   const { socket, estados, reloj } = await conectado();
   socket.cerrar(4429);
   assert.deepEqual(estados.at(-1), ["bloqueada", ""]);
-  assert.equal(reloj.luegos.length, 0);
+  assert.equal(reloj.pendientes(REINTENTO_MS).length, 0);
 });
 
 test("cierre inesperado reintenta con la ficha", async () => {
@@ -245,9 +260,8 @@ test("cierre inesperado reintenta con la ficha", async () => {
   socket.cerrar(1006);
   assert.equal(estados.at(-1)[0], "desconectada");
   assert.equal(puente.abierto(), false);
-  assert.equal(reloj.luegos.length, 1);
-  assert.equal(reloj.luegos[0].ms, REINTENTO_MS);
-  reloj.luegos[0].fn();
+  assert.equal(reloj.pendientes(REINTENTO_MS).length, 1);
+  reloj.pasar(REINTENTO_MS);
   await turno();
   assert.equal(sockets.length, 2);
   sockets[1].abrir();
@@ -258,7 +272,7 @@ test("cierre 4408 también reintenta", async () => {
   const { socket, estados, reloj } = await conectado();
   socket.cerrar(4408);
   assert.equal(estados.at(-1)[0], "desconectada");
-  assert.equal(reloj.luegos.length, 1);
+  assert.equal(reloj.pendientes(REINTENTO_MS).length, 1);
 });
 
 test("nunca queda más de un reintento pendiente", async () => {
@@ -266,11 +280,11 @@ test("nunca queda más de un reintento pendiente", async () => {
   socket.cerrar(1006);
   await puente.conectar();
   sockets[1].cerrar(1006);
-  assert.equal(reloj.luegos.length, 1);
-  reloj.luegos[0].fn();
+  assert.equal(reloj.pendientes(REINTENTO_MS).length, 1);
+  reloj.pasar(REINTENTO_MS);
   await turno();
   sockets[2].cerrar(1006);
-  assert.equal(reloj.luegos.length, 2);
+  assert.equal(reloj.pendientes(REINTENTO_MS).length, 1);
 });
 
 test("un error del socket lo cierra", async () => {
@@ -296,8 +310,8 @@ test("conectar con contraseña cierra el socket actual sin reintentar", async ()
   await puente.conectar("nueva");
   assert.equal(socket.cerrado, true);
   socket.cerrar(1006);
-  assert.equal(reloj.luegos.length, 0);
-  assert.equal(reloj.cancelados.length, 1);
+  assert.equal(reloj.pendientes(REINTENTO_MS).length, 0);
+  assert.ok(reloj.cancelados.includes(reloj.cadas[0].id));
   assert.deepEqual(estados.slice(antes), [["conectando", ""]]);
   sockets[1].abrir();
   assert.deepEqual(sockets[1].textos()[0], { tipo: "hola", version: "1.0.0", contrasena: "nueva" });
@@ -334,7 +348,7 @@ test("pedido fuera de la relatoría no descarga", async () => {
   assert.equal(entrega.cuerpo.length, 0);
 });
 
-test("error de red responde codigo null con el mensaje", async () => {
+test("error de red responde con código null y diagnóstico en español", async () => {
   const { socket } = await conectado({
     descargar: async () => {
       throw new TypeError("Failed to fetch");
@@ -343,7 +357,10 @@ test("error de red responde codigo null con el mensaje", async () => {
   socket.recibir({ tipo: "pedido", id: "p3", url: URL_T200 });
   await turno();
   const [entrega] = socket.binarios();
-  assert.deepEqual(entrega.cabecera, { id: "p3", codigo: null, detalle: "Failed to fetch" });
+  assert.deepEqual(entrega.cabecera, {
+    id: "p3", codigo: null, causa: "red",
+    detalle: "El navegador no pudo descargar la página; revise el acceso al sitio, la conexión, la VPN o los filtros de red",
+  });
   assert.equal(entrega.cuerpo.length, 0);
 });
 
@@ -402,7 +419,77 @@ test("latido cada 20 s mientras está abierto, y se cancela al cerrar", async ()
   fn();
   assert.deepEqual(socket.textos().at(-1), { tipo: "latido" });
   socket.cerrar(1006);
-  assert.deepEqual(reloj.cancelados, [id]);
+  assert.ok(reloj.cancelados.includes(id));
+});
+
+test("si el apretón no termina, se cierra y reintenta con la contraseña solo en memoria", async () => {
+  const { puente, sockets, estados, almacen, reloj } = armar({ ficha: null });
+  await puente.conectar("clave-sintética");
+  sockets[0].abrir();
+  reloj.pasar(APERTURA_MS);
+  assert.equal(sockets[0].cerrado, true);
+  assert.equal(estados.at(-1)[0], "desconectada");
+  reloj.pasar(REINTENTO_MS);
+  await turno();
+  sockets[1].abrir();
+  assert.equal(sockets[1].textos()[0].contrasena, "clave-sintética");
+  sockets[1].recibir({ tipo: "listo", ficha: "nueva-ficha" });
+  await turno();
+  assert.deepEqual(almacen.guardados, [{ ficha: "nueva-ficha" }]);
+  assert.equal(reloj.pendientes(CLAVE_EN_MEMORIA_MS).length, 0);
+});
+
+test("si vence el plazo para conectar hay que volver a escribir la contraseña", async () => {
+  const { puente, sockets, estados, reloj, almacen } = armar({ ficha: null });
+  await puente.conectar("clave-sintética");
+  reloj.pasar(APERTURA_MS);
+  reloj.pasar(CLAVE_EN_MEMORIA_MS);
+  reloj.pasar(REINTENTO_MS);
+  await turno();
+  assert.equal(sockets.length, 1);
+  assert.equal(estados.at(-1)[0], "sin_conexion_inicial");
+  assert.deepEqual(almacen.guardados, []);
+});
+
+test("el latido confirmado mantiene el socket; si después deja de contestar se reconecta", async () => {
+  const { socket, sockets, reloj, estados } = await conectado({}, { latido: true });
+  const [{ fn }] = reloj.cadas;
+  fn();
+  assert.equal(reloj.pendientes(RESPUESTA_LATIDO_MS).length, 1);
+  socket.recibir({ tipo: "latido" });
+  assert.equal(reloj.pendientes(RESPUESTA_LATIDO_MS).length, 0);
+  fn();
+  reloj.pasar(RESPUESTA_LATIDO_MS);
+  assert.equal(socket.cerrado, true);
+  assert.equal(estados.at(-1)[0], "desconectada");
+  reloj.pasar(REINTENTO_MS);
+  await turno();
+  assert.equal(sockets.length, 2);
+});
+
+test("la vigilia actualiza el permiso; sin acceso al sitio el pedido no se descarga", async () => {
+  let permitido = false;
+  const { socket, puente, estados } = await conectado({
+    tienePermiso: async () => permitido,
+    descargar: async () => respuesta(200, new Uint8Array([1])),
+  });
+  assert.equal(estados.at(-1)[0], "sin_permiso");
+  socket.recibir({ tipo: "pedido", id: "sin-permiso", url: URL_T200 });
+  await turno();
+  assert.equal(socket.binarios()[0].cabecera.causa, "permiso");
+  permitido = true;
+  await puente.conectar();
+  assert.equal(estados.at(-1)[0], "conectada");
+  socket.recibir({ tipo: "pedido", id: "con-permiso", url: URL_T200 });
+  await turno();
+  assert.equal(socket.binarios()[1].cabecera.codigo, 200);
+});
+
+test("al arrancar se vuelve a publicar el estado de la ficha vencida para la insignia", async () => {
+  const { puente, sockets, estados } = armar({ ficha: null, estado: "ficha_vencida" });
+  await puente.conectar();
+  assert.equal(sockets.length, 0);
+  assert.deepEqual(estados, [["ficha_vencida", ""]]);
 });
 
 // --- Servicio de vigencia (1.1.0) ----------------------------------------------------------------------
@@ -674,9 +761,9 @@ test("pedidos de vigencia fuera de la lista no descargan nada", async () => {
   }
 });
 
-test("el manifiesto: versión 1.1.0, solo la relatoría y la página exacta de vigencia, sin permisos nuevos", () => {
+test("el manifiesto: versión 1.2.0, solo la relatoría y la página exacta de vigencia, sin permisos nuevos", () => {
   const manifiesto = JSON.parse(readFileSync(new URL("../manifest.json", import.meta.url), "utf8"));
-  assert.equal(manifiesto.version, "1.1.0");
+  assert.equal(manifiesto.version, "1.2.0");
   assert.deepEqual(manifiesto.host_permissions, [
     "https://www.corteconstitucional.gov.co/relatoria/*",
     "https://vigenciaspublicas.ramajudicial.gov.co/Certificados.aspx",

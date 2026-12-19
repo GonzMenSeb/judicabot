@@ -1,4 +1,4 @@
-import { crearPuente } from "./puente.js";
+import { crearPuente, PERMISO_RELATORIA } from "./puente.js";
 
 const puente = crearPuente({
   crearSocket: (url) => {
@@ -7,8 +7,9 @@ const puente = crearPuente({
     return socket;
   },
   descargar: (url, opciones) => fetch(url, opciones),
+  tienePermiso: () => chrome.permissions.contains({ origins: [PERMISO_RELATORIA] }).catch(() => false),
   almacen: {
-    leer: () => chrome.storage.local.get(["servidor", "ficha", "estado"]),
+    leer: () => chrome.storage.local.get(["servidor", "ficha", "estado", "detalle"]),
     guardar: (parcial) => chrome.storage.local.set(parcial),
   },
   reloj: {
@@ -25,6 +26,8 @@ const puente = crearPuente({
 
 chrome.runtime.onStartup.addListener(() => puente.conectar());
 chrome.runtime.onInstalled.addListener(() => puente.conectar());
+chrome.permissions.onAdded.addListener(() => puente.actualizarPermiso());
+chrome.permissions.onRemoved.addListener(() => puente.actualizarPermiso());
 chrome.alarms.onAlarm.addListener((alarma) => {
   if (alarma.name === "vigilia") puente.conectar();
 });
@@ -39,7 +42,7 @@ chrome.runtime.onMessage.addListener((mensaje, _remitente, responder) => {
     .then(() => puente.conectar(mensaje.contrasena))
     .then(
       () => responder({ ok: true }),
-      (error) => responder({ ok: false, detalle: String(error?.message ?? error) }),
+      () => responder({ ok: false }),
     );
   return true;
 });

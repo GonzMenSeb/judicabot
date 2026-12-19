@@ -985,6 +985,14 @@ def test_verificar_motivo_dice_que_la_extension_no_trajo_la_pagina(cfg, monkeypa
     ]
 
 
+def test_verificar_motivo_explica_404_sin_dar_por_inexistente_la_sentencia(cfg, monkeypatch):
+    _red_bloqueada(monkeypatch)
+    _extension(monkeypatch, Entrega("rechazo", None, "HTTP 404", 404))
+    (cv,) = _verificar(cfg, _p("SU-082/95"))
+    assert cv.estado == "alerta" and cv.relatoria == "inaccesible"
+    assert "no encontró la sentencia en esa dirección (HTTP 404)" in cv.motivos[0] and cv.url in cv.motivos[0]
+
+
 def test_verificar_aviso_distingue_extension_no_conectada_de_rechazo(cfg, monkeypatch):
     _red_bloqueada(monkeypatch)
     respuestas = {

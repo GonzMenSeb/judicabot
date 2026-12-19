@@ -1195,7 +1195,7 @@ _AVISO_SIN_ACCESO = {
         "para revisar, no rechazadas."
     ),
     "sin_respuesta": (
-        "La extensión de judicabot no trajo a tiempo la relatoría para {lista}: esas citas quedan para revisar, no rechazadas."
+        "La extensión de judicabot no pudo consultar la relatoría para {lista}: esas citas quedan para revisar, no rechazadas."
     ),
 }
 
@@ -1322,6 +1322,11 @@ def _motivo_sin_relatoria(cv: CitaVerificada, relatoria: Relatoria) -> str:
             f"publica su texto ({cv.url}); la cita no se pudo verificar."
         )
     if relatoria.extension == "rechazo":
+        if relatoria.detalle == "HTTP 404":
+            return (
+                "La relatoría no encontró la sentencia en esa dirección (HTTP 404); esto no indica que la sentencia "
+                f"no exista. Verifique el pasaje en {cv.url}."
+            )
         return (
             f"La relatoría de la Corte Constitucional rechazó la petición de la extensión de judicabot ({relatoria.detalle}); "
             f"la cita no se pudo verificar y esto no indica que la sentencia no exista. Verifique el pasaje en {cv.url}."

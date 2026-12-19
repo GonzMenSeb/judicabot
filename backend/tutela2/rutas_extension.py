@@ -46,8 +46,12 @@ async def socket_extension(socket: WebSocket) -> None:
     if codigo is not None:
         await socket.close(codigo)
         return
-    await socket.send_json({"tipo": "listo", "ficha": acceso.ficha_extension(pw) if pw else ""})
-    await extension.atender(socket, str(hola.get("version", "")))
+    version = str(hola.get("version", ""))
+    respuesta = {"tipo": "listo", "ficha": acceso.ficha_extension(pw) if pw else ""}
+    if extension.admite_latido(version):
+        respuesta["latido"] = True
+    await socket.send_json(respuesta)
+    await extension.atender(socket, version)
 
 
 @router.get("/api/relatoria", include_in_schema=False)
