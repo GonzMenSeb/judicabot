@@ -492,6 +492,20 @@ def test_escrito_de_tutela_aunque_hable_de_respuesta_informe_o_impugnacion(motiv
     assert rol(TUTELA_DE_LA_PERSONA.format(motivo=motivo)) == "escrito_tutela"
 
 
+@pytest.mark.parametrize(
+    "titulo",
+    [
+        "Referencia: ACCIÓN DE TUTELA - DERECHO DE PETICIÓN - FALTA DE RESPUESTA",
+        "Asunto: Acción de tutela - Falta de respuesta",
+    ],
+)
+def test_tutela_por_falta_de_respuesta_no_es_contestacion(titulo):
+    texto = TUTELA_DE_LA_PERSONA.format(motivo="por no resolver mi solicitud").replace(
+        "Referencia: ACCIÓN DE TUTELA de MARIA PRUEBA contra ENTIDAD PRUEBA S.A.S.", titulo
+    )
+    assert rol(texto) == "escrito_tutela"
+
+
 def test_la_persona_que_narra_su_impugnacion_en_los_hechos_sigue_siendo_tutela():
     texto = TUTELA_DE_LA_PERSONA.format(motivo="por no resolver mi solicitud").replace(
         "2. Radiqué", "2. IMPUGNO ante la junta su decisión, sin respuesta. 3. Radiqué"
@@ -616,6 +630,20 @@ def test_correo_de_una_persona_que_interpone_la_impugnacion(asunto, cuerpo):
     assert rol(texto) == "impugnacion"
 
 
+@pytest.mark.parametrize(
+    "cuerpo",
+    [
+        "Presento oportunamente la impugnación contra la sentencia.",
+        "Me permito presentar y sustentar la impugnación.",
+        "Me permito interponer y sustentar el recurso de apelación.",
+        "Adjunto sustentación del recurso de apelación.",
+        "Adjunto respetuosamente el escrito de sustentación de la impugnación.",
+    ],
+)
+def test_el_correo_con_formula_de_presentacion_o_sustentacion_es_impugnacion(cuerpo):
+    assert rol(correo_de_escritorio(PERSONA_DE, "Tutela 2027-00001", cuerpo)) == "impugnacion"
+
+
 def test_correo_de_la_accionada_que_cuenta_la_impugnacion_de_otro():
     cuerpo = "Informamos que la accionante presentó impugnación contra el fallo y que la entidad ya pagó."
     texto = correo_de_escritorio(ACCIONADA_DE, "Tutela 2027-00412", cuerpo, para="pmpal33med@cendoj.ramajudicial.gov.co")
@@ -629,6 +657,9 @@ def test_correo_de_la_accionada_que_cuenta_la_impugnacion_de_otro():
         "Adjunto respuesta a la impugnación presentada por la accionante.",
         "Presento mi respuesta a la impugnación de la accionante y solicito confirmar el fallo.",
         "Adjunto copia del auto que concede la impugnación.",
+        "Presento oportunamente la contestación a la impugnación de la accionante.",
+        "Me permito presentar y sustentar los descargos frente a la impugnación.",
+        "Adjunto respetuosamente el escrito de respuesta al recurso de apelación.",
     ],
 )
 def test_adjuntar_o_presentar_otra_pieza_no_interpone_impugnacion(asunto, esperado, cuerpo):

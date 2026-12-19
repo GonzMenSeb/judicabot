@@ -122,14 +122,19 @@ _OTRO_TRAMITE = re.compile(
 # impugnar»); el que solo la menciona («la impugnación presentada por…») no. Se busca sobre el texto con tildes porque
 # «presento» (yo) y «presentó» (él) solo se distinguen por ella.
 _PROVIDENCIA = r"[^.]{0,60}?\b(?:fallo|sentencia|decisi[oó]n|providencia)\b"
-_RECURSO_IMPUGNA = r"(?:(?:la|una|el|un|mi|nuestr[oa]|formal)\s+)*(?:recurso\s+de\s+)?(?:impugnaci[oó]n|apelaci[oó]n)\b"
+_DETERMINANTE = r"(?:(?:la|una|el|un|mi|nuestr[oa])\s+)?"
+_MODO_DE_PRESENTACION = r"(?:(?:\w+mente|hoy|en\s+pdf)\s+){0,2}"
+_RECURSO_IMPUGNA = rf"{_DETERMINANTE}(?:formal\s+)?(?:recurso\s+de\s+)?(?:impugnaci[oó]n|apelaci[oó]n)\b"
 _RECURSO_CONTRA_FALLO = rf"(?:{_RECURSO_IMPUGNA}|(?:(?:un|el|mi)\s+)?recurso\s+contra\b{_PROVIDENCIA})"
+_VERBO_RADICAR = r"(?:interpongo|interponemos|presento|presentamos|formulo|formulamos|sustento|sustentamos)"
+_INFINITIVO_RADICAR = r"(?:interponer|presentar|formular|sustentar)"
 _NO_ANTES = re.compile(r"\bno\s+$")
 _ACTO_IMPUGNA = re.compile(
-    rf"\b(?:interpongo|interponemos|presento|presentamos|formulo|formulamos|sustento|sustentamos)\s+{_RECURSO_CONTRA_FALLO}"
+    rf"\b{_VERBO_RADICAR}\s+(?:y\s+{_VERBO_RADICAR}\s+)?{_MODO_DE_PRESENTACION}{_RECURSO_CONTRA_FALLO}"
     rf"|\b(?:impugno|impugnamos|apelo|apelamos)\b{_PROVIDENCIA}"
     rf"|\b(?:me\s+permito|vengo\s+a|acudo\s+a|procedo\s+a)\s+(?:\w+\s+){{0,2}}?(?:impugnar|apelar)\b{_PROVIDENCIA}"
-    rf"|\b(?:me\s+permito|vengo\s+a|acudo\s+a|procedo\s+a)\s+(?:interponer|sustentar)\s+{_RECURSO_CONTRA_FALLO}",
+    rf"|\b(?:me\s+permito|vengo\s+a|acudo\s+a|procedo\s+a)\s+{_MODO_DE_PRESENTACION}"
+    rf"{_INFINITIVO_RADICAR}\s+(?:y\s+{_INFINITIVO_RADICAR}\s+)?{_MODO_DE_PRESENTACION}{_RECURSO_CONTRA_FALLO}",
     re.I,
 )
 
@@ -169,8 +174,8 @@ _GRUPO_ETIQUETA = {
 }
 _CITADO = re.compile(r"\b(?:de|from):\s*(.{1,120}?)<([^>\s]+@[^>\s]+)>")
 _ADJUNTO_IMPUGNA = re.compile(
-    rf"\b(?:adjunto|anexo|allego|allegamos|remito)\s+(?:(?:el|mi|nuestro|un)\s+)?"
-    rf"(?:(?:escrito|memorial)\s+de\s+)?{_RECURSO_IMPUGNA}"
+    rf"\b(?:adjunto|anexo|allego|allegamos|remito)\s+{_MODO_DE_PRESENTACION}{_DETERMINANTE}"
+    rf"(?:(?:escrito|memorial)\s+de\s+)?(?:sustentacion\s+de(?:l\s+|\s+))?{_RECURSO_IMPUGNA}"
 )
 _IMPUG_CITADA = re.compile(
     rf"\b(?:(?:asunto|subject):\s*(?:(?:re|rv|fw):\s*)*(?:radicacion\s+de\s+)?|(?:es|se\s+trata\s+de)\s+una\s+){_RECURSO_IMPUGNA}"
@@ -498,7 +503,8 @@ def _titulo_de_otra_pieza(v: _Vista) -> re.Match | None:
     («rindo informe», «me permito dar contestación»); no la palabra suelta en un párrafo, como en una tutela por «no dar
     respuesta» o «no tramitar la impugnación de mi dictamen»."""
     for patron in (
-        _REFERENCIA + _PALABRAS_DE_TITULO + rf"(?:{_OTRA_PIEZA}|respuesta\b)",
+        _REFERENCIA + _PALABRAS_DE_TITULO + rf"(?:{_OTRA_PIEZA})",
+        _REFERENCIA + r"respuesta\b",
         rf"(?m)^[ \t]*(?:(?:{_OTRA_PIEZA})\w*|respuesta(?=[ \t]*(?:[:.]?[ \t]*$|a[ \t]+(?:los[ \t]+hechos|la[ \t]+(?:accion|tutela))\b)))",
         rf"(?<!no )\b(?:rindo|presento|doy|damos|me\s+permito\s+(?:dar|rendir|presentar))\s+(?:\w+\s+){{0,3}}?(?:{_PIEZA_DE_RESPUESTA}|respuesta\b)",
     ):
