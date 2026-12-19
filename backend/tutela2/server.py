@@ -160,6 +160,10 @@ def sanear_ruta(nombre: str | None) -> tuple[str, ...]:
     return tuple(partes)
 
 
+def es_oculta(ruta: tuple[str, ...]) -> bool:
+    return any(p.startswith(".") for p in ruta)
+
+
 def quitar_carpeta_raiz(rutas: list[tuple[str, ...]]) -> list[tuple[str, ...]]:
     if rutas and all(len(r) > 1 for r in rutas) and len({r[0] for r in rutas}) == 1:
         return [r[1:] for r in rutas]
@@ -167,6 +171,7 @@ def quitar_carpeta_raiz(rutas: list[tuple[str, ...]]) -> list[tuple[str, ...]]:
 
 
 MAX_BYTES_NOMBRE = 255
+MAX_SLUG = 80
 
 
 def _dir_caso(caso_id: str) -> Path:
@@ -199,7 +204,7 @@ def _ruta_salida(caso_id: str, archivo: str) -> Path:
 def _crear_dir_caso(nombre: str) -> tuple[str, Path]:
     from tutela2 import papelera
 
-    base = _slug(nombre) or "caso"
+    base = _slug(nombre)[:MAX_SLUG].strip("-") or "caso"
     raiz = casos_dir()
     raiz.mkdir(parents=True, exist_ok=True)
     n = 1
@@ -600,7 +605,7 @@ def ejecutar(caso_id: str, body: RunBody) -> dict[str, str]:
             raise HTTPException(422, {"mensaje": f"Su decisión no se aplicó: {motivos}", "errores": rechazos})
     from collections import deque
 
-    from tutela2 import descarte, ediciones, eventos
+    from tutela2 import descarte, ediciones, eventos, expediente
 
     job = {"id": uuid.uuid4().hex, "caso": caso_id, "cmd": body.cmd, "estado": "corriendo", "log": deque(maxlen=200), "resultado": None, "error": None}
     with _LOCK:
@@ -619,6 +624,13 @@ def ejecutar(caso_id: str, body: RunBody) -> dict[str, str]:
                 raise HTTPException(422, {"codigo": "obligatorios_sin_texto", "mensaje": aviso})
         if body.cmd == "decidir" and ediciones.hay_conflictos(caso_dir):
             raise HTTPException(409, "Hay conflictos de edición sin resolver en el borrador: resuélvalos antes de decidir.")
+        if body.cmd == "iniciar" or (body.cmd == "decidir" and body.decision.get("accion") == "decidir"):
+            try:
+                expediente.leer_auto(caso_dir)
+            except expediente.AutoIlegible as e:
+                raise HTTPException(422, str(e)) from e
+            except OSError as e:
+                raise HTTPException(503, almacenamiento.describir(e, caso_dir) or "No se pudo leer auto.json. Pida al administrador revisar el disco del caso.") from e
         # Mismo orden que ``api.decidir`` y el Dock: primero los conflictos de edición, luego los apoderados.
         if body.cmd == "decidir" and body.decision.get("accion") == "decidir":
             bloqueo = _bloqueo_apoderados(caso_dir)
@@ -773,12 +785,41 @@ async def error_de_disco(request: Request, exc: OSError) -> Response:
     return JSONResponse({"detail": almacenamiento.describir(exc)}, status_code=codigo)
 
 
+_ERRORES_DE_FORMULARIO = (
+    (
+        re.compile(r"Too many (?:files|fields)\. Maximum number of (?:files|fields) is (\d+)\."),
+        "Son demasiados archivos: se admiten hasta {0} por caso. ¿Es la carpeta del expediente? "
+        "Suelte solo la carpeta 01PrimeraInstancia o la carpeta del caso.",
+    ),
+    (
+        re.compile(r"(?:Field|Part) exceeded maximum size of (\d+)KB\."),
+        "Un dato del formulario pasa de {0} KB. Use un nombre de caso más corto.",
+    ),
+    (
+        re.compile(r"Invalid multipart data\.|Missing boundary in multipart\.|The Content-Disposition header field .*"),
+        "La subida llegó incompleta o dañada. Vuelva a elegir la carpeta e intente de nuevo.",
+    ),
+)
+
+
+def _en_espanol(detalle: object) -> object:
+    """Los mensajes en inglés de Starlette al leer un formulario con archivos, como el tope de 1000 archivos."""
+    if not isinstance(detalle, str):
+        return detalle
+    for patron, texto in _ERRORES_DE_FORMULARIO:
+        if encontrado := patron.fullmatch(detalle):
+            return texto.format(*encontrado.groups())
+    return detalle
+
+
 @app.exception_handler(StarletteHTTPException)
 async def http_o_spa(request: Request, exc: StarletteHTTPException) -> Response:
     if exc.status_code == 404 and request.method in ("GET", "HEAD"):
         respuesta = _respuesta_spa(request.url.path)
         if respuesta is not None:
             return respuesta
+    if exc.status_code == 400 and request.method == "POST":
+        exc = StarletteHTTPException(exc.status_code, _en_espanol(exc.detail), exc.headers)
     return await http_exception_handler(request, exc)
 
 

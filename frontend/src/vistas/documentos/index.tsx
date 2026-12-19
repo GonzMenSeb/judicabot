@@ -127,9 +127,11 @@ function VistaDocumentos({ caso }: { caso: string }) {
 
   const ingesta: ResumenIngesta | null = estado ? ingestaDe(estado) : null;
   const autoBase = ingesta?.auto ?? AUTO_VACIO;
+  const autoIlegible = ingesta?.auto_ilegible === true;
   // Con el historial perdido el servidor ya no acepta cambiar los roles ni el auto (borraría el fallo): solo lectura.
   const editable = Boolean(estado && (estado.estado === "revision" || estado.estado === "incompleto") && !trabajo && !estado.historial_perdido);
   const cuerpo = cuerpoRevision(cambios, autoBase, edicion);
+  if (autoIlegible && editable) cuerpo.auto = { ...autoBase, ...cuerpo.auto };
   const nRoles = Object.keys(cambios).length;
   const porConfirmar = ingesta ? sinConfirmar(ingesta.documentos, cambios) : [];
   const sinTexto = ingesta ? obligatoriosSinTexto(ingesta) : [];
@@ -279,7 +281,7 @@ function VistaDocumentos({ caso }: { caso: string }) {
     setAviso(null);
     setGuardando(true);
     try {
-      if (await guardarRevision()) mostrarToast("Cambios guardados.", { tipo: "ok" });
+      if (await guardarRevision()) mostrarToast(autoIlegible && editable ? "Datos del auto recuperados y guardados." : "Cambios guardados.", { tipo: "ok" });
     } finally {
       setGuardando(false);
     }
@@ -291,7 +293,7 @@ function VistaDocumentos({ caso }: { caso: string }) {
   };
 
   const iniciar = async () => {
-    if (iniciandoAhora.current) return;
+    if (iniciandoAhora.current || autoIlegible) return;
     iniciandoAhora.current = true;
     setAviso(null);
     // La confirmación del descarte solo sobrevive a la reentrada deliberada por el diálogo de la clave.
@@ -344,7 +346,7 @@ function VistaDocumentos({ caso }: { caso: string }) {
   };
 
   const solicitarInicio = () => {
-    if (iniciandoAhora.current) return;
+    if (iniciandoAhora.current || autoIlegible) return;
     sinTextoConfirmados.current = {};
     if (porConfirmar.length || sinTextoAlIniciar.length) setConfirmandoRevisar(true);
     else void iniciar();
@@ -526,9 +528,27 @@ function VistaDocumentos({ caso }: { caso: string }) {
   const modelo = estadoServidor.value ? nombreModelo(estadoServidor.value.modelo) : null;
   const previas = salidasPrevias(estado.salidas ?? []);
 
+  const repetidos = info?.mismo_radicado ?? [];
+
   return raiz(
     <>
       {avisoActual}
+      {repetidos.length > 0 && (
+        <Aviso
+          tipo="alerta"
+          class="aviso-repetidos"
+          titulo="Este radicado ya está en otro caso"
+          acciones={repetidos.map((otro) => (
+            <Boton key={otro.id} href={hrefEtapa(otro.id, "documentos")}>
+              Abrir «{otro.nombre}»
+            </Boton>
+          ))}
+        >
+          {repetidos.length === 1 ? "Hay otro caso" : `Hay otros ${repetidos.length} casos`} con el mismo radicado: {enumerar(repetidos.map((otro) => `«${otro.nombre}»`))}. Si subió
+          el expediente dos veces, elimine el que no vaya a usar desde la lista de casos (queda 30 días en la papelera): cada copia se redacta por separado y pueden terminar con
+          decisiones distintas.
+        </Aviso>
+      )}
       {estado.error && estado.estado === "error" && !trabajo && (
         <Aviso tipo="error" acciones={<Boton href={hrefEtapa(caso, "proceso")}>Ver el proceso</Boton>}>
           {estado.error}
@@ -573,7 +593,10 @@ function VistaDocumentos({ caso }: { caso: string }) {
             })}
           </span>
           {faltantes.length > 0 && editable && (
-            <span class="docs-nota">Si algún documento está mal clasificado, corrija su rol.</span>
+            <span class="docs-nota">
+              Si algún documento está mal clasificado, corrija su rol. Si faltan archivos, suba de nuevo la carpeta completa con ellos desde la lista de casos. Las correcciones
+              no se copian: verifique el caso nuevo antes de eliminar el anterior.
+            </span>
           )}
           {sinTexto.length > 0 && (
             <span class="docs-nota">El modelo no podrá leer estas piezas. Al iniciar la redacción se le pedirá confirmar que continúa de todos modos.</span>
@@ -620,6 +643,7 @@ function VistaDocumentos({ caso }: { caso: string }) {
         base={autoBase}
         edicion={edicion}
         editable={editable}
+        autoIlegible={autoIlegible}
         onCambio={cambiarAuto}
         errores={erroresDelAuto}
         avisos={avisosDelAuto}
@@ -641,6 +665,8 @@ function VistaDocumentos({ caso }: { caso: string }) {
         estado={estado.estado}
         enCurso={Boolean(trabajo)}
         resumenCambios={resumenCambios}
+        autoIlegible={autoIlegible}
+        autoEditable={editable}
         modelo={modelo}
         guardando={guardando}
         iniciando={iniciando}

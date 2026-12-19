@@ -9,6 +9,7 @@ import subprocess
 import threading
 import unicodedata
 from collections import Counter
+from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import date
@@ -1136,43 +1137,54 @@ def _extraer_fechas(utiles: list[Doc]) -> Fechas:
     )
 
 
-def _recolectar(base: Path) -> tuple[list[Path], list[str], list[str]]:
-    archivos: list[Path] = []
-    alertas: list[str] = []
+@dataclass(frozen=True)
+class RutasClasificadas:
+    """Qué hace la ingesta con cada archivo: ``leidos`` se leen, ``omitidos`` tienen un formato que no se lee (se avisa) e
+    ``ignorados`` son las carpetas de segunda instancia (con todo lo que contienen). Rutas relativas a ``insumos/``."""
+
+    leidos: list[tuple[str, ...]]
+    omitidos: list[tuple[str, ...]]
+    ignorados: list[str]
+
+
+def _es_basura(nombre: str) -> bool:
+    return nombre.startswith((".", "~$")) or nombre.lower() == "thumbs.db"
+
+
+def clasificar_rutas(rutas: Iterable[tuple[str, ...]]) -> RutasClasificadas:
+    """La regla de ``_recolectar`` sobre rutas de archivos, para decidir antes de guardar nada qué se leería.
+
+    Una carpeta de segunda instancia solo se ignora al nivel de la primera carpeta «primera» (o en la raíz de ``insumos/``
+    si no hay ninguna), y una que además se llama «primera» (``01PrimeraInstancia Circuito de Cali``) es de primera. El
+    frontend repite la regla en ``clasificarSeleccion`` (``carpeta.ts``): los dos lados se comprueban con
+    ``tests/fixtures/subida_reglas.json``.
+    """
+    ordenadas = sorted(rutas, key=lambda r: "/".join(r).casefold())
+    nivel = min((i for r in ordenadas for i, c in enumerate(r[:-1]) if _es_primera(c)), default=0)
+    leidos: list[tuple[str, ...]] = []
+    omitidos: list[tuple[str, ...]] = []
     ignorados: list[str] = []
-    todos = sorted(
-        base.rglob("*"), key=lambda p: p.relative_to(base).as_posix().casefold()
-    )
-    nivel = min(
-        (
-            i
-            for p in todos
-            for i, c in enumerate(p.relative_to(base).parts[:-1])
-            if _es_primera(c)
-        ),
-        default=0,
-    )
-    for p in todos:
-        if (
-            not p.is_file()
-            or p.name.startswith((".", "~$"))
-            or p.name.lower() == "thumbs.db"
-        ):
+    for partes in ordenadas:
+        if _es_basura(partes[-1]):
             continue
-        partes = p.relative_to(base).parts
-        i = nivel if len(partes) > nivel + 1 and es_segunda(partes[nivel]) else None
-        if i is not None:
-            carpeta = "/".join(partes[: i + 1])
+        if len(partes) > nivel + 1 and es_segunda(partes[nivel]) and not _es_primera(partes[nivel]):
+            carpeta = "/".join(partes[: nivel + 1])
             if carpeta not in ignorados:
                 ignorados.append(carpeta)
-            continue
-        if p.suffix.lower() in EXTENSIONES:
-            archivos.append(p)
+        elif Path(partes[-1]).suffix.lower() in EXTENSIONES:
+            leidos.append(partes)
         else:
-            alertas.append(
-                f"{p.relative_to(base).as_posix()}: formato no soportado ({p.suffix or 'sin extensión'}); se omite."
-            )
-    return archivos, alertas, ignorados
+            omitidos.append(partes)
+    return RutasClasificadas(leidos, omitidos, ignorados)
+
+
+def _recolectar(base: Path) -> tuple[list[Path], list[str], list[str]]:
+    clasificadas = clasificar_rutas(p.relative_to(base).parts for p in base.rglob("*") if p.is_file())
+    alertas = [
+        f"{'/'.join(r)}: formato no soportado ({Path(r[-1]).suffix or 'sin extensión'}); se omite."
+        for r in clasificadas.omitidos
+    ]
+    return [base.joinpath(*r) for r in clasificadas.leidos], alertas, clasificadas.ignorados
 
 
 def _cuis_cabecera(d: Doc) -> Counter:
