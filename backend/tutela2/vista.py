@@ -278,6 +278,17 @@ def paginar(bloques: list[dict], gen: str) -> list[list[dict]]:
     return paginas
 
 
+def ids_citados(datos: dict) -> set[str]:
+    """Los identificadores de las citas que algún segmento de la vista cita: las que de verdad llegan al documento."""
+    return {
+        s["cita_id"]
+        for pagina in datos.get("paginas") or []
+        for bloque in pagina.get("bloques") or []
+        for s in bloque.get("segmentos") or []
+        if s.get("cita_id")
+    }
+
+
 def cita_vista(cv, referencia: str) -> dict:
     return {
         "id": cv.id,

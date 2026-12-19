@@ -56,13 +56,14 @@ async def socket_extension(socket: WebSocket) -> None:
 
 @router.get("/api/relatoria", include_in_schema=False)
 def consulta_relatoria(sentencia: str) -> dict:
-    partes = citas.normalizar_sentencia(sentencia)
+    partes = citas.identificar_sentencia(sentencia)
     if partes is None:
         raise HTTPException(422, f"No se pudo interpretar la sentencia «{sentencia}».")
-    url = citas.url_relatoria(*partes)
+    tipo, numero, sufijo, anio = partes
+    url = citas.url_relatoria(tipo, numero, anio, sufijo)
     relatoria = citas.consultar_relatoria(url, Config())
     return {
-        "sentencia": citas.clave_dataset(*partes),
+        "sentencia": citas.clave_dataset(tipo, numero, anio, sufijo),
         "url": url,
         "estado": relatoria.estado,
         "detalle": relatoria.detalle,

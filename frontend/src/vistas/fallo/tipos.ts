@@ -44,6 +44,8 @@ export interface EstadoCaso {
 export interface CitaResumen {
   fuente: string;
   estado: "verificada" | "revisar" | "rechazada";
+  /** Por qué no quedó verificada, tal como lo dice la verificación. */
+  motivo?: string;
 }
 
 export interface Salida {

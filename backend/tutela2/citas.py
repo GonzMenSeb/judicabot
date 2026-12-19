@@ -109,16 +109,19 @@ def _partes(m: re.Match) -> tuple[str, int, str, int]:
     return tipo, int(numero), sufijo or "", _anio4(a2 or a4)
 
 
-def normalizar_sentencia(s: str) -> tuple[str, int, int] | None:
+def identificar_sentencia(s: str) -> tuple[str, int, str, int] | None:
+    """(tipo, número, letra, año) de una sentencia como el dataset la escribe: ``T-539A/93`` lleva la letra ``A`` pegada al número."""
     m = RE_SENTENCIA.search(s.strip().upper())
-    if not m:
-        return None
-    tipo, numero, sufijo, anio = _partes(m)
-    return None if sufijo else (tipo, numero, anio)
+    return _partes(m) if m else None
 
 
-def clave_dataset(tipo: str, numero: int, anio: int) -> str:
-    return _clave(tipo, numero, "", anio)
+def normalizar_sentencia(s: str) -> tuple[str, int, int] | None:
+    partes = identificar_sentencia(s)
+    return None if partes is None or partes[2] else (partes[0], partes[1], partes[3])
+
+
+def clave_dataset(tipo: str, numero: int, anio: int, sufijo: str = "") -> str:
+    return _clave(tipo, numero, sufijo, anio)
 
 
 def sentencias_en_texto(texto: str) -> set[str]:
@@ -126,9 +129,9 @@ def sentencias_en_texto(texto: str) -> set[str]:
     return {_clave(*p) for p in partes if p[3] >= PRIMER_ANIO_DE_CUATRO_CIFRAS}
 
 
-def url_relatoria(tipo: str, numero: int, anio: int) -> str:
+def url_relatoria(tipo: str, numero: int, anio: int, sufijo: str = "") -> str:
     aa = anio % 100
-    nombre = f"SU{numero:03d}-{aa:02d}" if tipo == "SU" else f"{tipo}-{numero:03d}-{aa:02d}"
+    nombre = f"SU{numero:03d}{sufijo}-{aa:02d}" if tipo == "SU" else f"{tipo}-{numero:03d}{sufijo}-{aa:02d}"
     return f"{BASE_RELATORIA}/{anio}/{nombre}.htm"
 
 
@@ -323,13 +326,18 @@ def _clasificar_pagina(crudo: bytes) -> tuple[Literal["ok", "no_publicada", "ina
     return "ok", ""
 
 
+def _sentencia_de_url(url: str) -> tuple[str, int, int, str] | None:
+    partes = identificar_sentencia(Path(urlparse(url).path).stem)
+    return None if partes is None else (partes[0], partes[1], partes[3], partes[2])
+
+
 def _clave_de_url(url: str) -> str:
-    partes = normalizar_sentencia(Path(urlparse(url).path).stem)
+    partes = _sentencia_de_url(url)
     return clave_dataset(*partes) if partes else url
 
 
 def _es_pagina_de(url: str, texto: str) -> bool:
-    partes = normalizar_sentencia(Path(urlparse(url).path).stem)
+    partes = _sentencia_de_url(url)
     return partes is None or _pagina_corresponde(normalizar_texto(texto), *partes)
 
 
@@ -1175,8 +1183,8 @@ def regla_de_citas(cfg: Config) -> str:
     )
 
 
-def _pagina_corresponde(texto_norm: str, tipo: str, numero: int, anio: int) -> bool:
-    patron = rf"\b{tipo.lower()}\s*0*{numero}\s+(?:de\s+)?(?:{anio}|{anio % 100:02d})\b"
+def _pagina_corresponde(texto_norm: str, tipo: str, numero: int, anio: int, sufijo: str = "") -> bool:
+    patron = rf"\b{tipo.lower()}\s*0*{numero}{sufijo.lower()}\s+(?:de\s+)?(?:{anio}|{anio % 100:02d})\b"
     return re.search(patron, texto_norm[:VENTANA_ID]) is not None
 
 
@@ -1421,13 +1429,14 @@ def _motivo_sin_relatoria(cv: CitaVerificada, relatoria: Relatoria) -> str:
     )
 
 
+_LETRAS_NO_RECONOCIDAS = re.compile(r"\b(?:SU|T|C)[-.‑–\s]?\d{1,4}(?:[A-Z]{2,3}|[\s-][A-Z])(?=\s*[-/]\s*\d)")
+
+
 def _motivo_identificador(sentencia: str) -> str:
-    m = RE_SENTENCIA.search(sentencia.strip().upper())
-    if m and m.group(3):
+    if _LETRAS_NO_RECONOCIDAS.search(sentencia.strip().upper()):
         return (
-            f"La sentencia «{sentencia}» lleva una letra después del número ({m.group(1)}-{m.group(2)}{m.group(3)}) y esta "
-            "aplicación solo verifica sentencias sin letra, así que la cita no se pudo comprobar. Use otra sentencia o "
-            "compruébela a mano en la relatoría."
+            f"No se pudo interpretar el identificador de la sentencia «{sentencia}»: después del número solo se reconoce una "
+            "letra pegada a él, como en T-539A/93."
         )
     return f"No se pudo interpretar el identificador de la sentencia «{sentencia}»."
 
@@ -1440,14 +1449,14 @@ def _contrastar(c: CitaPropuesta, cfg: Config, dataset: dict[str, dict], pagina)
         reparo_ids=c.reparo_ids,
         n_palabras=contar_palabras(c.texto_citado),
     )
-    partes = normalizar_sentencia(c.sentencia)
+    partes = identificar_sentencia(c.sentencia)
     if partes is None:
         cv.motivos.append(_motivo_identificador(c.sentencia))
         return cv
-    tipo, numero, anio = partes
+    tipo, numero, sufijo, anio = partes
     cv.tipo, cv.numero, cv.anio = tipo, numero, anio
-    cv.sentencia_norm = clave_dataset(tipo, numero, anio)
-    cv.url = url_relatoria(tipo, numero, anio)
+    cv.sentencia_norm = clave_dataset(tipo, numero, anio, sufijo)
+    cv.url = url_relatoria(tipo, numero, anio, sufijo)
 
     fila = dataset.get(cv.sentencia_norm)
     if fila is None:
@@ -1541,9 +1550,13 @@ def _frase_ponencia(nombres: list[str]) -> str:
     return f"de las Magistradas {lista}" if all(fem) else f"de los Magistrados {lista}"
 
 
+_LETRA_DE_CLAVE = re.compile(r"^(?:SU|T|C)-\d+([A-Z])/\d{2}$")
+
+
 def formatear_referencia(cv: CitaVerificada) -> str:
     if cv.tipo and cv.numero and cv.anio:
-        base = f"Sentencia {cv.tipo}-{cv.numero:03d} de {cv.anio}"
+        letra = m[1] if (m := _LETRA_DE_CLAVE.match(cv.sentencia_norm or "")) else ""
+        base = f"Sentencia {cv.tipo}-{cv.numero:03d}{letra} de {cv.anio}"
     else:
         base = f"Sentencia {cv.sentencia_original}"
     nombres = _ponentes(cv.mp_dataset)

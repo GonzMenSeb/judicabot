@@ -13,13 +13,13 @@ from docx.opc.constants import RELATIONSHIP_TYPE as RT
 from docx.oxml.ns import qn
 from pydantic import ValidationError
 
-from tutela2 import almacenamiento, fechas, radicado, render, salidas, termino
+from tutela2 import almacenamiento, citas, fechas, radicado, render, salidas, termino, vista
 from tutela2.config import Config
 from tutela2.documentos import auto as doc_auto
 from tutela2.documentos import correos, formato, oficio
 from tutela2.festivos import siguiente_habil
 from tutela2.letras import _a_fecha, fecha_corta
-from tutela2.models import DatosAuto, Decision, Ingesta, Metadatos
+from tutela2.models import CitaVerificada, DatosAuto, Decision, Ingesta, Metadatos
 
 log = logging.getLogger("tutela2.expediente")
 
@@ -282,6 +282,40 @@ def _pendientes_fijos(decision: Decision, ing: Ingesta, hay_acta: bool, fecha_fa
     return pendientes
 
 
+MAX_CHARS_MOTIVO_ALERTA = 400
+
+
+def _motivo_de_alerta(cv: CitaVerificada) -> str:
+    """Lo que dijo la verificación, sin el pasaje más cercano de la sentencia ni la regla genérica (el informe ya los trae en su tabla)."""
+    motivos = [m.strip() for m in cv.motivos if m.strip() and not m.startswith(("El pasaje más cercano", citas.PREFIJO_REGLA))]
+    texto = " ".join(m if m.endswith((".", "!", "?")) else f"{m}." for m in motivos)
+    return texto if len(texto) <= MAX_CHARS_MOTIVO_ALERTA else f"{texto[: MAX_CHARS_MOTIVO_ALERTA - 1].rstrip()}…"
+
+
+def _pendientes_de_citas(estado: dict, carpeta: Path) -> list[str]:
+    """Una línea por cada cita «con alerta» que el fallo cita.
+
+    No llevan ``⟦FALTA⟧`` en el cuerpo (una página antigua cuya sección no se logra delimitar llenaría el fallo de marcas),
+    así que se anuncian aquí y en «Antes de firmar» de Fallo, con el motivo, para que ninguna llegue sin aviso a la firma.
+    Sin la vista del fallo (no se pudo escribir) no se sabe cuáles cita, y se listan todas las que están con alerta.
+    """
+    try:
+        usadas: set[str] | None = vista.ids_citados(json.loads((carpeta / vista.ARCHIVOS["fallo"]).read_text(encoding="utf-8")))
+    except (OSError, ValueError, AttributeError):
+        usadas = None
+    lineas = []
+    for crudo in estado.get("citas") or []:
+        cv = CitaVerificada.model_validate(crudo)
+        if cv.estado != "alerta" or (usadas is not None and cv.id not in usadas):
+            continue
+        motivo = _motivo_de_alerta(cv)
+        enlace = f" Compárela con la relatoría ({cv.url}) antes de firmar." if cv.url else " Compárela con la relatoría antes de firmar."
+        lineas.append(
+            f"Cita con alerta, sin marca en los .docx: {citas.formatear_referencia(cv)} ({cv.id}).{f' {motivo}' if motivo else ''}{enlace}"
+        )
+    return lineas
+
+
 def _calcular_pendientes(raiz: Path, generados: list[str], fijos: list[str]) -> list[str]:
     faltas = [
         f"{Path(rel).name}: {marca}"
@@ -343,6 +377,7 @@ def generar_final(caso_dir: Path, estado: dict, cfg: Config) -> dict[str, str]:
     trabajo = salidas.trabajo(caso_dir)
     render.render_declaracion_ia(estado, cfg, trabajo / "declaracion_ia.docx", hoy=hoy)
     fijos = _pendientes_fijos(decision, ing, origen is not None, fecha_fallo, hoy)
+    fijos += _pendientes_de_citas(estado, carpeta)
     pendientes = _calcular_pendientes(raiz, [*generados, "trabajo/declaracion_ia.docx"], fijos)
     render.render_informe(estado, cfg, trabajo / "informe_verificacion.docx", pendientes=pendientes)
     generados += ["trabajo/informe_verificacion.docx", "trabajo/declaracion_ia.docx"]

@@ -5,6 +5,7 @@ import json
 import zipfile
 from datetime import date
 from io import BytesIO
+from pathlib import Path
 
 import pytest
 from docx import Document
@@ -13,13 +14,14 @@ from test_doc_formato import celda
 from test_graph import DECISION, Verificador, ingesta_sintetica
 from test_render import construir_estado
 
-from tutela2 import api, expediente, ingest, render, salidas, termino
+from tutela2 import api, expediente, ingest, render, salidas, termino, vista
 from tutela2 import citas as citas_real
 from tutela2.config import Config, LLMConfig
 from tutela2.documentos import auto as doc_auto
 from tutela2.models import (
     MSG_DECIDIDO_POR_PLACEHOLDER,
     MSG_DECIDIDO_POR_VACIO,
+    CitaVerificada,
     DatosAuto,
     Decision,
     Doc,
@@ -264,6 +266,75 @@ def _seccion_pendientes_del_informe(carpeta) -> list[str]:
     inicio = next(i for i, p in enumerate(parrafos) if p.endswith(" PENDIENTES Y VALORES POR DEFECTO"))
     fin = next(i for i, p in enumerate(parrafos) if p.endswith(" BITÁCORA DE LLAMADAS A LA IA"))
     return parrafos[inicio + 1 : fin]
+
+
+def _con_cita_con_alerta_sin_usar(estado: dict) -> dict:
+    estado["citas"].append(
+        {**estado["citas"][1], "id": "c4", "texto_citado": "QUOTE_C4 que el texto no cita.", "motivos": ["Solo en notas al pie."]}
+    )
+    return estado
+
+
+def test_las_citas_con_alerta_que_el_fallo_cita_salen_en_los_pendientes_del_informe_y_no_en_el_cuerpo(tmp_path):
+    estado = _con_cita_con_alerta_sin_usar(construir_estado())
+    expediente.generar_final(tmp_path, estado, Config())
+
+    lineas = [p for p in _seccion_pendientes_del_informe(tmp_path) if p.startswith("Cita con alerta")]
+    assert lineas == [
+        "Cita con alerta, sin marca en los .docx: Sentencia SU-082 de 1995, con ponencia del Magistrado Jorge Arango Mejía (c2). "
+        "Cobertura parcial. Compárela con la relatoría antes de firmar."
+    ]
+
+    fallo = next((tmp_path / "salidas" / PRINCIPAL).glob("003Fallo*.docx"))
+    cuerpo = "\n".join(_parrafos(fallo))
+    assert "Cita con alerta" not in cuerpo and "QUOTE_C2" in cuerpo
+    assert not any("SU-082" in marca for marca in expediente._faltas_en(fallo))
+    pendientes, _ = expediente.pendientes_por_documento(tmp_path)
+    assert not any("alerta" in marca.lower() for marcas in pendientes.values() for marca in marcas)
+
+
+def test_los_pendientes_de_citas_con_alerta_coinciden_con_las_que_cuenta_la_vista_del_fallo(tmp_path):
+    estado = _con_cita_con_alerta_sin_usar(construir_estado())
+    expediente.generar_final(tmp_path, estado, Config())
+    datos = json.loads((tmp_path / "salidas" / PRINCIPAL / "fallo.vista.json").read_text(encoding="utf-8"))
+    citadas = vista.ids_citados(datos)
+    con_alerta = [c["id"] for c in datos["citas"] if c["estado"] == "revisar" and c["id"] in citadas]
+    informe = [p for p in _seccion_pendientes_del_informe(tmp_path) if p.startswith("Cita con alerta")]
+    assert con_alerta == ["c2"] and len(informe) == len(con_alerta)
+    assert "c4" in {c["id"] for c in datos["citas"]} and not any("(c4)" in linea for linea in informe)
+
+
+def test_la_cita_con_alerta_lleva_su_motivo_sin_el_pasaje_cercano_y_con_la_url():
+    cv = CitaVerificada(
+        id="c3", sentencia_original="T-200/22", sentencia_norm="T-200/22", tipo="T", numero=200, anio=2022,
+        texto_citado="x", en_dataset=True, mp_dataset="José Fernando Reyes Cuartas", pagina_ok=True, cobertura=0.7,
+        estado="alerta", url="https://www.corteconstitucional.gov.co/relatoria/2022/T-200-22.htm",
+        motivos=[
+            "Solo el 70% del texto citado aparece literalmente en la sentencia T-200/22; se exige al menos el 80%. Compárelo con la relatoría.",
+            "La cita agrega «zzz10», «zzz25», que no está en la fuente.",
+            "El pasaje más cercano en la sentencia T-200/22 dice textualmente: «otro texto». Si lo usa, cópielo sin ningún cambio.",
+            citas_real.PREFIJO_REGLA + " una regla.",
+        ],
+    )
+    (linea,) = expediente._pendientes_de_citas({"citas": [cv.model_dump(mode="json")]}, Path("/no/existe"))
+    assert linea == (
+        "Cita con alerta, sin marca en los .docx: Sentencia T-200 de 2022, con ponencia del Magistrado José Fernando Reyes Cuartas (c3). "
+        "Solo el 70% del texto citado aparece literalmente en la sentencia T-200/22; se exige al menos el 80%. Compárelo con la relatoría. "
+        "La cita agrega «zzz10», «zzz25», que no está en la fuente. "
+        "Compárela con la relatoría (https://www.corteconstitucional.gov.co/relatoria/2022/T-200-22.htm) antes de firmar."
+    )
+
+
+def test_sin_la_vista_del_fallo_se_listan_todas_las_citas_con_alerta(tmp_path):
+    estado = _con_cita_con_alerta_sin_usar(construir_estado())
+    lineas = expediente._pendientes_de_citas(estado, tmp_path)
+    assert [linea.split("(c")[1][:1] for linea in lineas] == ["2", "4"]
+
+
+def test_un_motivo_larguisimo_de_una_cita_con_alerta_se_recorta():
+    cv = CitaVerificada(id="c9", sentencia_original="T-1/92", estado="alerta", texto_citado="x", motivos=["palabra " * 200])
+    texto = expediente._motivo_de_alerta(cv)
+    assert len(texto) <= expediente.MAX_CHARS_MOTIVO_ALERTA and texto.endswith("…")
 
 
 def test_faltas_del_docx_cubre_cuerpo_tablas_anidadas_encabezado_y_pie(tmp_path):

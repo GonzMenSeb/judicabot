@@ -96,7 +96,8 @@ describe("Fallo", () => {
     expect(screen.getByText("Fallo generado")).toBeTruthy();
 
     const aside = screen.getByRole("complementary", { name: "Descargas" });
-    expect(within(aside).getByText(/Quedó una cita con alerta \(sentencia SU-508 de 2020\)/)).toBeTruthy();
+    expect(within(aside).getByText(/Hay una cita con alerta \(sentencia SU-508 de 2020\): el \.docx la trae sin marca/)).toBeTruthy();
+    expect(within(aside).getByText("Ver las citas y sus motivos")).toBeTruthy();
     expect(within(aside).getByText(/El proceso registró 1 alerta/)).toBeTruthy();
     expect(within(aside).getByText(/declaración de uso de IA/)).toBeTruthy();
     expect(within(aside).getByText("Quedó por radicar: Oficio a la Corte Constitucional.")).toBeTruthy();

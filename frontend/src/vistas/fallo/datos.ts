@@ -127,7 +127,7 @@ export function citasDeVista(vista: Vista): CitaResumen[] {
   for (const pagina of vista.paginas)
     for (const bloque of pagina.bloques)
       for (const segmento of bloque.segmentos) if (segmento.cita_id) citadas.add(segmento.cita_id);
-  return vista.citas.filter((c) => citadas.has(c.id)).map((c) => ({ fuente: c.fuente, estado: c.estado }));
+  return vista.citas.filter((c) => citadas.has(c.id)).map((c) => ({ fuente: c.fuente, estado: c.estado, motivo: c.detalle ?? undefined }));
 }
 
 const ESTADO_CITA: Record<CitaEstado["estado"], CitaResumen["estado"]> = {
@@ -137,7 +137,7 @@ const ESTADO_CITA: Record<CitaEstado["estado"], CitaResumen["estado"]> = {
 };
 
 export function citasDeEstado(citas: readonly CitaEstado[]): CitaResumen[] {
-  return citas.map((c) => ({ fuente: c.sentencia_norm || c.sentencia_original, estado: ESTADO_CITA[c.estado] }));
+  return citas.map((c) => ({ fuente: c.sentencia_norm || c.sentencia_original, estado: ESTADO_CITA[c.estado], motivo: c.motivos?.join(" ") || undefined }));
 }
 
 function lista(fuentes: string[]): string {
@@ -146,24 +146,35 @@ function lista(fuentes: string[]): string {
   return unicas.length > MAX_LISTA ? `${visibles} y ${unicas.length - MAX_LISTA} más` : visibles;
 }
 
-function textoCitas(citas: readonly CitaResumen[], hayInforme: boolean): string | null {
+function textoRechazadas(citas: readonly CitaResumen[], hayInforme: boolean): string | null {
   const rechazadas = citas.filter((c) => c.estado === "rechazada").map((c) => c.fuente);
-  const alertas = citas.filter((c) => c.estado === "revisar").map((c) => c.fuente);
-  if (rechazadas.length === 0 && alertas.length === 0) return null;
-  const verbo = (rechazadas.length || alertas.length) === 1 ? "Quedó" : "Quedaron";
-  const partes: string[] = [];
-  if (rechazadas.length) {
-    const n = rechazadas.length;
-    partes.push(`${n === 1 ? "una cita rechazada" : `${n} citas rechazadas`} (${lista(rechazadas)})`);
-  }
-  if (alertas.length) {
-    const n = alertas.length;
-    const sujeto = rechazadas.length ? (n === 1 ? "una" : `${n}`) : n === 1 ? "una cita" : `${n} citas`;
-    partes.push(`${sujeto} con alerta (${lista(alertas)})`);
-  }
-  const total = rechazadas.length + alertas.length;
-  const cierre = hayInforme ? ` El informe de verificación ${total === 1 ? "la detalla" : "las detalla"}.` : "";
-  return `${verbo} ${partes.join(" y ")}.${cierre}`;
+  if (rechazadas.length === 0) return null;
+  const n = rechazadas.length;
+  const cierre = hayInforme ? ` El informe de verificación ${n === 1 ? "la detalla" : "las detalla"}.` : "";
+  return `${n === 1 ? "Quedó una cita rechazada" : `Quedaron ${n} citas rechazadas`} (${lista(rechazadas)}).${cierre}`;
+}
+
+const PASAJE_CERCANO = /El pasaje más cercano[\s\S]*?Si lo usa, cópielo sin ningún cambio[^.]*\./;
+
+function resumirMotivo(motivo: string | undefined): string {
+  const limpio = (motivo ?? "").replace(PASAJE_CERCANO, "").replace(/([.!?]); /g, "$1 ").replace(/;?\s*$/, "").replace(/\s+/g, " ").trim();
+  return limpio.length > 260 ? `${limpio.slice(0, 257).trimEnd()}…` : limpio;
+}
+
+/** Las citas «con alerta» no llevan marca en el cuerpo del .docx: se anuncian aquí, con su motivo, y en los pendientes del informe. */
+function avisoCitasConAlerta(citas: readonly CitaResumen[], hayInforme: boolean): AvisoFallo | null {
+  const alertas = citas.filter((c) => c.estado === "revisar");
+  if (alertas.length === 0) return null;
+  const una = alertas.length === 1;
+  const informe = hayInforme ? ` El informe de verificación ${una ? "la lista" : "las lista"} en «Pendientes y valores por defecto».` : "";
+  return {
+    clave: "citas-alerta",
+    texto:
+      `${una ? "Hay una cita con alerta" : `Hay ${alertas.length} citas con alerta`} (${lista(alertas.map((c) => c.fuente))}): ` +
+      `el .docx ${una ? "la trae" : "las trae"} sin marca, pero ${una ? "no quedó verificada" : "no quedaron verificadas"}. ` +
+      `Compárela${una ? "" : "s"} con la relatoría antes de firmar.${informe}`,
+    detalle: alertas.map((c) => `${c.fuente}: ${resumirMotivo(c.motivo) || "requiere revisión."}`),
+  };
 }
 
 const MENSAJE_DE_CITA = /^(ALERTA|BLOQUEA): La cita /;
@@ -261,8 +272,10 @@ export function calcularAvisos({ citas, alertas, reglas, archivos, faltas, pendi
       texto: "No se pudo comprobar si los demás documentos tienen datos por completar: busque en cada .docx los marcadores ⟦FALTA …⟧ antes de firmar o enviar.",
     });
 
-  const textoDeCitas = citas ? textoCitas(citas, hayInforme) : null;
+  const textoDeCitas = citas ? textoRechazadas(citas, hayInforme) : null;
   if (textoDeCitas) revise.push({ clave: "citas", texto: textoDeCitas });
+  const deAlerta = citas ? avisoCitasConAlerta(citas, hayInforme) : null;
+  if (deAlerta) revise.push(deAlerta);
 
   const delProceso = alertasDelProceso(alertas, gruposDeReglas(reglas).length > 0);
   if (delProceso.length > 0)

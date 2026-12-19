@@ -772,11 +772,79 @@ def test_no_figura_con_una_copia_reciente_no_agrega_nada(cfg):
     assert cv.motivos == ["La sentencia T-300/26 no figura en el dataset oficial de la Corte Constitucional."]
 
 
-def test_una_sentencia_con_letra_en_el_numero_no_dice_que_el_identificador_no_se_pudo_interpretar(cfg):
+@pytest.mark.parametrize(
+    "texto,esperado",
+    [
+        ("T-539A/93", ("T", 539, "A", 1993)),
+        ("t-539a de 1993", ("T", 539, "A", 1993)),
+        ("Sentencia T-539A de 1993, M.P. Carlos Gaviria Díaz", ("T", 539, "A", 1993)),
+        ("T-539A/1993", ("T", 539, "A", 1993)),
+        ("T 539A del 1993", ("T", 539, "A", 1993)),
+        ("SU-1184A/01", ("SU", 1184, "A", 2001)),
+        ("SU1184A-01", ("SU", 1184, "A", 2001)),
+        ("C-1052A de 2001", ("C", 1052, "A", 2001)),
+        ("T-539/93", ("T", 539, "", 1993)),
+        ("T-539AB/93", None),
+        ("T-539 A/93", None),
+        ("T-539-A/93", None),
+        ("T-539A", None),
+    ],
+)
+def test_identificar_sentencia_con_letra_en_el_numero(texto, esperado):
+    assert citas.identificar_sentencia(texto) == esperado
+
+
+def test_clave_y_url_de_una_sentencia_con_letra_siguen_la_escritura_del_dataset_y_de_la_relatoria():
+    assert citas.clave_dataset("T", 539, 1993, "A") == "T-539A/93" and citas.clave_dataset("T", 539, 1993) == "T-539/93"
+    assert citas.clave_dataset("SU", 1184, 2001, "A") == "SU-1184A/01"
+    assert citas.url_relatoria("T", 539, 1993, "A") == "https://www.corteconstitucional.gov.co/relatoria/1993/T-539A-93.htm"
+    assert citas.url_relatoria("SU", 1184, 2001, "A") == "https://www.corteconstitucional.gov.co/relatoria/2001/SU1184A-01.htm"
+    assert citas._sentencia_de_url(citas.url_relatoria("T", 539, 1993, "A")) == ("T", 539, 1993, "A")
+    assert citas._clave_de_url(citas.url_relatoria("C", 1052, 2001, "A")) == "C-1052A/01"
+
+
+def test_la_pagina_de_una_sentencia_con_letra_no_es_la_de_la_misma_sin_letra_ni_al_reves():
+    con_letra = citas.normalizar_texto("t-539a-93\nSentencia No. T-539A/93\nAUTONOMIA UNIVERSITARIA")
+    sin_letra = citas.normalizar_texto("t-539-93\nSentencia No. T-539/93\nOTRO TEMA")
+    assert citas._pagina_corresponde(con_letra, "T", 539, 1993, "A") and not citas._pagina_corresponde(con_letra, "T", 539, 1993)
+    assert citas._pagina_corresponde(sin_letra, "T", 539, 1993) and not citas._pagina_corresponde(sin_letra, "T", 539, 1993, "A")
+
+
+def test_una_sentencia_con_letra_se_verifica_contra_su_fila_del_dataset_y_su_pagina(cfg):
+    _poner_pagina(cfg, "T-539A-93.htm", _pagina("T-539A/93"))
     (cv,) = _verificar(cfg, _p("Sentencia T-539A de 1993"))
+    assert (cv.estado, cv.seccion, cv.motivos) == ("ok", "mayoria", [])
+    assert (cv.sentencia_norm, cv.tipo, cv.numero, cv.anio) == ("T-539A/93", "T", 539, 1993)
+    assert cv.url == "https://www.corteconstitucional.gov.co/relatoria/1993/T-539A-93.htm"
+    assert cv.en_dataset and cv.mp_dataset == "Carlos Gaviria Díaz"
+    assert citas.formatear_referencia(cv) == "Sentencia T-539A de 1993, con ponencia del Magistrado Carlos Gaviria Díaz"
+
+
+def test_una_sentencia_con_letra_que_no_figura_con_esa_letra_no_se_confunde_con_la_de_numero_igual(cfg):
+    (cv,) = _verificar(cfg, _p("T-539B/93"))
+    assert cv.estado == "rechazada" and cv.sentencia_norm == "T-539B/93" and not cv.en_dataset
+    assert cv.motivos == ["La sentencia T-539B/93 no figura en el dataset oficial de la Corte Constitucional."]
+
+
+def test_una_pagina_de_la_sentencia_sin_letra_no_vale_para_la_que_lleva_letra(cfg, monkeypatch):
+    _poner_pagina(cfg, "T-539A-93.htm", _pagina("T-539/93"))
+    _red(monkeypatch, error=urllib.error.URLError("sin red"))
+    (cv,) = _verificar(cfg, _p("T-539A/93"))
+    assert cv.estado == "alerta" and cv.relatoria == "inaccesible" and not cv.pagina_ok
+    assert "una página que no es la providencia T-539A/93" in cv.motivos[0]
+
+
+@pytest.mark.parametrize("texto", ["T-539AB/93", "T-539 A/93", "T-539-A/93"])
+def test_un_identificador_con_letras_que_no_se_reconocen_lo_dice_y_la_cita_se_rechaza(cfg, texto):
+    (cv,) = _verificar(cfg, _p(texto))
     assert cv.estado == "rechazada" and cv.sentencia_norm is None
     (motivo,) = cv.motivos
-    assert "interpretar" not in motivo and "T-539A" in motivo and "letra" in motivo and "a mano" in motivo
+    assert motivo.startswith(f"No se pudo interpretar el identificador de la sentencia «{texto}»") and "solo se reconoce una letra pegada" in motivo
+
+
+def test_un_identificador_ilegible_sin_letras_mantiene_el_motivo_general(cfg):
+    (cv,) = _verificar(cfg, _p("T-200 DE 22"))
+    assert cv.motivos == ["No se pudo interpretar el identificador de la sentencia «T-200 DE 22»."]
 
 
 def test_texto_relatoria_desde_cache_cp1252(cfg):
@@ -1016,9 +1084,10 @@ def test_verificar_identificador_ilegible(cfg):
     assert cv.estado == "rechazada" and cv.sentencia_norm is None and "interpretar" in cv.motivos[0]
 
 
-def test_verificar_sufijo_de_letra_no_se_confunde_con_otra_sentencia(cfg):
+def test_verificar_sufijo_de_letra_no_se_confunde_con_otra_sentencia(cfg, monkeypatch):
+    _red(monkeypatch, error=urllib.error.URLError("sin red"))
     (cv,) = _verificar(cfg, _p("T-539A/93"))
-    assert cv.estado == "rechazada" and cv.sentencia_norm is None
+    assert cv.estado == "alerta" and cv.sentencia_norm == "T-539A/93" and cv.url.endswith("/T-539A-93.htm")
 
 
 def test_verificar_relatoria_sin_acceso_queda_para_revisar_y_no_dice_que_no_existe(cfg, monkeypatch):
