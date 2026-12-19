@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import os
+import re
 import time
 from html import escape
 from typing import Literal
@@ -19,6 +21,12 @@ VENTANA_S = 300
 VIGENCIA_S = 30 * 24 * 3600
 
 _fallos: dict[str, list[float]] = {}
+_DESTINO = re.compile(r"#/[\x21-\x7e]{0,1022}")
+_SCRIPT_DESTINO = 'var d=document.getElementById("destino");if(d&&location.hash.length>1)d.value=location.hash;'
+_CSP_FORMULARIO = (
+    "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; "
+    f"script-src 'sha256-{base64.b64encode(hashlib.sha256(_SCRIPT_DESTINO.encode()).digest()).decode()}'"
+)
 
 
 def password() -> str:
@@ -57,7 +65,7 @@ def verificar_contrasena(cliente: str, enviada: str, pw: str) -> Literal["ok", "
     return "mal"
 
 
-def _formulario(error: str = "", estado: int = 200) -> HTMLResponse:
+def _formulario(error: str = "", estado: int = 200, destino: str = "") -> HTMLResponse:
     aviso = f'<p class="e">{escape(error)}</p>' if error else ""
     cuerpo = f"""<!doctype html>
 <html lang="es"><head><meta charset="utf-8">
@@ -73,11 +81,13 @@ button{{cursor:pointer}}
 </style></head><body>
 <form method="post" action="/login">
 <h1>judicabot</h1>
+<input type="hidden" name="destino" id="destino" value="{escape(destino)}">
 <input type="password" name="password" placeholder="Contraseña" autofocus required>
 {aviso}
 <button type="submit">Entrar</button>
-</form></body></html>"""
-    return HTMLResponse(cuerpo, status_code=estado)
+</form>
+<script>{_SCRIPT_DESTINO}</script></body></html>"""
+    return HTMLResponse(cuerpo, status_code=estado, headers={"Content-Security-Policy": _CSP_FORMULARIO})
 
 
 def _con_cookie(respuesta: Response, request: Request, pw: str) -> Response:
@@ -91,13 +101,17 @@ def _con_cookie(respuesta: Response, request: Request, pw: str) -> Response:
 async def _login(request: Request, pw: str) -> Response:
     if request.method == "GET":
         return _formulario()
-    enviado = parse_qs((await request.body()).decode()).get("password", [""])[0]
+    campos = parse_qs((await request.body()).decode())
+    enviado = campos.get("password", [""])[0]
+    destino = campos.get("destino", [""])[0]
+    if not _DESTINO.fullmatch(destino):
+        destino = ""
     resultado = verificar_contrasena(_cliente(request), enviado, pw)
     if resultado == "bloqueado":
-        return _formulario("Demasiados intentos. Espere unos minutos.", 429)
+        return _formulario("Demasiados intentos. Espere unos minutos.", 429, destino)
     if resultado == "ok":
-        return _con_cookie(RedirectResponse("/", status_code=303), request, pw)
-    return _formulario("Contraseña incorrecta.", 401)
+        return _con_cookie(RedirectResponse(f"/{destino}", status_code=303), request, pw)
+    return _formulario("Contraseña incorrecta.", 401, destino)
 
 
 async def compuerta(request: Request, call_next) -> Response:

@@ -69,7 +69,7 @@ export function Descargas({ caso, principal, grupos, avisos, estado, onActualiza
             titulo="No se pudo descargar el archivo"
             acciones={
               fallida.sesion ? (
-                <Boton onClick={() => location.reload()}>Volver a entrar</Boton>
+                <a class="btn secundario" href="/login" target="_blank" rel="noopener">Volver a entrar</a>
               ) : (
                 onActualizar && <Boton onClick={onActualizar}>Actualizar la lista de archivos</Boton>
               )

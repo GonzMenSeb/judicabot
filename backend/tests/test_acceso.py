@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import base64
+import hashlib
+import re
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -43,6 +47,26 @@ def test_login_correcto_da_acceso(cliente):
 def test_login_incorrecto_no_da_cookie(cliente):
     r = cliente.post("/login", content="password=otra", headers={"content-type": "application/x-www-form-urlencoded"})
     assert r.status_code == 401 and "set-cookie" not in r.headers
+
+
+def test_el_formulario_tiene_una_politica_para_su_script(cliente):
+    r = cliente.get("/login")
+    script = re.search(r"<script>([^<]+)</script>", r.text)
+    assert script is not None
+    huella = base64.b64encode(hashlib.sha256(script[1].encode()).digest()).decode()
+    csp = r.headers["content-security-policy"]
+    assert f"script-src 'sha256-{huella}'" in csp and "form-action 'self'" in csp
+
+
+@pytest.mark.parametrize(("destino", "esperado"), [
+    ("#/segunda/caso-1/borrador", "/#/segunda/caso-1/borrador"),
+    ("#/segunda?e=decidir,error&f=semana", "/#/segunda?e=decidir,error&f=semana"),
+    ("", "/"),
+    ("/ayuda", "/"),
+])
+def test_login_recupera_solo_el_marcador_de_la_aplicacion(cliente, destino, esperado):
+    r = cliente.post("/login", data={"password": "clave-de-prueba", "destino": destino})
+    assert r.status_code == 303 and r.headers["location"] == esperado
 
 
 def test_bloqueo_tras_demasiados_fallos(cliente):
