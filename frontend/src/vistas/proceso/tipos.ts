@@ -1,10 +1,11 @@
 import type { EstadoCasoApi, ProveedorCaso } from "../../api/contrato";
+import type { ReglasSinCumplir } from "../reglas";
 
 export interface EstadoCaso {
   estado: EstadoCasoApi;
   error: string | null;
   job_activo: string | null;
-  resumen?: { decision?: { accion?: string } | null } | null;
+  resumen?: { decision?: { accion?: string } | null; reglas_sin_cumplir?: ReglasSinCumplir } | null;
   tope_intentos?: boolean;
   correccion_descartable?: string;
   correccion_descartada?: boolean;

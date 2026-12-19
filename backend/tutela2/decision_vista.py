@@ -362,6 +362,8 @@ _CAMPO_POR_ERROR = (
     ("Con «Negar el amparo»", "derechos"),
     ("Clave de numeral inválida", "orden_numerales"),
     ("Decidido por", "decidido_por"),
+    ("Con «Confirmar» la impugnación", "por_reparo"),
+    ("Con «Revocar» la impugnación", "por_reparo"),
 )
 
 

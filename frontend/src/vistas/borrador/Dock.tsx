@@ -1,12 +1,15 @@
 import "./dock.css";
 import { Boton, cx } from "../../ui";
 import { mensajeDock } from "../avanceCaso";
+import { lineaDePendientes } from "../reglas";
 import type { Interrupcion } from "../avanceCaso";
 
 export interface PropsDock {
   pendientes: number;
   revisados: number;
   total: number;
+  /** Los puntos de «Corregir antes de firmar» sin revisar: no impiden decidir, pero sí firmar. */
+  porCorregir?: number;
   alertas?: "cargando" | "fallo" | "listo";
   enCurso: boolean;
   bloqueo?: string | null;
@@ -35,7 +38,7 @@ const MOTIVO_CONFLICTOS = "Resuelva los conflictos de edición antes de seguir."
 
 // Los conflictos de edición van antes que la compuerta de apoderados: bloquean también «Pedir correcciones»
 // y el servidor los rechaza primero.
-function mensaje({ pendientes, revisados, total, enCurso, bloqueo, alertas = "listo", conflictos = 0 }: PropsDock): { tono: Tono; titulo: string; linea: string } {
+function mensaje({ pendientes, revisados, total, porCorregir = 0, enCurso, bloqueo, alertas = "listo", conflictos = 0 }: PropsDock): { tono: Tono; titulo: string; linea: string } {
   if (enCurso) return { tono: "info", titulo: "Hay una redacción en curso", linea: "Podrá decidir cuando termine." };
   if (conflictos > 0) {
     return { tono: "alerta", titulo: conflictos === 1 ? "Hay 1 conflicto de edición" : `Hay ${conflictos} conflictos de edición`, linea: MOTIVO_CONFLICTOS };
@@ -52,7 +55,7 @@ function mensaje({ pendientes, revisados, total, enCurso, bloqueo, alertas = "li
   return {
     tono: "alerta",
     titulo: `${pendientes === 1 ? "Queda 1 punto" : `Quedan ${pendientes} puntos`} por revisar`,
-    linea: `Lleva ${revisados} de ${total}. No bloquean la decisión.`,
+    linea: lineaDePendientes(revisados, total, porCorregir),
   };
 }
 

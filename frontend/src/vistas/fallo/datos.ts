@@ -1,5 +1,6 @@
 import { plural } from "../../estado";
 import type { Vista } from "../../api/contrato";
+import { gruposDeReglas } from "../reglas";
 import type { Alertas, AvisosFallo, AvisoFallo, CitaEstado, CitaResumen, Destino, EstadoCaso, GrupoSalidas, Salida } from "./tipos";
 
 export const CARPETA_PRINCIPAL = "02SegundaInstancia/C01Principal";
@@ -163,7 +164,9 @@ function textoCitas(citas: readonly CitaResumen[], hayInforme: boolean): string 
 
 const MENSAJE_DE_CITA = /^(ALERTA|BLOQUEA): La cita /;
 
-function alertasDelProceso(alertas: Alertas): string[] {
+const AGOTADOS = /^ALERTA: Se agotaron los \d+ intentos de \w+ sin resolver los errores bloqueantes/;
+
+function alertasDelProceso(alertas: Alertas, conReglas: boolean): string[] {
   if (!alertas) return [];
   const pares: [string, string][] = Array.isArray(alertas)
     ? alertas.map((m): [string, string] => ["ingesta", m])
@@ -172,6 +175,7 @@ function alertasDelProceso(alertas: Alertas): string[] {
   const salida: string[] = [];
   for (const [origen, mensaje] of pares) {
     if (MENSAJE_DE_CITA.test(mensaje)) continue;
+    if (conReglas && (mensaje.startsWith("BLOQUEA:") || AGOTADOS.test(mensaje))) continue;
     const limpio = mensaje.replace(/^ALERTA: /, "");
     const linea = `${ETIQUETAS_ALERTA[origen] ?? origen}: ${limpio}`;
     if (vistos.has(linea)) continue;
@@ -184,6 +188,8 @@ function alertasDelProceso(alertas: Alertas): string[] {
 export interface EntradaAvisos {
   citas: readonly CitaResumen[] | null;
   alertas: Alertas;
+  /** Los errores bloqueantes sin resolver (`resumen.reglas_sin_cumplir`): van en su propio aviso, no entre las alertas. */
+  reglas?: unknown;
   archivos: readonly string[];
   /** Los marcadores `⟦FALTA: …⟧` que trae el fallo; `null` si no hay vista para leerlos y `undefined` si no se pregunta por ellos. */
   faltas?: readonly string[] | null;
@@ -200,7 +206,7 @@ function avisoFaltas(faltas: readonly string[]): AvisoFallo | null {
   };
 }
 
-export function calcularAvisos({ citas, alertas, archivos, faltas }: EntradaAvisos): AvisosFallo {
+export function calcularAvisos({ citas, alertas, reglas, archivos, faltas }: EntradaAvisos): AvisosFallo {
   const descargables = archivos.filter(esDescargable);
   const hayInforme = descargables.some((r) => /^informe_verificacion\./.test(nombreArchivo(r)));
   const revise: AvisoFallo[] = [];
@@ -217,7 +223,7 @@ export function calcularAvisos({ citas, alertas, archivos, faltas }: EntradaAvis
   const textoDeCitas = citas ? textoCitas(citas, hayInforme) : null;
   if (textoDeCitas) revise.push({ clave: "citas", texto: textoDeCitas });
 
-  const delProceso = alertasDelProceso(alertas);
+  const delProceso = alertasDelProceso(alertas, gruposDeReglas(reglas).length > 0);
   if (delProceso.length > 0)
     revise.push({
       clave: "alertas",

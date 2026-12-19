@@ -44,7 +44,7 @@ DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 JOBS: dict[str, dict[str, Any]] = {}
 _LOCK = threading.Lock()
 # Comandos que ejecutan el grafo: mientras uno corre, ``hilo.sqlite`` solo tiene checkpoints intermedios.
-CMDS_GRAFO = frozenset({"iniciar", "continuar", "decidir"})
+CMDS_GRAFO = frozenset({"iniciar", "continuar", "decidir", "rehacer_caso"})
 _JOB_ACTUAL: ContextVar[str | None] = ContextVar("job_actual", default=None)
 
 def _calentar_resumenes() -> None:
@@ -84,7 +84,7 @@ app.add_middleware(hosts.HostsPermitidos, permitidos=ALLOWED_HOSTS)
 
 
 class RunBody(BaseModel):
-    cmd: Literal["nuevo", "iniciar", "decidir", "continuar"]
+    cmd: Literal["nuevo", "iniciar", "decidir", "continuar", "rehacer_caso"]
     decision: dict[str, Any] | None = Field(
         default=None,
         description="Para decidir o pedir correcciones. Envíe previo_sha256 del borrador revisado y, al decidir "
@@ -317,6 +317,8 @@ def _comando(
         return api.iniciar(caso_dir, descartar=True) if descartar else api.iniciar(caso_dir)
     if cmd == "continuar":
         return api.continuar(caso_dir, forzar)
+    if cmd == "rehacer_caso":
+        return api.rehacer_caso_concreto(caso_dir)
     return api.decidir(caso_dir, decision)
 
 

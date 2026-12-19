@@ -106,16 +106,31 @@ def _ultima_decision(state: Estado) -> dict | None:
     return decisiones[-1] if decisiones else None
 
 
+NODOS_CON_BLOQUEO = ("apertura", "consideraciones", "caso_concreto")
+
+
+def reglas_sin_cumplir(alertas: dict[str, list[str]] | None) -> dict[str, list[str]]:
+    """Los errores bloqueantes que cada nodo dejó sin resolver.
+
+    Cada validador reescribe las alertas de su nodo con lo que encontró en su última pasada, y con un bloqueante pendiente el
+    grafo repite la llamada hasta ``max_intentos``: lo que sobrevive en reposo es, por construcción, lo que se agotó sin resolver.
+    """
+    pendientes = {nodo: _bloqueantes((alertas or {}).get(nodo) or []) for nodo in NODOS_CON_BLOQUEO}
+    return {nodo: mensajes for nodo, mensajes in pendientes.items() if mensajes}
+
+
 def _correcciones(state: Estado, nodo: str, rehacer: str | None, previa: str | None = None) -> list[str]:
     partes = []
     d = _ultima_decision(state)
-    rehaciendo = bool(rehacer and d and d["accion"] == rehacer)
-    reintento = state.get("intentos", {}).get(nodo, 0) > 0 and bool(state.get("errores"))
+    rehaciendo = bool(rehacer and ((d and d["accion"] == rehacer) or state.get("rehacer_pedido") == rehacer))
+    errores_vigentes = state.get("errores") or []
+    reintento = state.get("intentos", {}).get(nodo, 0) > 0 and bool(errores_vigentes)
+    errores = errores_vigentes if reintento else (reglas_sin_cumplir(state.get("alertas")).get(nodo, []) if rehaciendo else [])
     if (reintento or rehaciendo) and state.get(previa or ""):
         partes.append(seccion("SALIDA ANTERIOR", _json(state[previa])))
-    if reintento:
-        partes.append(seccion("ERRORES", "\n".join(f"- {e}" for e in state["errores"])))
-    if rehaciendo and d.get("instruccion"):
+    if errores:
+        partes.append(seccion("ERRORES", "\n".join(f"- {e}" for e in errores)))
+    if rehaciendo and d and d["accion"] == rehacer and d.get("instruccion"):
         partes.append(seccion("INSTRUCCION", d["instruccion"]))
     return partes
 
@@ -176,6 +191,7 @@ def _llamar(
         except OSError:
             log.exception("%s: no se pudo registrar la llamada fallida", nodo)
         raise
+    salida = schema.model_validate(salida.model_dump())
     log.info("%s: respuesta recibida (%s tokens de salida)", nodo, meta.get("tokens_salida") or "?")
     eventos.emitir(
         etapa,
@@ -694,7 +710,7 @@ def nodo_caso_concreto(state: Estado, cfg: Config, cliente: LLMClient) -> dict:
             seccion("CITAS", _json(disponibles)),
             seccion("EXTENSION", _extension(cfg, ("caso_concreto",))),
             seccion("LISTAS", "permitidas" if cfg.permitir_listas_caso else "no permitidas"),
-            *_correcciones(state, "caso_concreto", None, "caso"),
+            *_correcciones(state, "caso_concreto", "rehacer_caso_concreto", "caso"),
         ]
     )
     caso, llamada, intentos = _llamar(cliente, cfg, state, "caso_concreto", user, CasoConcretoLLM, lectura_parcial=bool(plan.recortes))
@@ -753,7 +769,7 @@ def nodo_ensamblar(state: Estado, cfg: Config) -> dict:
     salidas = expediente.generar_final(Path(state["caso_dir"]), dict(state), cfg)
     for archivo, sha in salidas.items():
         eventos.emitir("documentos", "escribe", f"Documento generado: {archivo}.", {"archivo": archivo, "sha256": sha})
-    return {"salidas": salidas}
+    return {"salidas": salidas, "rehacer_pedido": None}
 
 
 def construir(

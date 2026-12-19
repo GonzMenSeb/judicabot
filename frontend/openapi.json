@@ -2858,7 +2858,8 @@
               "nuevo",
               "iniciar",
               "decidir",
-              "continuar"
+              "continuar",
+              "rehacer_caso"
             ],
             "title": "Cmd",
             "type": "string"

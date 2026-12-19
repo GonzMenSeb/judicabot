@@ -78,6 +78,8 @@ export interface ReparoForm {
   id: string;
   disposicion: DisposicionReparo;
   nota: string;
+  /** El juez eligió la disposición: ya no sigue al resultado. Opcional para no invalidar borradores anteriores. */
+  tocada?: boolean;
 }
 
 export interface Formulario {
