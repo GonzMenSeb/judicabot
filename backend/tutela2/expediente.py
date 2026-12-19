@@ -53,15 +53,19 @@ def leer_auto(caso_dir: Path) -> DatosAuto | None:
     ruta = Path(caso_dir) / "auto.json"
     if not ruta.exists():
         return None
-    bruto = json.loads(ruta.read_text(encoding="utf-8"))
-    if isinstance(bruto, dict):
-        for campo in _FECHAS_DEL_AUTO:
-            valor = bruto.get(campo)
-            texto = valor.strip() if isinstance(valor, str) else valor
-            if texto not in (None, "") and fechas.error_de_fecha(texto, campo) is not None:
-                log.warning("%s: se ignora %s de auto.json (%r): no cumple la política de fechas", Path(caso_dir).name, campo, valor)
-                bruto[campo] = None
-    return DatosAuto.model_validate(bruto)
+    try:
+        bruto = json.loads(ruta.read_text(encoding="utf-8"))
+        if isinstance(bruto, dict):
+            for campo in _FECHAS_DEL_AUTO:
+                valor = bruto.get(campo)
+                texto = valor.strip() if isinstance(valor, str) else valor
+                if texto not in (None, "") and fechas.error_de_fecha(texto, campo) is not None:
+                    log.warning("%s: se ignora %s de auto.json (%r): no cumple la política de fechas", Path(caso_dir).name, campo, valor)
+                    bruto[campo] = None
+        return DatosAuto.model_validate(bruto)
+    except ValueError as e:
+        log.warning("%s: auto.json no se puede interpretar (%s); se usarán los datos del expediente", Path(caso_dir).name, type(e).__name__)
+        return None
 
 
 def auto_con_cambios(caso_dir: Path, md: Metadatos, cambios: dict) -> DatosAuto:

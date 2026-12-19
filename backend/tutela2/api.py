@@ -248,6 +248,8 @@ def _fallo(caso_dir: Path, e: Exception) -> dict:
     del_disco = almacenamiento.describir(e, caso_dir)
     if del_disco:
         log.error("Falló la operación sobre %s: %s", caso_dir.name, del_disco)
+    elif isinstance(e, ArchivoIlegible):
+        log.error("Falló la operación sobre %s: %s (%s)", caso_dir.name, e, e.__cause__)
     else:
         log.exception("Falló la operación sobre %s", caso_dir.name)
     if _hilo_ilegible(e):
@@ -258,11 +260,28 @@ def _fallo(caso_dir: Path, e: Exception) -> dict:
     return _respuesta("error", caso_dir, ok=False, error=del_disco or str(e) or type(e).__name__)
 
 
+class ArchivoIlegible(Exception):
+    """Un archivo del caso que la aplicación escribió (``caso.json``) no se puede interpretar; el mensaje ya está en español."""
+
+
+INGESTA_ILEGIBLE = (
+    "No se pudo leer el resultado de la lectura de este caso (caso.json está dañado o es de una versión anterior). "
+    "Pulse «Procesar los documentos» para volver a leerlos; se pierden los roles que corrigió a mano."
+)
+ROLES_NO_CONSERVADOS = (
+    "No se pudo leer la lectura anterior del caso (caso.json estaba dañado): los documentos se leyeron de nuevo "
+    "y los roles que se habían corregido a mano no se conservaron. Revise los roles."
+)
+
+
 def _cargar_ingesta(caso_dir: Path) -> Ingesta | None:
     caso_json = caso_dir / "caso.json"
     if not caso_json.exists():
         return None
-    return Ingesta.model_validate_json(caso_json.read_text(encoding="utf-8"))
+    try:
+        return Ingesta.model_validate_json(caso_json.read_text(encoding="utf-8"))
+    except ValueError as e:
+        raise ArchivoIlegible(INGESTA_ILEGIBLE) from e
 
 
 def _respuesta_revision(caso_dir: Path, ing: Ingesta) -> dict:
@@ -325,10 +344,17 @@ def nuevo(caso_dir: str | Path, descartar: bool = False) -> dict:
             return _rechazo_descarte(caso_dir, trabajo, "nuevo")
         cfg = cfgmod.cargar(caso_dir)
         roles_usuario: dict[str, str] = {}
-        previa = _cargar_ingesta(caso_dir)
+        try:
+            previa = _cargar_ingesta(caso_dir)
+            roles_perdidos = False
+        except ArchivoIlegible as e:
+            log.warning("%s: se vuelve a leer el expediente sin los roles anteriores (%s)", caso_dir.name, e.__cause__)
+            previa, roles_perdidos = None, True
         if previa is not None:
             roles_usuario = {d.sha256: d.rol for d in previa.documentos if d.rol_origen == "usuario"}
         ing = ingest.ingerir(caso_dir, cfg)
+        if roles_perdidos:
+            ing = ing.model_copy(update={"alertas": [ROLES_NO_CONSERVADOS, *ing.alertas]})
         if previa is not None and previa.llamadas_jev:
             ing = ing.model_copy(update={"llamadas_jev": [*previa.llamadas_jev, *ing.llamadas_jev]})
         if roles_usuario:
@@ -337,7 +363,7 @@ def nuevo(caso_dir: str | Path, descartar: bool = False) -> dict:
                 ing = ingest.reaplicar(ing, roles)
         # La ingesta ya salió bien: solo ahora se descarta, así que una ingesta fallida no destruye el trabajo.
         respaldo = _descartar_trabajo(caso_dir)
-        (caso_dir / "caso.json").write_text(ing.model_dump_json(indent=2), encoding="utf-8")
+        almacenamiento.escribir_atomico(caso_dir / "caso.json", ing.model_dump_json(indent=2))
         _generar_previos(caso_dir, ing, cfg)
         respuesta = _respuesta_revision(caso_dir, ing)
         if respaldo:
@@ -408,10 +434,10 @@ def revisar(caso_dir: str | Path, roles: dict[str, str] | None = None, auto: dic
                     error=f"Datos del auto no válidos: {validacion.motivos(e)}",
                 )
         if roles:
-            (caso_dir / "caso.json").write_text(ing.model_dump_json(indent=2), encoding="utf-8")
+            almacenamiento.escribir_atomico(caso_dir / "caso.json", ing.model_dump_json(indent=2))
         if nuevo_auto is not None:
             _generar_previos(caso_dir, ing, cfg, nuevo_auto)
-            (caso_dir / "auto.json").write_text(nuevo_auto.model_dump_json(indent=2), encoding="utf-8")
+            almacenamiento.escribir_atomico(caso_dir / "auto.json", nuevo_auto.model_dump_json(indent=2))
         else:
             _generar_previos(caso_dir, ing, cfg)
         return _respuesta_revision(caso_dir, ing)
@@ -563,7 +589,7 @@ def decidir(caso_dir: str | Path, decision: dict) -> dict:
                     "estado": {campo: valores.get(campo) for campo in correcciones.BORRADOR},
                 }
             if valida:
-                (caso_dir / "decision.json").write_bytes(enviada)
+                almacenamiento.escribir_atomico(caso_dir / "decision.json", enviada)
             g.invoke(
                 Command(update=actualizacion, resume=decision) if actualizacion else Command(resume=decision),
                 hilo,

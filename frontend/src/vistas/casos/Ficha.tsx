@@ -1,5 +1,5 @@
 import type { CasoResumen } from "../../api/contrato";
-import { fechaRelativa, plural } from "../../estado";
+import { enumerar, fechaRelativa, plural } from "../../estado";
 import { hoyColombiaLocal } from "../../estado/fechas";
 import { Boton, Chip, cx } from "../../ui";
 import { accionDe, descripcionAvance, hrefCaso, partesDe, tonoDe, tramosDe, varianteDe } from "./agrupar";
@@ -36,6 +36,16 @@ const Alertas = ({ n }: { n: number }) =>
       {plural(n, "alerta")}
     </Chip>
   ) : null;
+
+/** Aviso de que el expediente se subió más de una vez: el título dice con qué caso comparte radicado. */
+const Repetido = ({ caso }: { caso: CasoResumen }) => {
+  const otros = caso.mismo_radicado ?? [];
+  return otros.length > 0 ? (
+    <Chip tono="alerta" title={`Mismo radicado que ${enumerar(otros.map((o) => `«${o.nombre}»`))}`}>
+      Repetido
+    </Chip>
+  ) : null;
+};
 
 /** El chip del término para fallar, en el tono de su baldosa (tonoPlazo); el título dice desde cuándo corre y la regla. */
 function Plazo({ caso }: { caso: CasoResumen }) {
@@ -118,6 +128,7 @@ export function Ficha({ caso, nivel = 4, mostrarProceso, datos, alEliminar }: Pr
         <div class="siguiente">
           <small>{caso.siguiente_paso}</small>
           <Plazo caso={caso} />
+          <Repetido caso={caso} />
           <Alertas n={caso.n_alertas} />
         </div>
       </div>
@@ -153,6 +164,7 @@ export function FichaCompacta({ caso, nivel = 4, mostrarProceso, datos = [], alE
       <div class="c-marcas">
         <Plazo caso={caso} />
         <Datos datos={datos.filter((d) => d.eco).slice(0, 1)} />
+        <Repetido caso={caso} />
         <Alertas n={caso.n_alertas} />
       </div>
       <Cuando iso={caso.actualizado} clase="c-cuando" />

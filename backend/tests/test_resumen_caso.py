@@ -19,6 +19,7 @@ from tutela2.esquemas import CasoResumen, DatosSegunda, Termino
 from tutela2.llm import ErrorLLM, FakeClient
 
 CAMPOS = set(CasoResumen.model_fields)
+CAMPOS_RESUMEN_LOCAL = CAMPOS - {"mismo_radicado"}
 SEGUNDA = set(DatosSegunda.model_fields)
 
 
@@ -173,7 +174,7 @@ def test_metadatos_y_alertas_desde_el_estado():
 
 
 def test_campos_y_claves_del_resumen_son_consistentes():
-    assert CAMPOS == resumen_caso.CLAVES | {"id", "job_activo", "vence", "dias_restantes"}
+    assert CAMPOS == resumen_caso.CLAVES | {"id", "job_activo", "vence", "dias_restantes", "mismo_radicado"}
     assert resumen_caso.VERSION == 3
     sintetico = resumen_caso.campos_desde_estado({"estado": "revision", "resumen": {"metadatos": {}}})
     assert set(sintetico) | {"nombre", "n_insumos", "actualizado", "creado", "termino"} == resumen_caso.CLAVES
@@ -205,7 +206,7 @@ def test_proceso_y_segunda_desde_el_estado():
 def test_resumen_de_error_trae_proceso_y_segunda_en_none(tmp_path):
     resumen = resumen_caso.resumen_de_error(tmp_path / "roto")
     assert resumen["proceso"] == "segunda" and resumen["segunda"] is None
-    assert set(resumen) == CAMPOS
+    assert set(resumen) == CAMPOS_RESUMEN_LOCAL
     CasoResumen.model_validate(resumen)
 
 
@@ -273,7 +274,7 @@ def test_se_reconstruye_perezosamente_si_falta_y_se_persiste(caso, llamadas_esta
     antes = llamadas_estado["n"]
     resumen = resumen_caso.leer(caso)
     assert llamadas_estado["n"] == antes + 1
-    assert resumen["estado"] == "revision" and set(resumen) == CAMPOS
+    assert resumen["estado"] == "revision" and set(resumen) == CAMPOS_RESUMEN_LOCAL
     assert (caso / ".resumen.json").is_file()
     resumen_caso.leer(caso)
     assert llamadas_estado["n"] == antes + 1
@@ -518,7 +519,7 @@ def test_resumen_de_error_trae_creado_termino_y_plazo(tmp_path, monkeypatch):
     assert (con_termino["vence"], con_termino["dias_restantes"]) == ("2026-11-18", 2)
     (roto / ".datos_caso.json").write_text("{ roto", encoding="utf-8")
     assert resumen_caso.resumen_de_error(roto)["termino"] is None
-    assert set(con_termino) == CAMPOS
+    assert set(con_termino) == CAMPOS_RESUMEN_LOCAL
     CasoResumen.model_validate(con_termino)
 
 
@@ -811,6 +812,7 @@ def test_get_devuelve_la_forma_del_contrato(cliente):
     _subir(cliente, {"Raiz/a.pdf": b"%PDF"})
     [caso] = cliente.get("/api/casos").json()
     assert set(caso) == CAMPOS
+    assert caso["mismo_radicado"] == []
     assert caso["estado"] == "sin_iniciar" and caso["etapa"] == 0 and caso["job_activo"] is None
     assert caso["radicado"] is None and caso["accionadas"] == [] and caso["n_alertas"] == 0
     assert caso["proceso"] == "segunda" and set(caso["segunda"]) == SEGUNDA

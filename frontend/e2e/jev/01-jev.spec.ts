@@ -1,5 +1,5 @@
 import type { APIRequestContext, Page } from "@playwright/test";
-import { capturar, elegirCarpeta, expect, insumos, test } from "../apoyo";
+import { capturar, enviarCarpeta, expect, test } from "../apoyo";
 
 const jev = `http://127.0.0.1:${process.env.E2E_PUERTO_JEV}`;
 
@@ -9,13 +9,6 @@ async function modoDeJev(request: APIRequestContext, modo: string): Promise<void
 
 async function peticionesDeJev(request: APIRequestContext): Promise<number> {
   return ((await (await request.get(jev)).json()) as { peticiones: number }).peticiones;
-}
-
-async function empezarCaso(page: Page, nombre: string): Promise<void> {
-  await page.goto("/#/segunda");
-  await elegirCarpeta(page, insumos());
-  await page.getByLabel("Nombre del caso (opcional)").fill(nombre);
-  await page.getByRole("button", { name: "Crear caso y revisar documentos" }).click();
 }
 
 const alertas = (page: Page) => page.getByRole("region", { name: "Alertas de la lectura" }).or(page.locator(".aviso", { hasText: "Alertas de la lectura" }));
@@ -32,7 +25,7 @@ test.afterEach(async ({ request }) => {
 
 test("jev: un servicio caído deja una alerta clara y Volver a leer repite la consulta", async ({ page, request }) => {
   await modoDeJev(request, "502");
-  await empezarCaso(page, "Caso sintético: Jev caído");
+  await enviarCarpeta(page, "Caso sintético: Jev caído");
   await expect(page.getByRole("button", { name: "Iniciar redacción" })).toBeVisible();
 
   const aviso = alertas(page).first();
@@ -61,7 +54,7 @@ test("jev: un servicio caído deja una alerta clara y Volver a leer repite la co
 
 test("jev: un servicio que no responde se deja con Seguir sin Jev y la lectura termina", async ({ page, request }) => {
   await modoDeJev(request, "cuelga");
-  await empezarCaso(page, "Caso sintético: Jev colgado");
+  await enviarCarpeta(page, "Caso sintético: Jev colgado");
 
   const seguir = page.getByRole("button", { name: "Seguir sin Jev" });
   await expect(seguir).toBeVisible();
@@ -79,7 +72,7 @@ test("jev: un servicio que no responde se deja con Seguir sin Jev y la lectura t
 
 test("jev: una opinión por debajo del umbral se muestra atenuada, sin Aceptar", async ({ page, request }) => {
   await modoDeJev(request, "bajo");
-  await empezarCaso(page, "Caso sintético: Jev bajo el umbral");
+  await enviarCarpeta(page, "Caso sintético: Jev bajo el umbral");
   await expect(page.getByRole("button", { name: "Iniciar redacción" })).toBeVisible();
 
   const ignoradas = page.getByText("Por debajo del umbral: Jev no actúa y esta opinión se ignora.");

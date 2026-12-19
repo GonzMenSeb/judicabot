@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import errno
 import logging
+import re
 import shutil
 from collections import Counter
 from pathlib import Path
@@ -9,12 +11,25 @@ from typing import Any
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import ValidationError
 
-from tutela2 import papelera, resumen_caso, termino, vigencia
-from tutela2.esquemas import CasoCreado, CasoEliminado, CasoResumen, CasoRestaurado, Termino, TerminoRespuesta
+from tutela2 import ingest, papelera, resumen_caso, termino, vigencia
+from tutela2.esquemas import (
+    CasoCreado,
+    CasoEliminado,
+    CasoResumen,
+    CasoRestaurado,
+    RepetidosRespuesta,
+    SubidaPrevia,
+    Termino,
+    TerminoRespuesta,
+)
 
 log = logging.getLogger("tutela2.rutas_casos")
 
 router = APIRouter()
+
+MAX_ARCHIVOS = 1000
+MAX_NOMBRE_CASO = 150
+EXTENSIONES_LEIDAS = "PDF, .docx o .txt"
 
 
 def _jobs_activos() -> dict[str, tuple[str, str]]:
@@ -34,7 +49,7 @@ def listar_casos() -> list[dict[str, Any]]:
             raise HTTPException(503, f"CASOS_DIR={raiz} no es una carpeta; revise la variable de entorno.")
         return []
     activos = _jobs_activos()
-    return [_resumen_de(raiz / nombre, activos.get(nombre)) for nombre in resumen_caso.nombres_de_casos(raiz)]
+    return _con_mismo_radicado([_resumen_de(raiz / nombre, activos.get(nombre)) for nombre in resumen_caso.nombres_de_casos(raiz)])
 
 
 def _resumen_de(caso_dir: Path, job: tuple[str, str] | None) -> dict[str, Any]:
@@ -51,12 +66,91 @@ def _resumen_de(caso_dir: Path, job: tuple[str, str] | None) -> dict[str, Any]:
     return resumen_caso.con_job(resumen, *job, caso_dir) if job else resumen
 
 
+def _digitos(radicado: str | None) -> str:
+    return re.sub(r"\D", "", radicado or "")
+
+
+def _con_mismo_radicado(resumenes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Cada resumen con los otros casos que tienen su radicado: subir dos veces el mismo expediente deja dos casos iguales."""
+    por_radicado: dict[str, list[dict[str, Any]]] = {}
+    for resumen in resumenes:
+        por_radicado.setdefault(_digitos(resumen.get("radicado")), []).append(resumen)
+    salida = []
+    for resumen in resumenes:
+        radicado = _digitos(resumen.get("radicado"))
+        repetidos = [{"id": o["id"], "nombre": o["nombre"]} for o in por_radicado[radicado] if o["id"] != resumen["id"]] if radicado else []
+        salida.append({**resumen, "mismo_radicado": repetidos})
+    return salida
+
+
 @router.get("/api/casos/{caso_id}/resumen", response_model=CasoResumen)
 def resumen_del_caso(caso_id: str) -> dict[str, Any]:
     from tutela2 import server
 
     caso_dir = server._dir_caso(caso_id)
-    return _resumen_de(caso_dir, _jobs_activos().get(caso_id))
+    resumen = _resumen_de(caso_dir, _jobs_activos().get(caso_id))
+    if not _digitos(resumen.get("radicado")):
+        return resumen
+    otros = [resumen]
+    raiz = caso_dir.parent
+    for nombre in resumen_caso.nombres_de_casos(raiz):
+        if nombre == caso_id:
+            continue
+        try:
+            otros.append(resumen_caso.leer(raiz / nombre, tolerar_obsoleto=True))
+        except Exception:
+            log.warning("No se pudo leer el resumen de %s para buscar repetidos", nombre, exc_info=True)
+    return _con_mismo_radicado(otros)[0]
+
+
+def _huella_de_insumos(insumos: Path) -> list[tuple[str, int]]:
+    """Ruta relativa y tamaño de cada archivo guardado de un caso: con eso se reconoce que dos subidas son la misma carpeta."""
+    huella: list[tuple[str, int]] = []
+    try:
+        for ruta in insumos.rglob("*"):
+            if ruta.is_file():
+                huella.append((ruta.relative_to(insumos).as_posix(), ruta.stat().st_size))
+    except OSError:
+        return []
+    return sorted(huella)
+
+
+def _normal(nombre: str) -> str:
+    return " ".join(nombre.split()).casefold()
+
+
+MAX_REPETIDOS = 5
+
+
+@router.post(
+    "/api/casos/repetidos",
+    response_model=RepetidosRespuesta,
+    responses={400: {"description": "La subida no es válida (ver `detail`)."}},
+)
+def comprobar_repetidos(cuerpo: SubidaPrevia) -> dict[str, Any]:
+    """Avisa, sin impedir nada, de los casos que ya tienen los mismos archivos (ruta y tamaño) o el mismo nombre escrito."""
+    from tutela2 import server
+
+    try:
+        rutas = [server.sanear_ruta(a.ruta) for a in cuerpo.archivos]
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    sizes = {r: a.tam for r, a in zip(rutas, cuerpo.archivos)}
+    visibles = [r for r in rutas if not server.es_oculta(r)]
+    finales = server.quitar_carpeta_raiz(visibles)
+    huella = sorted(("/".join(f), sizes[v]) for v, f in zip(visibles, finales))
+    escrito = _normal(cuerpo.nombre or "")
+    raiz = server.casos_dir()
+    repetidos: list[dict[str, str]] = []
+    if raiz.is_dir():
+        for caso_id in resumen_caso.nombres_de_casos(raiz):
+            nombre = resumen_caso._nombre(raiz / caso_id)
+            if huella and _huella_de_insumos(raiz / caso_id / "insumos") == huella:
+                repetidos.append({"id": caso_id, "nombre": nombre, "motivo": "archivos"})
+            elif escrito and _normal(nombre) == escrito:
+                repetidos.append({"id": caso_id, "nombre": nombre, "motivo": "nombre"})
+    repetidos.sort(key=lambda r: (r["motivo"] != "archivos", not escrito or _normal(r["nombre"]) != escrito))
+    return {"repetidos": repetidos[:MAX_REPETIDOS]}
 
 
 def _crear_carpetas(base: Path, partes: tuple[str, ...]) -> None:
@@ -65,7 +159,48 @@ def _crear_carpetas(base: Path, partes: tuple[str, ...]) -> None:
         base.joinpath(*partes[:i]).mkdir(exist_ok=True)
 
 
-@router.post("/api/casos", response_model=CasoCreado)
+def _validar_subida(rutas: list[tuple[str, ...]]) -> None:
+    """Rechaza, con un mensaje que dice qué hacer, lo que la ingesta no podría leer o el sistema de archivos no guardaría."""
+    from tutela2 import server
+
+    for ruta in rutas:
+        for parte in ruta:
+            if len(parte.encode("utf-8")) > server.MAX_BYTES_NOMBRE:
+                raise HTTPException(
+                    400,
+                    f"El nombre «{parte[:60]}…» es demasiado largo: un archivo o una carpeta admite hasta {server.MAX_BYTES_NOMBRE} bytes "
+                    "(una letra con tilde ocupa 2). Renómbrelo y vuelva a subir la carpeta.",
+                )
+    clasificadas = ingest.clasificar_rutas(rutas)
+    if clasificadas.leidos:
+        return
+    if clasificadas.ignorados and not clasificadas.omitidos:
+        raise HTTPException(
+            400,
+            "Lo que eligió solo trae carpetas de segunda instancia («" + "», «".join(clasificadas.ignorados) + "»), que no se leen. "
+            "Suelte la carpeta 01PrimeraInstancia o la carpeta completa del caso.",
+        )
+    raise HTTPException(
+        400,
+        f"Lo que eligió no trae ningún documento que el sistema pueda leer ({EXTENSIONES_LEIDAS}). Si descargó el expediente "
+        "como .zip, descomprímalo y suelte la carpeta 01PrimeraInstancia; si son imágenes o fotos, conviértalas a PDF.",
+    )
+
+
+def _nombre_del_caso(nombre: str | None, raiz_comun: str | None) -> str:
+    escrito = (nombre or "").strip()
+    if len(escrito) > MAX_NOMBRE_CASO:
+        raise HTTPException(
+            400, f"El nombre del caso es demasiado largo ({len(escrito)} caracteres): use hasta {MAX_NOMBRE_CASO}."
+        )
+    return escrito or (raiz_comun or "caso")[:MAX_NOMBRE_CASO].strip() or "caso"
+
+
+@router.post(
+    "/api/casos",
+    response_model=CasoCreado,
+    responses={400: {"description": "La subida no se puede guardar (sin documentos legibles, nombre demasiado largo, más de 1000 archivos o rutas repetidas); `detail` dice qué hacer."}},
+)
 def crear_caso(nombre: str | None = Form(None), files: list[UploadFile] = File(...)) -> dict[str, Any]:
     from tutela2 import formato_global, server
 
@@ -73,7 +208,7 @@ def crear_caso(nombre: str | None = Form(None), files: list[UploadFile] = File(.
         rutas = [server.sanear_ruta(f.filename) for f in files]
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
-    pares = [(f, r) for f, r in zip(files, rutas) if not any(p.startswith(".") for p in r)]
+    pares = [(f, r) for f, r in zip(files, rutas) if not server.es_oculta(r)]
     if not pares:
         raise HTTPException(400, "No se recibió ningún archivo.")
     originales = [r for _, r in pares]
@@ -82,16 +217,17 @@ def crear_caso(nombre: str | None = Form(None), files: list[UploadFile] = File(.
     if repetidas:
         raise HTTPException(400, f"Hay archivos con la misma ruta: {', '.join(repetidas)}.")
     raiz_comun = originales[0][0] if len(rutas_finales[0]) != len(originales[0]) else None
-    nombre = (nombre or "").strip() or raiz_comun or "caso"
+    _validar_subida(rutas_finales)
+    nombre = _nombre_del_caso(nombre, raiz_comun)
 
     caso_id, caso_dir = server._crear_dir_caso(nombre)
     insumos = (caso_dir / "insumos").resolve()
     try:
         for (f, _), ruta in zip(pares, rutas_finales):
             destino = insumos.joinpath(*ruta)
-            if not destino.resolve().is_relative_to(insumos):
-                raise HTTPException(400, f"Ruta no permitida: {'/'.join(ruta)}")
             try:
+                if not destino.resolve().is_relative_to(insumos):
+                    raise HTTPException(400, f"Ruta no permitida: {'/'.join(ruta)}")
                 _crear_carpetas(insumos.parent, ("insumos", *ruta[:-1]))
                 with destino.open("wb") as out:
                     shutil.copyfileobj(f.file, out)
@@ -99,6 +235,10 @@ def crear_caso(nombre: str | None = Form(None), files: list[UploadFile] = File(.
                 raise HTTPException(404, "Caso no encontrado.") from exc
             except (FileExistsError, NotADirectoryError, IsADirectoryError) as exc:
                 raise HTTPException(400, f"La ruta {'/'.join(ruta)} choca con otra: un nombre no puede ser archivo y carpeta a la vez.") from exc
+            except OSError as exc:
+                if exc.errno != errno.ENAMETOOLONG:
+                    raise
+                raise HTTPException(400, f"La ruta {'/'.join(ruta)} es demasiado larga para guardarla. Acorte los nombres de las carpetas y vuelva a subir.") from exc
         try:
             (caso_dir / resumen_caso.NOMBRE).write_text(nombre, encoding="utf-8")
             formato_global.copiar_a_caso(caso_dir)

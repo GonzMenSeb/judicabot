@@ -524,9 +524,26 @@ function VistaDocumentos({ caso }: { caso: string }) {
   const modelo = estadoServidor.value ? nombreModelo(estadoServidor.value.modelo) : null;
   const previas = salidasPrevias(estado.salidas ?? []);
 
+  const repetidos = info?.mismo_radicado ?? [];
+
   return raiz(
     <>
       {avisoActual}
+      {repetidos.length > 0 && (
+        <Aviso
+          tipo="alerta"
+          titulo="Este radicado ya está en otro caso"
+          acciones={repetidos.map((otro) => (
+            <Boton key={otro.id} href={hrefEtapa(otro.id, "documentos")}>
+              Abrir «{otro.nombre}»
+            </Boton>
+          ))}
+        >
+          {repetidos.length === 1 ? "Hay otro caso" : `Hay otros ${repetidos.length} casos`} con el mismo radicado: {enumerar(repetidos.map((otro) => `«${otro.nombre}»`))}. Si subió
+          el expediente dos veces, elimine el que no vaya a usar desde la lista de casos (queda 30 días en la papelera): cada copia se redacta por separado y pueden terminar con
+          decisiones distintas.
+        </Aviso>
+      )}
       {estado.error && estado.estado === "error" && !trabajo && (
         <Aviso tipo="error" acciones={<Boton href={hrefEtapa(caso, "proceso")}>Ver el proceso</Boton>}>
           {estado.error}
@@ -571,7 +588,10 @@ function VistaDocumentos({ caso }: { caso: string }) {
             })}
           </span>
           {faltantes.length > 0 && editable && (
-            <span class="docs-nota">Si algún documento está mal clasificado, corrija su rol.</span>
+            <span class="docs-nota">
+              Si algún documento está mal clasificado, corrija su rol. Si faltan archivos, suba de nuevo la carpeta completa con ellos desde la lista de casos. Las correcciones
+              no se copian: verifique el caso nuevo antes de eliminar el anterior.
+            </span>
           )}
           {sinTexto.length > 0 && (
             <span class="docs-nota">El modelo no podrá leer estas piezas. Al iniciar la redacción se le pedirá confirmar que continúa de todos modos.</span>

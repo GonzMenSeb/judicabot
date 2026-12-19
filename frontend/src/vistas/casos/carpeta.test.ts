@@ -1,11 +1,16 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   archivosSoltados,
+  carpetasLeidas,
+  clasificarSeleccion,
   construirArbol,
   contarArchivos,
   esCarpetaPrimera,
   esCarpetaSegunda,
   formatoTamano,
+  nombreDemasiadoLargo,
   nombreGenerico,
   raizComun,
   recorrerEntrada,
@@ -165,5 +170,55 @@ describe("clasificación de carpetas", () => {
     expect(nombreGenerico("01PrimeraInstancia")).toBe(true);
     expect(nombreGenerico("C01Principal")).toBe(true);
     expect(nombreGenerico("Tutela 2026-00412")).toBe(false);
+  });
+});
+
+interface CasoDeReglas {
+  nombre: string;
+  rutas: string[];
+  raiz: string | null;
+  leidos: string[];
+  omitidos: string[];
+  ignorados: string[];
+}
+
+const REGLAS = JSON.parse(readFileSync(resolve(import.meta.dirname, "../../../../backend/tests/fixtures/subida_reglas.json"), "utf-8")) as CasoDeReglas[];
+
+describe("clasificarSeleccion: las mismas reglas que la ingesta del servidor", () => {
+  it("el fixture compartido con el backend trae casos", () => {
+    expect(REGLAS.length).toBeGreaterThan(10);
+  });
+
+  it.each(REGLAS.map((c) => [c.nombre, c] as const))("%s", (_nombre, caso) => {
+    const { raiz, leidos, omitidos, ignorados } = clasificarSeleccion(caso.rutas);
+    expect({ raiz, leidos, omitidos, ignorados }).toEqual({ raiz: caso.raiz, leidos: caso.leidos, omitidos: caso.omitidos, ignorados: caso.ignorados });
+  });
+});
+
+describe("carpetasLeidas", () => {
+  it("con raíz común no hay varias carpetas aunque tenga muchas subcarpetas", () => {
+    expect(carpetasLeidas(clasificarSeleccion(["T/01Primera/a.pdf", "T/C02/b.pdf"]))).toEqual([]);
+  });
+
+  it("sin raíz común cuenta las carpetas de las que se lee algo, no las de segunda ni los archivos sueltos", () => {
+    expect(carpetasLeidas(clasificarSeleccion(["A/x.pdf", "B/y.pdf", "suelto.pdf"]))).toEqual(["A", "B"]);
+    expect(carpetasLeidas(clasificarSeleccion(["01PrimeraInstancia/x.pdf", "02SegundaInstancia/y.pdf"]))).toEqual(["01PrimeraInstancia"]);
+    expect(carpetasLeidas(clasificarSeleccion(["A/x.zip", "B/y.pdf"]))).toEqual(["B"]);
+  });
+});
+
+describe("nombreDemasiadoLargo", () => {
+  it("cuenta bytes en UTF-8, no letras", () => {
+    const con_tildes = `${"ñ".repeat(128)}.pdf`;
+    expect(con_tildes.length).toBeLessThan(255);
+    expect(nombreDemasiadoLargo([`c/${con_tildes}`])).toBe(con_tildes);
+    expect(nombreDemasiadoLargo([`c/${"a".repeat(251)}.pdf`])).toBeNull();
+    expect(nombreDemasiadoLargo([`c/${"a".repeat(252)}.pdf`])).not.toBeNull();
+  });
+
+  it("mira las carpetas y normaliza a NFC como el servidor", () => {
+    expect(nombreDemasiadoLargo([`${"b".repeat(256)}/a.pdf`])).not.toBeNull();
+    const descompuesta = "e\u0301".repeat(120);
+    expect(nombreDemasiadoLargo([`c/${descompuesta}.pdf`])).toBeNull();
   });
 });
