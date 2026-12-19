@@ -6,6 +6,7 @@ import { Toasts } from "../../ui";
 import Casos from "./index";
 import { casosMock } from "./mock";
 import { useSoltarGlobal } from "./soltar";
+import { MENSAJE_SUBIDA_SIN_RESPUESTA } from "./subida";
 import { archivoDe, json, simularFetch, XhrFalso } from "./utilesPrueba";
 
 beforeEach(() => {
@@ -253,7 +254,7 @@ describe("nuevo caso", () => {
     act(() => xhr.responder(200, { id: "c-nuevo", n_insumos: 2 }));
     await waitFor(() => expect(location.hash).toBe("#/segunda/c-nuevo/documentos"));
     expect(llamadas.find((l) => l.ruta === "/api/casos/c-nuevo/run")?.cuerpo).toEqual({ cmd: "nuevo" });
-    expect(toasts.value.map((t) => t.texto)).toEqual(["Caso «c-nuevo» creado con 2 archivos."]);
+    expect(toasts.value.map((t) => t.texto)).toEqual(["Caso «Mi tutela» creado con 2 archivos."]);
   });
 
   it("navega aunque la lectura ya estuviera en curso (409) sin mostrar error", async () => {
@@ -293,7 +294,7 @@ describe("nuevo caso", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Crear caso y revisar documentos" }));
     await waitFor(() => expect(XhrFalso.ultimo).not.toBeNull());
     act(() => XhrFalso.ultimo!.fallarRed());
-    expect((await screen.findByRole("alert")).textContent).toMatch(/No se pudo conectar/);
+    expect((await screen.findByRole("alert")).textContent).toBe(MENSAJE_SUBIDA_SIN_RESPUESTA);
 
     XhrFalso.ultimo = null;
     fireEvent.click(screen.getByRole("button", { name: "Crear caso y revisar documentos" }));

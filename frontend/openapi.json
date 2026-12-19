@@ -251,6 +251,25 @@
         "title": "ApoderadosRespuesta",
         "type": "object"
       },
+      "ArchivoPrevio": {
+        "properties": {
+          "ruta": {
+            "title": "Ruta",
+            "type": "string"
+          },
+          "tam": {
+            "minimum": 0.0,
+            "title": "Tam",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ruta",
+          "tam"
+        ],
+        "title": "ArchivoPrevio",
+        "type": "object"
+      },
       "Bloque": {
         "properties": {
           "fuente": {
@@ -519,6 +538,51 @@
         "title": "CasoEliminado",
         "type": "object"
       },
+      "CasoRef": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "nombre": {
+            "title": "Nombre",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "nombre"
+        ],
+        "title": "CasoRef",
+        "type": "object"
+      },
+      "CasoRepetido": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "motivo": {
+            "enum": [
+              "archivos",
+              "nombre"
+            ],
+            "title": "Motivo",
+            "type": "string"
+          },
+          "nombre": {
+            "title": "Nombre",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "nombre",
+          "motivo"
+        ],
+        "title": "CasoRepetido",
+        "type": "object"
+      },
       "CasoRestaurado": {
         "properties": {
           "id": {
@@ -627,6 +691,14 @@
               }
             ],
             "title": "Juzgado A Quo"
+          },
+          "mismo_radicado": {
+            "description": "Los otros casos con el mismo radicado (el expediente se subió más de una vez). No se guarda con el resumen: se calcula al responder.",
+            "items": {
+              "$ref": "#/components/schemas/CasoRef"
+            },
+            "title": "Mismo Radicado",
+            "type": "array"
           },
           "n_alertas": {
             "title": "N Alertas",
@@ -2641,6 +2713,22 @@
         "title": "Preferencias",
         "type": "object"
       },
+      "RepetidosRespuesta": {
+        "properties": {
+          "repetidos": {
+            "items": {
+              "$ref": "#/components/schemas/CasoRepetido"
+            },
+            "title": "Repetidos",
+            "type": "array"
+          }
+        },
+        "required": [
+          "repetidos"
+        ],
+        "title": "RepetidosRespuesta",
+        "type": "object"
+      },
       "ResolverCuerpo": {
         "properties": {
           "elecciones": {
@@ -2802,6 +2890,35 @@
           "texto"
         ],
         "title": "Segmento",
+        "type": "object"
+      },
+      "SubidaPrevia": {
+        "description": "POST /api/casos/repetidos: lo que se va a subir (nombre y, de cada archivo, su ruta y tamaño), sin los archivos.",
+        "properties": {
+          "archivos": {
+            "items": {
+              "$ref": "#/components/schemas/ArchivoPrevio"
+            },
+            "maxItems": 1000,
+            "title": "Archivos",
+            "type": "array"
+          },
+          "nombre": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nombre"
+          }
+        },
+        "required": [
+          "archivos"
+        ],
+        "title": "SubidaPrevia",
         "type": "object"
       },
       "Termino": {
@@ -3268,6 +3385,9 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "description": "La subida no se puede guardar (sin documentos legibles, nombre demasiado largo, más de 1000 archivos o rutas repetidas); `detail` dice qué hacer."
+          },
           "422": {
             "content": {
               "application/json": {
@@ -3280,6 +3400,48 @@
           }
         },
         "summary": "Crear Caso"
+      }
+    },
+    "/api/casos/repetidos": {
+      "post": {
+        "description": "Avisa, sin impedir nada, de los casos que ya tienen los mismos archivos (ruta y tamaño) o el mismo nombre escrito.",
+        "operationId": "comprobar_repetidos_api_casos_repetidos_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubidaPrevia"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepetidosRespuesta"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "La subida no es válida (ver `detail`)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Comprobar Repetidos"
       }
     },
     "/api/casos/{caso_id}": {

@@ -148,6 +148,37 @@ afterEach(() => {
 });
 
 describe("Documentos", () => {
+  it("avisa que el auto está dañado, no permite iniciar y guarda todos los datos solo al confirmar la recuperación", async () => {
+    const res = ingesta(DOCS, { auto_ilegible: true });
+    const llamadas = base(estadoRevision(res), {
+      "PUT /api/casos/c1/revision": () => ok(estadoRevision()),
+    });
+    render(<Documentos caso="c1" />);
+
+    expect(await screen.findByText("No se pudieron leer todos los datos guardados del auto")).toBeTruthy();
+    expect(screen.getByText(/Compárelos con el auto original/)).toBeTruthy();
+    const iniciar = screen.getByRole<HTMLButtonElement>("button", { name: "Iniciar redacción" });
+    expect(iniciar.disabled).toBe(true);
+    expect(llamadas.some((l) => l.ruta.endsWith("/revision"))).toBe(false);
+
+    fireEvent.input(screen.getByLabelText("Firmante", { exact: true }), { target: { value: "Ana Ejemplo" } });
+    fireEvent.click(screen.getByRole("button", { name: "Guardar datos recuperados del auto" }));
+    await waitFor(() => expect(iniciar.disabled).toBe(false));
+    expect(llamadas.find((l) => l.ruta.endsWith("/revision"))?.cuerpo).toEqual({ auto: { ...res.auto, firmante: "Ana Ejemplo" } });
+    expect(screen.queryByText("No se pudieron leer todos los datos guardados del auto")).toBeNull();
+    expect(cuerpoDe(llamadas)).toEqual([]);
+  });
+
+  it("si ya se inició la redacción, explica cómo restaurar el auto y no permite editarlo", async () => {
+    const res = ingesta(DOCS, { auto_ilegible: true });
+    base({ ...estadoRevision(), estado: "esperando_decision", ingesta: res });
+    render(<Documentos caso="c1" />);
+
+    expect(await screen.findByText(/Pida al administrador restaurar una copia válida de auto.json/)).toBeTruthy();
+    expect(screen.getByLabelText<HTMLInputElement>("Firmante", { exact: true }).disabled).toBe(true);
+    expect(screen.queryByRole("button", { name: "Guardar datos recuperados del auto" })).toBeNull();
+  });
+
   it("muestra los documentos con rol, confianza de Jev y evidencia", async () => {
     base(estadoRevision());
     render(<Documentos caso="c1" />);
@@ -297,6 +328,48 @@ describe("Documentos", () => {
     expect(screen.getByText("Faltan piezas obligatorias")).toBeTruthy();
     expect(screen.getByText("No se encontró (se continúa sin ello)").parentElement?.textContent).toContain("Auto admisorio.");
     expect((screen.getByRole("button", { name: "Iniciar redacción" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("avisa que el radicado ya está en otro caso y enlaza a él (#33)", async () => {
+    base(estadoRevision(), {
+      "GET /api/casos/c1/resumen": () =>
+        ok({ ...resumenCaso(), mismo_radicado: [{ id: "c1-2", nombre: "Quintero c. EPS" }, { id: "c1-3", nombre: "Otra copia" }] }),
+    });
+    render(<Documentos caso="c1" />);
+
+    const aviso = (await screen.findByText("Este radicado ya está en otro caso")).closest(".aviso") as HTMLElement;
+    expect(aviso.textContent).toContain("Hay otros 2 casos con el mismo radicado: «Quintero c. EPS» y «Otra copia».");
+    expect(aviso.textContent).toContain("elimine el que no vaya a usar desde la lista de casos");
+    expect(within(aviso).getByRole("link", { name: "Abrir «Quintero c. EPS»" }).getAttribute("href")).toBe("#/segunda/c1-2/documentos");
+    expect(within(aviso).getByRole("link", { name: "Abrir «Otra copia»" }).getAttribute("href")).toBe("#/segunda/c1-3/documentos");
+  });
+
+  it("sin otro caso con el mismo radicado no muestra ese aviso", async () => {
+    base(estadoRevision());
+    render(<Documentos caso="c1" />);
+    await screen.findByLabelText("Rol de 001.pdf");
+    expect(screen.queryByText("Este radicado ya está en otro caso")).toBeNull();
+  });
+
+  it("cuando faltan piezas, dice cómo completarlas: subir otra vez la carpeta completa y eliminar este caso (#34)", async () => {
+    base(estadoRevision(ingesta([doc(1, "escrito_tutela"), doc(2, "fallo_a_quo")], { faltantes: ["impugnacion"] })));
+    render(<Documentos caso="c1" />);
+    const nota = await screen.findByText(/Si algún documento está mal clasificado, corrija su rol\./);
+    expect(nota.textContent).toContain("suba de nuevo la carpeta completa con ellos desde la lista de casos");
+    expect(nota.textContent).toContain("verifique el caso nuevo antes de eliminar el anterior");
+  });
+
+  it("un caso.json dañado se lee en español y ofrece volver a procesar (#94)", async () => {
+    const dañado =
+      "No se pudo leer el resultado de la lectura de este caso (caso.json está dañado o es de una versión anterior). Pulse «Procesar los documentos» para volver a leerlos; se pierden los roles que corrigió a mano.";
+    base(
+      { ok: false, estado: "error", salidas: [], resumen: {}, error: dañado, job_activo: null },
+      { "GET /api/casos/c1/resumen": () => ok({ ...resumenCaso(), estado: "error" }) },
+    );
+    render(<Documentos caso="c1" />);
+    expect((await screen.findByRole("alert")).textContent).toBe(dañado);
+    expect(screen.queryByText(/validation error|pydantic/i)).toBeNull();
+    expect(screen.getByRole("button", { name: "Procesar los documentos" })).toBeTruthy();
   });
 
   it("muestra el error de la API y permite reintentar", async () => {

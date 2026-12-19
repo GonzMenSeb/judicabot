@@ -158,3 +158,82 @@ export function esCarpetaSegunda(nombre: string): boolean {
 }
 
 export const nombreGenerico = (nombre: string) => esCarpetaPrimera(nombre) || esCarpetaSegunda(nombre) || /^C\d+/i.test(nombre);
+
+/** Los topes del servidor (rutas_casos.py y server.py): se comprueban aquí antes de subir para no fallar tarde. */
+export const MAX_ARCHIVOS = 1000;
+export const MAX_NOMBRE_CASO = 150;
+export const MAX_BYTES_NOMBRE = 255;
+
+const EXTENSIONES_LEIDAS = new Set([".pdf", ".docx", ".txt"]);
+
+const esBasura = (nombre: string) => nombre.startsWith(".") || nombre.startsWith("~$") || nombre.toLowerCase() === "thumbs.db";
+
+const extensionDe = (nombre: string) => {
+  const punto = nombre.lastIndexOf(".");
+  return punto > 0 ? nombre.slice(punto).toLowerCase() : "";
+};
+
+export interface Clasificacion {
+  /** La carpeta común que el servidor quita antes de guardar (y de la que toma el nombre por defecto), o null. */
+  raiz: string | null;
+  /** Rutas, sin la raíz, de lo que la ingesta lee (.pdf, .docx, .txt). */
+  leidos: string[];
+  /** Rutas de lo que no lee y avisa: otros formatos o sin extensión. */
+  omitidos: string[];
+  /** Carpetas de segunda instancia que la ingesta salta con todo su contenido. */
+  ignorados: string[];
+}
+
+const comparable = (ruta: string) => ruta.toLowerCase();
+const porRuta = (a: string, b: string) => (comparable(a) < comparable(b) ? -1 : comparable(a) > comparable(b) ? 1 : 0);
+
+/**
+ * Lo que el servidor haría con esta selección, para decirlo antes de subirla: es `ingest.clasificar_rutas` de la ingesta,
+ * precedida de lo que hace `crear_caso` (quitar ocultos y la carpeta raíz común). Una carpeta de segunda instancia solo se
+ * ignora al nivel de la primera carpeta «primera» (o de la raíz si no hay ninguna). Las dos implementaciones se comprueban
+ * con `backend/tests/fixtures/subida_reglas.json`.
+ */
+export function clasificarSeleccion(rutas: string[]): Clasificacion {
+  const visibles = rutas.filter((r) => !esOculta(r));
+  const raiz = raizComun(visibles);
+  const finales = (raiz === null ? visibles : visibles.map((r) => r.slice(raiz.length + 1))).map((r) => r.split("/"));
+  const ordenadas = finales.sort((a, b) => porRuta(a.join("/"), b.join("/")));
+  let nivel = Number.POSITIVE_INFINITY;
+  for (const partes of ordenadas) {
+    const i = partes.slice(0, -1).findIndex(esCarpetaPrimera);
+    if (i >= 0 && i < nivel) nivel = i;
+  }
+  if (nivel === Number.POSITIVE_INFINITY) nivel = 0;
+  const salida: Clasificacion = { raiz, leidos: [], omitidos: [], ignorados: [] };
+  for (const partes of ordenadas) {
+    const nombre = partes[partes.length - 1] ?? "";
+    if (esBasura(nombre)) continue;
+    const ruta = partes.join("/");
+    const carpeta = partes[nivel] ?? "";
+    if (partes.length > nivel + 1 && esCarpetaSegunda(carpeta) && !esCarpetaPrimera(carpeta)) {
+      const ignorada = partes.slice(0, nivel + 1).join("/");
+      if (!salida.ignorados.includes(ignorada)) salida.ignorados.push(ignorada);
+    } else if (EXTENSIONES_LEIDAS.has(extensionDe(nombre))) salida.leidos.push(ruta);
+    else salida.omitidos.push(ruta);
+  }
+  return salida;
+}
+
+const codificador = new TextEncoder();
+
+/** La primera parte de alguna ruta que pasa del límite de bytes (UTF-8, ya normalizada) que admite un nombre en el servidor. */
+export function nombreDemasiadoLargo(rutas: string[]): string | null {
+  for (const ruta of rutas) {
+    for (const parte of ruta.split("/")) {
+      if (codificador.encode(parte.normalize("NFC")).length > MAX_BYTES_NOMBRE) return parte;
+    }
+  }
+  return null;
+}
+
+/** Las carpetas de primer nivel de las que se lee algo cuando no hay una raíz común: dos o más son expedientes distintos. */
+export function carpetasLeidas(clasificacion: Clasificacion): string[] {
+  if (clasificacion.raiz !== null) return [];
+  const carpetas = new Set(clasificacion.leidos.filter((r) => r.includes("/")).map((r) => r.split("/")[0] ?? ""));
+  return [...carpetas];
+}
