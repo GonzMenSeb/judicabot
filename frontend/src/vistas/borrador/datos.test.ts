@@ -243,7 +243,7 @@ describe("humanizarAlerta", () => {
     expect(bloquea).toMatchObject({
       nivel: "mal",
       origen: "Consideraciones · V",
-      titulo: "La cita c3 (sentencia T-999 de 2019) no pasó la verificación: el pasaje citado no se pudo comprobar en la sentencia.",
+      titulo: "La cita c3 (sentencia T-999 de 2019) no pasó la verificación: no aparece.",
       linea: expect.stringContaining("«Pedir correcciones»"),
       detalle: null,
     });
@@ -256,7 +256,7 @@ describe("humanizarAlerta", () => {
       "Regla: cada cita es un fragmento literal de la ratio decidendi. Sustituya las citas rechazadas o insuficientes por otras que cumplan la regla y no acorte el fragmento para que pase.";
     const item = humanizarAlerta("consideraciones", minimo, true);
     expect(item.nivel).toBe("mal");
-    expect(item.titulo).toBe("Las consideraciones tienen 1 cita verificada y se exigen al menos 2.");
+    expect(item.titulo).toBe("Las consideraciones tienen 1 cita verificada y se exigen al menos 2. Citas que no cuentan: c2 (SU-082 de 1995, rechazada).");
     expect(item.titulo).not.toMatch(/Regla|Sustituya|no acorte/);
     expect(item.linea).toContain("«Pedir correcciones»");
     expect(item.linea).toContain("rehacer las consideraciones");

@@ -23,7 +23,7 @@ export const ETIQUETA_ETAPA: Record<NodoReglas, string> = {
   caso_concreto: "Caso concreto (sección VI)",
 };
 
-const CORTES_AL_MODELO = [/\s*Regla de oro:.*$/s, /\s*Regla:.*$/s];
+const CORTES_AL_MODELO = [/\s*Regla de las citas:.*$/s, /\s*Regla de oro:.*$/s, /\s*Regla:.*$/s];
 
 /**
  * Lo que un error bloqueante significa para quien revisa. El validador redacta sus errores como instrucciones para el
@@ -31,14 +31,21 @@ const CORTES_AL_MODELO = [/\s*Regla de oro:.*$/s, /\s*Regla:.*$/s];
  */
 export function explicarBloqueo(mensaje: string): string {
   const texto = mensaje.replace(/^BLOQUEA:\s*/, "").trim();
+  const sinInstrucciones = CORTES_AL_MODELO.reduce((t, corte) => t.replace(corte, ""), texto).trim();
   let m: RegExpExecArray | null;
   if ((m = /^Las consideraciones tienen (\d+) citas? verificadas?(?: distintas?)?; se exigen al menos (\d+)/.exec(texto))) {
     const [, tiene = "0", exige = "0"] = m;
     const n = Number(tiene);
-    return `Las consideraciones tienen ${n === 1 ? "1 cita verificada" : `${n} citas verificadas`} y se exigen al menos ${exige}.`;
+    const noCuentan = [...texto.matchAll(/^- Cita (\S+) \((.+?)\):/gm)].map((c) => `${c[1]} (${c[2]})`);
+    return (
+      `Las consideraciones tienen ${n === 1 ? "1 cita verificada" : `${n} citas verificadas`} y se exigen al menos ${exige}.` +
+      (noCuentan.length > 0 ? ` Citas que no cuentan: ${noCuentan.join(", ")}.` : "")
+    );
   }
-  if ((m = /^La cita (\S+) \((.+?)\) fue rechazada:/.exec(texto))) {
-    return `La cita ${m[1]} (${m[2]}) no pasó la verificación: el pasaje citado no se pudo comprobar en la sentencia.`;
+  if ((m = /^La cita (\S+) \((.+?)\) fue rechazada:\s*(.*)$/s.exec(sinInstrucciones))) {
+    const motivo = (m[3] ?? "").trim();
+    const propio = motivo !== "" && !motivo.startsWith("su detalle está en");
+    return `La cita ${m[1]} (${m[2]}) no pasó la verificación${propio ? `: ${motivo}` : "."}`;
   }
   if ((m = /^El marcador \[\[CITA:([^\]]+)\]\] no corresponde a ninguna cita (?:verificada|propuesta)/.exec(texto))) {
     return `El texto remite a una cita (${m[1]}) que no está entre las verificadas.`;
@@ -46,7 +53,6 @@ export function explicarBloqueo(mensaje: string): string {
   if ((m = /^El marcador \[\[CITA:([^\]]+)\]\] usa una cita rechazada \((.+?)\)/.exec(texto))) {
     return `El texto se apoya en la cita ${m[1]} (${m[2]}), que no pasó la verificación.`;
   }
-  const sinInstrucciones = CORTES_AL_MODELO.reduce((t, corte) => t.replace(corte, ""), texto).trim();
   return sinInstrucciones.replace(/un marcador de una cita verificada/, "una cita de jurisprudencia verificada");
 }
 

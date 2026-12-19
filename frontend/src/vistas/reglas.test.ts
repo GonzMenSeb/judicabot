@@ -9,18 +9,37 @@ const MINIMO =
 describe("explicarBloqueo", () => {
   it("dice lo que pasó con el mínimo de citas sin las instrucciones al modelo", () => {
     const texto = explicarBloqueo(MINIMO);
-    expect(texto).toBe("Las consideraciones tienen 1 cita verificada y se exigen al menos 2.");
+    expect(texto).toBe("Las consideraciones tienen 1 cita verificada y se exigen al menos 2. Citas que no cuentan: c2 (SU-082 de 1995, rechazada).");
     expect(texto).not.toMatch(/Regla|Sustituya|no acorte/);
   });
 
   it("quita la regla y la regla de oro que solo le sirven al modelo", () => {
     expect(
       explicarBloqueo("BLOQUEA: La cita c2 (SU-082 de 1995) fue rechazada: el pasaje no se localizó. Regla de oro: cambia la cita, nunca la tesis."),
-    ).toBe("La cita c2 (SU-082 de 1995) no pasó la verificación: el pasaje citado no se pudo comprobar en la sentencia.");
+    ).toBe("La cita c2 (SU-082 de 1995) no pasó la verificación: el pasaje no se localizó.");
     const sin = explicarBloqueo(
       "BLOQUEA: Ningún párrafo del caso concreto contiene un marcador de una cita verificada. Regla: al menos un argumento debe cerrar con [[CITA:id]]; no lo transcriba.",
     );
     expect(sin).toBe("Ningún párrafo del caso concreto contiene una cita de jurisprudencia verificada.");
+  });
+
+  it("conserva el motivo real del rechazo y quita la regla que solo le sirve al modelo", () => {
+    expect(
+      explicarBloqueo(
+        "BLOQUEA: La cita c1 (T-200 de 2022) fue rechazada: El fragmento tiene 9 palabras; se exigen al menos 25. Regla de las citas: cada cita es un pasaje literal. Regla de oro: cambia la cita, nunca la tesis.",
+      ),
+    ).toBe("La cita c1 (T-200 de 2022) no pasó la verificación: El fragmento tiene 9 palabras; se exigen al menos 25.");
+    expect(
+      explicarBloqueo("BLOQUEA: La cita c1 (T-200 de 2022) fue rechazada: es un pasaje de un salvamento de voto, no de la mayoría. Regla de oro: cambia la cita, nunca la tesis."),
+    ).toBe("La cita c1 (T-200 de 2022) no pasó la verificación: es un pasaje de un salvamento de voto, no de la mayoría.");
+  });
+
+  it("si el detalle de la cita está en otro error no lo repite ni inventa un motivo", () => {
+    expect(
+      explicarBloqueo(
+        "BLOQUEA: La cita c2 (SU-082 de 1995) fue rechazada: su detalle está en la lista de citas que no cuentan del error del mínimo de citas verificadas. Regla de oro: cambia la cita, nunca la tesis.",
+      ),
+    ).toBe("La cita c2 (SU-082 de 1995) no pasó la verificación.");
   });
 
   it("traduce los marcadores de cita a lenguaje del despacho", () => {
