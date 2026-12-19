@@ -423,11 +423,11 @@ export function Otras({ f, cambiar, err }: PropsSeccion) {
         </div>
       )}
       <div class="dec-fila-2 dec-hijo">
-        <Campo id="dec-desvincular" etiqueta="Desvincular">
-          <textarea id="dec-desvincular" rows={2} placeholder="Una entidad por línea" value={f.desvincular} onInput={(e) => cambiar((x) => ({ ...x, desvincular: e.currentTarget.value }))} />
+        <Campo id="dec-desvincular" etiqueta="Desvincular" ayuda="Con artículo: «la ADRES», «el Ministerio X».">
+          <textarea id="dec-desvincular" aria-describedby="dec-desvincular-ayuda" rows={2} placeholder="Una entidad por línea" value={f.desvincular} onInput={(e) => cambiar((x) => ({ ...x, desvincular: e.currentTarget.value }))} />
         </Campo>
-        <Campo id="dec-prevenir" etiqueta="Prevenir">
-          <textarea id="dec-prevenir" rows={2} placeholder="Un destinatario por línea" value={f.prevenir} onInput={(e) => cambiar((x) => ({ ...x, prevenir: e.currentTarget.value }))} />
+        <Campo id="dec-prevenir" etiqueta="Prevenir" ayuda="Con artículo: «el BANCO X», «la EPS Y».">
+          <textarea id="dec-prevenir" aria-describedby="dec-prevenir-ayuda" rows={2} placeholder="Un destinatario por línea" value={f.prevenir} onInput={(e) => cambiar((x) => ({ ...x, prevenir: e.currentTarget.value }))} />
         </Campo>
       </div>
       <div class="dec-hijo">

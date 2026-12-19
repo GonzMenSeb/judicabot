@@ -224,6 +224,31 @@ def _faltas_en(ruta: Path) -> list[str]:
     return list(dict.fromkeys(m for texto in textos for m in _FALTA.findall(texto)))
 
 
+DOCUMENTOS_DE_TRABAJO = frozenset({"informe_verificacion.docx", "previo.docx", "requerimiento.docx"})
+
+
+def pendientes_por_documento(caso_dir: Path) -> tuple[dict[str, list[str]], list[str]]:
+    """Los marcadores ``⟦FALTA: …⟧`` de cada .docx generado y los que no se pudieron abrir.
+
+    El informe cita los marcadores de los demás documentos, y el borrador previo y el requerimiento no se firman ni se envían:
+    ninguno de los tres cuenta como un documento con datos sin completar.
+    """
+    pendientes: dict[str, list[str]] = {}
+    sin_revisar: list[str] = []
+    for rel in salidas.listar(caso_dir):
+        if not rel.endswith(".docx") or (rel.startswith("trabajo/") and rel.rpartition("/")[2] in DOCUMENTOS_DE_TRABAJO):
+            continue
+        try:
+            marcas = _faltas_en(salidas.resolver(caso_dir, rel))
+        except Exception:
+            log.warning("No se pudo buscar marcadores en %s de %s", rel, Path(caso_dir).name, exc_info=True)
+            sin_revisar.append(rel)
+            continue
+        if marcas:
+            pendientes[rel] = marcas
+    return pendientes, sin_revisar
+
+
 def _pendientes_fijos(decision: Decision, ing: Ingesta, hay_acta: bool, fecha_fallo: str, hoy: date | None = None) -> list[str]:
     pendientes = []
     if not decision.fecha_fallo:

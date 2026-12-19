@@ -546,6 +546,65 @@ def test_arbol_de_salidas_oculta_las_vistas_y_sus_temporales(cliente, caso, con_
         assert not any(".vista.json" in n for n in z.namelist())
 
 
+def _docx(ruta: Path, cuerpo: str = "", *, tabla: str = "", encabezado: str = "", pie: str = "") -> None:
+    from docx import Document
+
+    doc = Document()
+    doc.add_paragraph(cuerpo)
+    if tabla:
+        doc.add_table(rows=1, cols=1).cell(0, 0).text = tabla
+    doc.sections[0].header.paragraphs[0].text = encabezado
+    doc.sections[0].footer.paragraphs[0].text = pie
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    doc.save(str(ruta))
+
+
+def test_salidas_dice_que_documentos_traen_datos_por_completar(cliente, caso, con_salidas):
+    # ``con_salidas`` ya trae dos .docx que no son documentos (un texto y un enlace fuera de la carpeta): no se pueden abrir.
+    sal = con_salidas / "salidas"
+    _docx(sal / "02SegundaInstancia/C01Principal/002AutoAsume.docx", "Fecha: ⟦FALTA: fecha⟧ y ⟦FALTA: fecha de reparto⟧ y otra vez ⟦FALTA: fecha⟧", tabla="Parte ⟦FALTA: accionada⟧")
+    _docx(sal / "02SegundaInstancia/C01Principal/003Fallo.docx", "Texto completo.")
+    _docx(sal / "borradores_correo/NotificacionFalloPartes.docx", "Cordial saludo", encabezado="Para: ⟦FALTA: destinatarios⟧", pie="⟦FALTA: pie⟧")
+    for propio_del_trabajo in ("informe_verificacion", "previo", "requerimiento"):
+        _docx(sal / f"trabajo/{propio_del_trabajo}.docx", "002Auto.docx: ⟦FALTA: fecha⟧")
+    _docx(sal / "trabajo/declaracion_ia.docx", "⟦FALTA: constancia⟧")
+    r = cliente.get(f"/api/casos/{caso}/salidas")
+    assert r.status_code == 200
+    cuerpo = r.json()
+    assert cuerpo["pendientes"] == {
+        "02SegundaInstancia/C01Principal/002AutoAsume.docx": ["⟦FALTA: fecha⟧", "⟦FALTA: fecha de reparto⟧", "⟦FALTA: accionada⟧"],
+        "borradores_correo/NotificacionFalloPartes.docx": ["⟦FALTA: destinatarios⟧", "⟦FALTA: pie⟧"],
+        "trabajo/declaracion_ia.docx": ["⟦FALTA: constancia⟧"],
+    }
+    assert "02SegundaInstancia/C01Principal/003Fallo.docx" in cuerpo["archivos"]
+    assert "02SegundaInstancia/C01Principal/003Fallo.docx" not in cuerpo["pendientes"]
+    assert cuerpo["sin_revisar"] == ["enlace.docx", "fallo.docx"]
+
+
+def test_salidas_sin_documentos_con_pendientes_o_sin_archivos_responde_vacio(cliente, caso):
+    assert cliente.get(f"/api/casos/{caso}/salidas").json() == {"archivos": [], "pendientes": {}, "sin_revisar": []}
+
+
+def test_salidas_no_da_por_limpio_un_docx_que_no_se_puede_abrir(cliente, caso, con_salidas, tmp_path):
+    sal = con_salidas / "salidas"
+    _docx(sal / "oficio.docx", "Completo.")
+    (sal / "danado.docx").write_bytes(b"esto no es un docx")
+    cuerpo = cliente.get(f"/api/casos/{caso}/salidas").json()
+    assert cuerpo["pendientes"] == {}
+    assert "danado.docx" in cuerpo["sin_revisar"]
+    assert "oficio.docx" not in cuerpo["sin_revisar"]
+    assert "oficio.docx" in cuerpo["archivos"]
+
+
+def test_salidas_no_abre_un_enlace_que_sale_de_la_carpeta(cliente, caso, con_salidas, tmp_path):
+    fuera = tmp_path / "ajeno.docx"
+    _docx(fuera, "⟦FALTA: secreto⟧")
+    (con_salidas / "salidas" / "enlace_a_ajeno.docx").symlink_to(fuera)
+    cuerpo = cliente.get(f"/api/casos/{caso}/salidas").json()
+    assert "secreto" not in str(cuerpo["pendientes"])
+    assert "enlace_a_ajeno.docx" in cuerpo["sin_revisar"]
+
+
 def test_zip_con_rutas_relativas(cliente, caso, con_salidas):
     destino = con_salidas / "salidas" / "trabajo" / "previo.docx"
     destino.parent.mkdir(parents=True, exist_ok=True)

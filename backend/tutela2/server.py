@@ -32,6 +32,7 @@ from tutela2 import acceso, agregar, almacenamiento, hosts
 from tutela2 import config as cfgmod
 from tutela2 import fallos, festivos, termino, validacion
 from tutela2.config import Config
+from tutela2.esquemas import SalidasRespuesta
 from tutela2.estaticos import SIN_GZIP, CabecerasEstaticas
 from tutela2 import jev
 from tutela2.jev import clave_valida
@@ -753,9 +754,13 @@ def revisar(caso_id: str, body: RevisionBody) -> dict[str, Any]:
     return resultado
 
 
-@app.get("/api/casos/{caso_id}/salidas")
-def listar_salidas(caso_id: str) -> dict[str, list[str]]:
-    return {"archivos": _salidas().listar(_dir_caso(caso_id))}
+@app.get("/api/casos/{caso_id}/salidas", response_model=SalidasRespuesta)
+def listar_salidas(caso_id: str) -> dict[str, Any]:
+    from tutela2 import expediente
+
+    caso_dir = _dir_caso(caso_id)
+    pendientes, sin_revisar = expediente.pendientes_por_documento(caso_dir)
+    return {"archivos": _salidas().listar(caso_dir), "pendientes": pendientes, "sin_revisar": sin_revisar}
 
 
 @app.get("/api/casos/{caso_id}/salidas/{archivo:path}")
