@@ -155,7 +155,7 @@ def _depurar(bruto: Any, origen: str) -> Preferencias:
 
 def leer(archivo: Path) -> Preferencias:
     try:
-        bruto = json.loads(archivo.read_text(encoding="utf-8"))
+        bruto = json.loads(archivo.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         return Preferencias()
     return _depurar(bruto, archivo.name)

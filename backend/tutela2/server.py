@@ -7,6 +7,7 @@ import logging
 import os
 import re
 import shutil
+import sqlite3
 import sys
 import threading
 import unicodedata
@@ -19,6 +20,7 @@ from typing import Any, AsyncIterator, Callable, Literal, NoReturn
 import uvicorn
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.exception_handlers import http_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
@@ -34,6 +36,7 @@ from tutela2.esquemas import SalidasRespuesta
 from tutela2.estaticos import SIN_GZIP, CabecerasEstaticas
 from tutela2 import jev
 from tutela2.jev import clave_valida
+from tutela2.models import limpiar_control
 from tutela2.preferencias import Preferencias
 
 log = logging.getLogger("tutela2.server")
@@ -115,6 +118,9 @@ class RevisionBody(BaseModel):
 
 class DescartarCorreccionBody(BaseModel):
     punto: str = Field(min_length=1, max_length=128)
+
+
+MAX_CLAVE = 1024
 
 
 class ApiKeyBody(BaseModel):
@@ -457,7 +463,7 @@ def estado_servidor() -> dict[str, Any]:
 def elegir_modelo(body: ModeloBody) -> dict[str, str]:
     permitidos = cfgmod.modelos_permitidos()
     if body.modelo not in permitidos:
-        raise HTTPException(422, f"Modelo no permitido: {body.modelo}. Modelos permitidos: {', '.join(permitidos) or 'ninguno'}.")
+        raise HTTPException(422, f"Modelo no permitido: {body.modelo[:80]}. Modelos permitidos: {', '.join(permitidos) or 'ninguno'}.")
     from tutela2 import preferencias
 
     preferencias.actualizar(_preferencias(), preferencias.Preferencias(modelo=body.modelo))
@@ -467,11 +473,17 @@ def elegir_modelo(body: ModeloBody) -> dict[str, str]:
 PREFIJO_CLAVE_ANTHROPIC = "sk-ant-"
 
 
+def _clave_larga(proveedor: str) -> str:
+    return f"La clave de {proveedor} es demasiado larga (admite hasta {MAX_CLAVE} caracteres): copie solo la clave, sin el resto del texto."
+
+
 @app.post("/api/api-key")
 def guardar_api_key(body: ApiKeyBody) -> dict[str, bool]:
     key = body.key.strip()
     if not key:
         raise HTTPException(422, "La clave de Anthropic no puede estar vacía.")
+    if len(key) > MAX_CLAVE:
+        raise HTTPException(422, _clave_larga("Anthropic"))
     if not clave_valida(key):
         raise HTTPException(422, "La clave de Anthropic solo admite caracteres ASCII visibles, sin espacios ni saltos de línea.")
     if not key.startswith(PREFIJO_CLAVE_ANTHROPIC) and not os.environ.get("ANTHROPIC_BASE_URL", "").strip():
@@ -487,6 +499,8 @@ def guardar_gemini_key(body: ApiKeyBody) -> dict[str, bool]:
     key = body.key.strip()
     if not key:
         raise HTTPException(422, "La clave de Gemini no puede estar vacía.")
+    if len(key) > MAX_CLAVE:
+        raise HTTPException(422, _clave_larga("Gemini"))
     if not clave_valida(key):
         raise HTTPException(422, "La clave de Gemini solo admite caracteres ASCII visibles, sin espacios ni saltos de línea.")
     os.environ["GEMINI_API_KEY"] = key
@@ -498,6 +512,8 @@ def guardar_jev_key(body: ApiKeyBody) -> dict[str, bool]:
     key = body.key.strip()
     if not key:
         raise HTTPException(422, "La clave de Jev no puede estar vacía.")
+    if len(key) > MAX_CLAVE:
+        raise HTTPException(422, _clave_larga("Jev"))
     if not clave_valida(key):
         raise HTTPException(422, "La clave de Jev solo admite caracteres ASCII visibles, sin espacios ni saltos de línea.")
     os.environ["JEV_API_KEY"] = key
@@ -513,7 +529,7 @@ def leer_config(caso_id: str) -> dict[str, Any]:
 def escribir_config(caso_id: str, body: dict[str, Any]) -> dict[str, Any]:
     caso_dir = _dir_caso(caso_id)
     try:
-        cfg = Config.model_validate(body)
+        cfg = Config.model_validate(limpiar_control(body))
     except ValidationError as exc:
         raise HTTPException(422, _errores_config(exc)) from exc
     cfgmod.guardar(caso_dir, cfg)
@@ -830,6 +846,30 @@ async def error_de_disco(request: Request, exc: OSError) -> Response:
         raise exc
     log.error("%s %s: %s", request.method, request.url.path, almacenamiento.describir(exc))
     return JSONResponse({"detail": almacenamiento.describir(exc)}, status_code=codigo)
+
+
+@app.exception_handler(sqlite3.DatabaseError)
+async def error_del_historial(request: Request, exc: sqlite3.DatabaseError) -> Response:
+    traducido = almacenamiento.traducir(exc)
+    if traducido is None:
+        raise exc
+    codigo, mensaje = traducido
+    log.error("%s %s: %s (%s)", request.method, request.url.path, mensaje, exc)
+    return JSONResponse({"detail": mensaje}, status_code=codigo)
+
+
+def _a_salvo(texto: object) -> str:
+    return str(texto).encode("utf-8", "replace").decode("utf-8")
+
+
+@app.exception_handler(RequestValidationError)
+async def cuerpo_invalido(request: Request, exc: RequestValidationError) -> Response:
+    """El 422 de siempre sin repetir lo recibido (``input``, ``ctx``): un ``NaN`` o un sustituto Unicode suelto no se pueden devolver."""
+    errores = [
+        {"type": _a_salvo(e["type"]), "loc": [p if isinstance(p, int) else _a_salvo(p) for p in e["loc"]], "msg": _a_salvo(e["msg"])}
+        for e in exc.errors()
+    ]
+    return JSONResponse({"detail": errores}, status_code=422)
 
 
 _ERRORES_DE_FORMULARIO = (

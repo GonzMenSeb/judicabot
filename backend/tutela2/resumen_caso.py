@@ -359,7 +359,7 @@ def es_nombre_de_caso(nombre: str) -> bool:
 
 def nombres_de_casos(raiz: Path) -> list[str]:
     with os.scandir(raiz) as entradas:
-        return sorted(e.name for e in entradas if es_nombre_de_caso(e.name) and e.is_dir())
+        return sorted(e.name for e in entradas if es_nombre_de_caso(e.name) and e.is_dir(follow_symlinks=False))
 
 
 def calentar(raiz: Path) -> None:

@@ -309,15 +309,8 @@ def _leer_estado(g: Any, hilo: dict, cfg: Config, caso_dir: Path, regenerar_prev
     return respuesta
 
 
-HILO_DANADO = (
-    "El historial de redacción de este caso (hilo.sqlite) está dañado y no se puede leer. Para recuperar el caso hay "
-    "que volver a procesar los documentos, lo que descarta el borrador, la decisión y el fallo generados."
-)
-
-
-def _hilo_ilegible(e: Exception) -> bool:
-    """Archivo que no es una base o está corrupta; «database is locked» y «no such table» son transitorios o de esquema."""
-    return isinstance(e, sqlite3.DatabaseError) and not isinstance(e, sqlite3.OperationalError)
+HILO_DANADO = almacenamiento.HILO_DANADO
+_hilo_ilegible = almacenamiento.hilo_ilegible
 
 
 def _fallo(caso_dir: Path, e: Exception) -> dict:

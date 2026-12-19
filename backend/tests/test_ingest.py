@@ -591,6 +591,9 @@ def test_ocr_desactivado_no_lo_invoca(tmp_path, monkeypatch):
 
 
 class _PaginaFalsa:
+    def get_size(self):
+        return (612, 792)
+
     def render(self, scale):
         return self
 
@@ -1675,6 +1678,9 @@ class OcrFalso:
 class _PaginaDe:
     def __init__(self, ocr: OcrFalso, nombre: str, n: int) -> None:
         self.ocr, self.nombre, self.n = ocr, nombre, n
+
+    def get_size(self):
+        return (612, 792)
 
     def render(self, scale):
         with self.ocr.candado:
