@@ -15,6 +15,7 @@ import json
 import logging
 import re
 import threading
+import time
 import uuid
 import zipfile
 from collections.abc import Callable, Mapping
@@ -25,7 +26,7 @@ from types import MappingProxyType
 from typing import Literal, NamedTuple
 from urllib.parse import urlencode
 
-from fastapi import WebSocket
+from fastapi import WebSocket, WebSocketDisconnect
 
 from tutela2.citas import BASE_RELATORIA
 
@@ -34,6 +35,8 @@ log = logging.getLogger("tutela2.extension")
 ESPERA_S = 120.0
 ESPERA_VIGENCIA_S = 75.0
 ESPERA_HOLA_S = 10.0
+ESPERA_RECONEXION_S = 35.0
+ESPERA_PAGINA_S = 65.0
 CIERRE_SIN_RESPUESTA = 4408
 
 URL_VIGENCIA = "https://vigenciaspublicas.ramajudicial.gov.co/Certificados.aspx"
@@ -60,6 +63,27 @@ NO_CONECTADA = Entrega("no_conectada", None, "la extensión de judicabot no esta
 DESACTUALIZADA = Entrega("no_conectada", None, "la extensión de judicabot conectada está desactualizada")
 VENCIDA = Entrega("sin_respuesta", None, "la extensión no respondió a tiempo")
 DESCONECTADA = Entrega("sin_respuesta", None, "la extensión se desconectó")
+ERROR_RED = "el navegador no pudo descargar la página; revise el acceso al sitio, la conexión, la VPN o los filtros de red"
+ERRORES_NAVEGADOR = {
+    "permiso": "falta el permiso de Chrome para leer la relatoría; revise el acceso al sitio en los detalles de la extensión",
+    "tiempo": "la consulta tardó más de 60 segundos",
+    "red": ERROR_RED,
+}
+_ERRORES_LEGADOS = {
+    "failed to fetch": "red",
+    "load failed": "red",
+    "networkerror when attempting to fetch resource.": "red",
+    "signal timed out": "tiempo",
+    "the operation timed out": "tiempo",
+}
+_DETALLES_LOCALES = {
+    "URL fuera de la relatoría",
+    "pedido fuera de los servicios permitidos",
+    "formulario no permitido",
+    "redirección fuera de la relatoría",
+    "redirección no permitida",
+    "respuesta demasiado grande",
+}
 
 
 class ExtensionNoConectada(RuntimeError):
@@ -81,6 +105,10 @@ def _version(texto: str) -> Version:
 
 def _texto_version(version: Version) -> str:
     return ".".join(map(str, version[:3] if version[3] == 0 else version)) if any(version) else "desconocida"
+
+
+def admite_latido(version: str) -> bool:
+    return _version(version) >= (1, 2, 0, 0)
 
 
 @dataclass(frozen=True, eq=False)
@@ -194,7 +222,7 @@ class _Conexion:
         try:
             meta = json.loads(cabecera)
             id_, codigo, detalle = meta["id"], meta["codigo"], meta.get("detalle") or ""
-            tipo = meta.get("tipo")
+            tipo, causa = meta.get("tipo"), meta.get("causa")
             with _candado:
                 futuro = self.pendientes.pop(id_, None)
         except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
@@ -203,22 +231,29 @@ class _Conexion:
         if futuro is None:
             log.info("Se descartó la entrega tardía %s de la extensión", id_)
         elif not futuro.done():
-            futuro.set_result(_entrega(codigo, cuerpo, str(detalle), tipo))
+            futuro.set_result(_entrega(codigo, cuerpo, str(detalle), tipo, causa))
 
 
 _conexiones: list[_Conexion] = []
 _avisos: list[Callable[[], None]] = []
-_candado = threading.Lock()
+_candado = threading.Condition()
+_ultima_desconexion_relatoria: float | None = None
 
 
-def _entrega(codigo: object, cuerpo: bytes, detalle: str, tipo: object = None) -> Entrega:
+def _entrega(codigo: object, cuerpo: bytes, detalle: str, tipo: object = None, causa: object = None) -> Entrega:
     numero = codigo if isinstance(codigo, int) and not isinstance(codigo, bool) else None
     contenido = tipo.strip()[:MAX_TIPO] if isinstance(tipo, str) else None
-    if codigo == 200:
+    if numero == 200:
         return Entrega("ok", cuerpo, "", 200, contenido)
-    if codigo is None:
-        return Entrega("sin_respuesta", None, detalle or "la extensión no pudo descargar la página")
-    return Entrega("rechazo", None, f"HTTP {codigo}", numero, contenido)
+    if numero is None:
+        if isinstance(causa, str) and causa in ERRORES_NAVEGADOR:
+            detalle = ERRORES_NAVEGADOR[causa]
+        elif (motivo := _ERRORES_LEGADOS.get(detalle.strip().lower())) is not None:
+            detalle = ERRORES_NAVEGADOR[motivo]
+        elif detalle not in _DETALLES_LOCALES:
+            detalle = ERROR_RED
+        return Entrega("sin_respuesta", None, detalle)
+    return Entrega("rechazo", None, f"HTTP {numero}", numero, contenido)
 
 
 def conectada() -> bool:
@@ -258,6 +293,7 @@ async def atender(socket: WebSocket, version: str) -> None:
     conexion = _Conexion(socket, asyncio.get_running_loop(), _version(version))
     with _candado:
         _conexiones.append(conexion)
+        _candado.notify_all()
         avisos = list(_avisos) if conexion.sirve(SERVICIOS["vigencia"]) else []
     etiqueta = _texto_version(conexion.version)
     log.info("Extensión de judicabot conectada (versión %s)", etiqueta)
@@ -270,16 +306,33 @@ async def atender(socket: WebSocket, version: str) -> None:
                 break
             if mensaje.get("bytes") is not None:
                 conexion.recibir(mensaje["bytes"])
+            elif admite_latido(version) and (texto := mensaje.get("text")) is not None and len(texto) <= 100:
+                try:
+                    metadata = json.loads(texto)
+                except ValueError:
+                    continue
+                if isinstance(metadata, dict) and metadata.get("tipo") == "latido":
+                    await conexion.enviar({"tipo": "latido"})
+    except (WebSocketDisconnect, OSError, RuntimeError):
+        pass
     finally:
-        with _candado:
-            if conexion in _conexiones:
-                _conexiones.remove(conexion)
-            pendientes = list(conexion.pendientes.values())
-            conexion.pendientes.clear()
-        for futuro in pendientes:
-            if not futuro.done():
-                futuro.set_result(DESCONECTADA)
+        _desconectar(conexion)
         log.info("Extensión de judicabot desconectada (versión %s)", etiqueta)
+
+
+def _desconectar(conexion: _Conexion) -> None:
+    global _ultima_desconexion_relatoria
+    with _candado:
+        if conexion in _conexiones:
+            _conexiones.remove(conexion)
+            if conexion.sirve(SERVICIOS["relatoria"]) and not any(c.sirve(SERVICIOS["relatoria"]) for c in _conexiones):
+                _ultima_desconexion_relatoria = time.monotonic()
+            _candado.notify_all()
+        pendientes = list(conexion.pendientes.values())
+        conexion.pendientes.clear()
+    for futuro in pendientes:
+        if not futuro.done():
+            futuro.set_result(DESCONECTADA)
 
 
 def _sin_conexion(servicio: Servicio) -> RuntimeError:
@@ -307,22 +360,38 @@ def pedir(
     cumplen) y elige la extensión conectada más reciente que hace ese servicio. Sin ninguna conectada
     lanza ExtensionNoConectada; si las conectadas son anteriores a la versión mínima, ExtensionDesactualizada.
     En ambos casos no se envía nada. Si la extensión no entrega a tiempo se cierra su conexión (4408) y se
-    lanza TimeoutError. La relatoría repite el pedido en otra extensión si la elegida se cae; la vigencia
+    lanza TimeoutError. La relatoría puede probar otros navegadores o esperar brevemente una reconexión; la vigencia
     nunca lo repite, para no consultar dos veces seguidas a la Rama Judicial.
     """
     destino = _validar(servicio, url, metodo, formulario)
     mensaje = _mensaje(destino, url, metodo, formulario)
-    with _candado:
-        aptas = sum(c.sirve(destino) for c in _conexiones)
-    if not aptas:
-        raise _sin_conexion(destino)
+    limite = time.monotonic() + espera_s
+    plazo_pedido = min(espera_s, ESPERA_PAGINA_S) if destino.reintentar else espera_s
+    probadas: set[_Conexion] = set()
     entrega: Entrega | None = None
-    for _ in range(aptas if destino.reintentar else 1):
-        siguiente = _pedir_a_la_ultima(destino, mensaje, espera_s)
-        if siguiente is None:
+    limite_reconexion = None
+    while True:
+        with _candado:
+            aptas = [c for c in reversed(_conexiones) if c.sirve(destino)]
+            conexion = next((c for c in aptas if c not in probadas), None)
+            if conexion is None and not aptas and destino.reintentar and _ultima_desconexion_relatoria is not None:
+                if limite_reconexion is None:
+                    limite_reconexion = _ultima_desconexion_relatoria + ESPERA_RECONEXION_S
+                restante = min(limite, limite_reconexion) - time.monotonic()
+                if restante > 0:
+                    _candado.wait(restante)
+                    continue
+        restante = limite - time.monotonic()
+        if conexion is None or restante <= 0:
             break
-        entrega = siguiente
-        if entrega is not DESCONECTADA and entrega is not VENCIDA:
+        plazo_completo = (not probadas and limite_reconexion is None) or restante >= plazo_pedido
+        probadas.add(conexion)
+        siguiente = _pedir_a(conexion, destino, mensaje, min(restante, plazo_pedido), cerrar_al_vencer=plazo_completo)
+        if siguiente.estado == "ok":
+            return siguiente
+        if entrega is None or entrega is DESCONECTADA or entrega is VENCIDA or siguiente.estado == "rechazo":
+            entrega = siguiente
+        if not destino.reintentar:
             break
     if entrega is None:
         raise _sin_conexion(destino)
@@ -343,30 +412,47 @@ def pedir_pagina(url: str, espera_s: float = ESPERA_S) -> Entrega:
         return VENCIDA
 
 
-def _pedir_a_la_ultima(servicio: Servicio, mensaje: dict, espera_s: float) -> Entrega | None:
+async def _enviar_pedido(conexion: _Conexion, mensaje: dict) -> None:
+    try:
+        await conexion.enviar(mensaje)
+    except (WebSocketDisconnect, OSError, RuntimeError):
+        _desconectar(conexion)
+
+
+def _pedir_a(conexion: _Conexion, servicio: Servicio, mensaje: dict, espera_s: float, *, cerrar_al_vencer: bool) -> Entrega:
     id_ = uuid.uuid4().hex
     futuro: concurrent.futures.Future[Entrega] = concurrent.futures.Future()
     with _candado:
-        conexion = next((c for c in reversed(_conexiones) if c.sirve(servicio)), None)
-        if conexion is None:
-            return None
+        if conexion not in _conexiones:
+            return DESCONECTADA
         conexion.pendientes[id_] = futuro
-    asyncio.run_coroutine_threadsafe(conexion.enviar({**mensaje, "id": id_}), conexion.bucle)
+    coro = _enviar_pedido(conexion, {**mensaje, "id": id_})
+    try:
+        asyncio.run_coroutine_threadsafe(coro, conexion.bucle)
+    except RuntimeError:
+        coro.close()
+        _desconectar(conexion)
+        return DESCONECTADA
     try:
         return futuro.result(timeout=espera_s)
     except concurrent.futures.TimeoutError:
         with _candado:
             vencido = conexion.pendientes.pop(id_, None) is not None
-            if vencido and conexion in _conexiones:
-                _conexiones.remove(conexion)
     if not vencido:
         return futuro.result()
+    if not cerrar_al_vencer:
+        return VENCIDA
+    _desconectar(conexion)
     log.warning(
         "La extensión no respondió a tiempo el pedido de %s (%s); se cierra su conexión",
         mensaje["url"],
         servicio.nombre,
     )
-    asyncio.run_coroutine_threadsafe(conexion.cerrar(CIERRE_SIN_RESPUESTA), conexion.bucle)
+    cierre = conexion.cerrar(CIERRE_SIN_RESPUESTA)
+    try:
+        asyncio.run_coroutine_threadsafe(cierre, conexion.bucle)
+    except RuntimeError:
+        cierre.close()
     return VENCIDA
 
 
