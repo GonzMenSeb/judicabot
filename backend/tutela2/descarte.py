@@ -131,7 +131,7 @@ def respaldar(caso_dir: Path) -> str:
     try:
         if not caso_dir.is_dir():
             raise FileNotFoundError(f"No existe la carpeta del caso: {caso_dir}")
-        destino.mkdir(exist_ok=True)
+        papelera.preparar(raiz)
         shutil.copytree(caso_dir, provisional, symlinks=True)
         provisional.rename(destino / entrada)
     except Exception as e:

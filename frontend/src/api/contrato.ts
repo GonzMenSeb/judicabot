@@ -107,6 +107,18 @@ export interface CrearCasoRespuesta {
   n_insumos: number;
 }
 
+/**
+ * POST /api/casos/{id}/insumos: `agregados` se guardaron, `repetidos` ya estaban con el mismo contenido, `n_insumos` son los
+ * archivos del caso ahora y `sin_leer` los que la lectura guardada no incluye. Agregar no lee ni llama a ningún modelo.
+ */
+export interface InsumosAgregados {
+  id: string;
+  agregados: number;
+  repetidos: number;
+  n_insumos: number;
+  sin_leer: number;
+}
+
 export interface ArchivoPrevio {
   ruta: string;
   tam: number;
@@ -411,6 +423,8 @@ export interface RunCuerpo {
   confirmar_sin_texto?: string[];
   /** Confirma que nuevo/iniciar descarten el trabajo ya generado; el servidor guarda antes una copia en la papelera. */
   descartar?: boolean;
+  /** Con nuevo, tras agregar documentos: Jev solo se consulta por los archivos agregados; su opinión sobre los demás se conserva. */
+  solo_agregados?: boolean;
 }
 
 /** `detail` del 409 de POST /run cuando nuevo/iniciar descartarían trabajo y falta `descartar`. */

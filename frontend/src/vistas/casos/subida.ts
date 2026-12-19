@@ -78,6 +78,12 @@ export function cuerpoCaso(archivos: ArchivoSeleccionado[], nombre: string): For
   return datos;
 }
 
+export function cuerpoInsumos(archivos: ArchivoSeleccionado[]): FormData {
+  const datos = new FormData();
+  for (const { archivo, ruta } of archivos) datos.append("files", archivo, ruta);
+  return datos;
+}
+
 function textosDe(detalle: unknown): string[] {
   if (typeof detalle === "string") return textoDelServidor(detalle) ? [detalle] : [];
   if (Array.isArray(detalle)) return detalle.flatMap(textosDe);

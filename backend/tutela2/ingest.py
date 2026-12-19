@@ -38,7 +38,7 @@ from . import almacenamiento, contexto_documentos, eventos
 from .config import VARIABLE_CACHE, Config
 from .contexto_documentos import AVISO_REVISAR
 from .jev import JevClient, cliente_jev
-from .jev_roles import aplicar, segunda_opinion
+from .jev_roles import OpinionRol, aplicar, segunda_opinion
 from .letras import letras_a_entero, letras_a_numero
 from .models import Doc, Fechas, Ingesta, Metadatos, Pagina, Rol
 from .radicado import Juzgado, juzgado_de_radicado, nombre_juzgado
@@ -1667,23 +1667,59 @@ def reaplicar(ing: Ingesta, roles: dict[str, Rol]) -> Ingesta:
     return nueva
 
 
+def _opiniones_conservadas(docs: list[Doc], previa: Ingesta | None) -> dict[str, OpinionRol]:
+    """La opinión de Jev que una lectura anterior ya obtuvo de cada archivo que no cambió (mismo contenido y nombre), por ``doc_id``.
+
+    Jev solo ve el nombre y el encabezado del archivo, así que su opinión no depende de qué otros archivos tiene el caso.
+    """
+    if previa is None:
+        return {}
+    anteriores = {(d.sha256, d.nombre): d for d in previa.documentos if d.jev_rol and d.jev_confianza is not None}
+    return {
+        d.doc_id: OpinionRol(
+            doc_id=d.doc_id,
+            rol=anterior.jev_rol,
+            confianza=anterior.jev_confianza,
+            probabilidades=dict(anterior.jev_probabilidades),
+            llamada={},
+        )
+        for d in docs
+        if (anterior := anteriores.get((d.sha256, d.nombre))) is not None
+    }
+
+
 def _segunda_opinion_jev(
-    docs: list[Doc], cfg: Config, jev: JevClient | None
+    docs: list[Doc], cfg: Config, jev: JevClient | None, previa: Ingesta | None = None
 ) -> tuple[list[str], list[dict]]:
     if cfg.jev.modo == "apagado":
         return [], []
     cliente = jev if jev is not None else cliente_jev(cfg)
-    if cliente is None:
+    conservadas = _opiniones_conservadas(docs, previa)
+    if cliente is None and not conservadas:
         return [], []
     llamadas: list[dict] = []
-    opiniones, alertas = segunda_opinion(docs, cliente, cfg, llamadas=llamadas)
+    nuevas: dict[str, OpinionRol] = {}
+    alertas: list[str] = []
+    pendientes = [d for d in docs if d.doc_id not in conservadas]
+    if conservadas:
+        eventos.emitir(
+            "ingesta",
+            "verifica",
+            f"Se conserva la opinión de Jev sobre {len(conservadas)} de {len(docs)} documentos ya leídos; solo se consulta por los {len(pendientes)} restantes.",
+            {"jev": "conservada", "conservadas": len(conservadas), "por_consultar": len(pendientes)},
+        )
+    if cliente is not None and pendientes:
+        consultadas, alertas = segunda_opinion(pendientes, cliente, cfg, llamadas=llamadas)
+        nuevas = {o.doc_id: o for o in consultadas}
+    opiniones = [o for d in docs if (o := conservadas.get(d.doc_id) or nuevas.get(d.doc_id)) is not None]
     ajenos = None
     if opiniones and cfg.jev.modo == "relleno":
         ajenos, _, _ = _pertenencia(docs, _prefijo_caso(docs))
     return alertas + aplicar(docs, opiniones, cfg, ajenos=ajenos), llamadas
 
 
-def ingerir(caso_dir: Path, cfg: Config, jev: JevClient | None = None) -> Ingesta:
+def ingerir(caso_dir: Path, cfg: Config, jev: JevClient | None = None, previa: Ingesta | None = None) -> Ingesta:
+    """Lee ``insumos/``. Con ``previa`` (la lectura guardada) Jev solo se consulta por los archivos que no estaban en ella."""
     base = Path(caso_dir) / "insumos"
     if not base.is_dir():
         return Ingesta(
@@ -1752,7 +1788,7 @@ def ingerir(caso_dir: Path, cfg: Config, jev: JevClient | None = None) -> Ingest
         d.rol, d.evidencia = clasificar(d)
     prefijo = _prefijo_caso(docs)
     resolver_caso(docs, prefijo, _fecha_fallo)
-    alertas_jev, llamadas_jev = _segunda_opinion_jev(docs, cfg, jev)
+    alertas_jev, llamadas_jev = _segunda_opinion_jev(docs, cfg, jev, previa)
     alertas_lectura += alertas_jev
     if cfg.jev.modo != "apagado":
         con_opinion = sum(1 for d in docs if d.jev_rol)

@@ -97,6 +97,18 @@ class CasoCreado(BaseModel):
     n_insumos: int
 
 
+class InsumosAgregados(BaseModel):
+    """POST /api/casos/{id}/insumos: ``agregados`` se guardaron, ``repetidos`` ya estaban con el mismo contenido y no se guardaron otra vez,
+    ``n_insumos`` son los archivos del caso ahora y ``sin_leer`` los que la lectura guardada no incluye (0 si el caso aún no se leyó).
+    Agregar no lee ni llama a ningún modelo: leer es otro paso."""
+
+    id: str
+    agregados: int = Field(ge=0)
+    repetidos: int = Field(ge=0)
+    n_insumos: int = Field(ge=0)
+    sin_leer: int = Field(ge=0)
+
+
 class ArchivoPrevio(BaseModel):
     ruta: str
     tam: int = Field(ge=0)

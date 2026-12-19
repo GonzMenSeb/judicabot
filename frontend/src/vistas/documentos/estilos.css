@@ -102,3 +102,11 @@
 @media (prefers-reduced-motion: reduce) {
   .docs-expandir svg { transition: none; }
 }
+
+.docs-agregar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1rem; margin: 0 0 0.6rem; color: var(--suave); font-size: 0.9rem; }
+.docs-agregar-botones { display: inline-flex; flex-wrap: wrap; gap: 0.4rem; }
+.docs-agregar-error { margin-top: 0.6rem; }
+.docs-agregar-resumen { display: grid; gap: 0.1rem; margin: 0.8rem 0; padding: 0.7rem 0.9rem; border: 1px solid var(--linea); border-radius: 8px; background: #f7f9fa; overflow-wrap: anywhere; }
+.docs-agregar-resumen span { color: var(--suave); font-size: 0.88rem; }
+.docs-inicio-acciones { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 1rem; }
+.aviso-sin-leer { margin-bottom: 1rem; }
