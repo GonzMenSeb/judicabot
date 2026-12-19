@@ -90,6 +90,10 @@ def _doc_resumen(ing: Ingesta, d: Any) -> dict:
 
 def _resumen_ingesta(caso_dir: Path, ing: Ingesta) -> dict:
     ruidosos = {d.doc_id for d in ing.documentos if d.ruido}
+    guardado = expediente.leer_auto(caso_dir)
+    md = expediente.metadatos_con_partes(ing.metadatos, guardado)
+    auto = expediente.auto_efectivo(caso_dir, md, guardado).model_dump(mode="json")
+    auto["accionada"] = "; ".join(md.accionadas) or None
     return {
         "n_documentos": len(ing.documentos),
         "documentos": [_doc_resumen(ing, d) for d in ing.documentos],
@@ -99,8 +103,8 @@ def _resumen_ingesta(caso_dir: Path, ing: Ingesta) -> dict:
         "alertas": ing.alertas,
         "docs_ajenos": ing.docs_ajenos,
         "docs_revisar": [i for i in ing.docs_revisar if i not in ruidosos],
-        "metadatos": ing.metadatos.model_dump(mode="json"),
-        "auto": expediente.auto_efectivo(caso_dir, ing.metadatos).model_dump(mode="json"),
+        "metadatos": md.model_dump(mode="json"),
+        "auto": auto,
     }
 
 
@@ -298,7 +302,9 @@ def _respuesta_revision(caso_dir: Path, ing: Ingesta) -> dict:
 
 
 def _generar_previos(caso_dir: Path, ing: Ingesta, cfg: Config, auto: DatosAuto | None = None) -> None:
-    efectivo = expediente.auto_efectivo(caso_dir, ing.metadatos, auto)
+    guardado = auto if auto is not None else expediente.leer_auto(caso_dir)
+    ing = ing.model_copy(update={"metadatos": expediente.metadatos_con_partes(ing.metadatos, guardado)})
+    efectivo = expediente.auto_efectivo(caso_dir, ing.metadatos, guardado)
     expediente.generar_previos(caso_dir, ing, cfg, efectivo)
     requerimiento = salidas.trabajo(caso_dir) / "requerimiento.docx"
     if ing.completo:
@@ -482,6 +488,7 @@ def iniciar(caso_dir: str | Path, descartar: bool = False, confirmar_sin_texto: 
             # Ya pasaron las comprobaciones previas a la IA: un fallo de ellas no destruye el trabajo.
             respaldo = _descartar_trabajo(caso_dir)
             _generar_previos(caso_dir, ing, cfg)
+        ing = ing.model_copy(update={"metadatos": expediente.metadatos_con_partes(ing.metadatos, expediente.leer_auto(caso_dir))})
         with _grafo(caso_dir, cfg, cliente) as (g, hilo):
             g.invoke(graph.estado_inicial(caso_dir, cfg, ing), hilo, durability="sync")
             respuesta = _leer_estado(g, hilo, cfg, caso_dir, regenerar_previo=True)

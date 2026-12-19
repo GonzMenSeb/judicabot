@@ -4,7 +4,7 @@ import re
 from dataclasses import dataclass
 from typing import Literal
 
-from tutela2.letras import numero_titulo
+from tutela2.letras import numero_de_juzgado
 
 _FUNCIONES = {"4009": "conocimiento", "4088": "control_garantias"}
 _NOMBRE_FUNCION = {"conocimiento": "Conocimiento", "control_garantias": "Control de Garantías"}
@@ -52,7 +52,7 @@ def juzgado_de_radicado(cui: str) -> Juzgado | None:
     numero = int(d[9:12])
     if numero == 0:
         return None
-    return Juzgado(numero=numero, funcion=funcion, letras=numero_titulo(numero))
+    return Juzgado(numero=numero, funcion=funcion, letras=numero_de_juzgado(numero))
 
 
 def nombre_juzgado(j: Juzgado, forma: Literal["cuerpo", "cuerpo_numero", "digitos", "encabezado"]) -> str:

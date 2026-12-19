@@ -24,7 +24,7 @@ from tutela2.ingest import (
     reaplicar,
     texto_para_llm,
 )
-from tutela2.models import Ingesta
+from tutela2.models import Doc, Ingesta, Pagina
 
 CUI = "05001408803320270000100"
 OTRO_CUI = "76001310300820150054300"
@@ -454,6 +454,33 @@ def test_juzgado_a_quo_discrepante_alerta(tmp_path):
         and ing.metadatos.juzgado_a_quo_numero == 33
     )
     assert any("no coincide con el número del radicado" in a for a in ing.alertas)
+
+
+@pytest.mark.parametrize(
+    "mencion,motivo",
+    [
+        ("JUZGADO NOVENO PENAL MUNICIPAL DE CONTROL DE GARANTÍAS", None),
+        ("JUZGADO 9º PENAL MUNICIPAL DE CONTROL DE GARANTÍAS", None),
+        ("JUZGADO NOVENO (8) PENAL MUNICIPAL DE CONTROL DE GARANTÍAS", "entre paréntesis"),
+        ("JUZGADO OCTAVO PENAL MUNICIPAL DE CONTROL DE GARANTÍAS", "no coincide con el número"),
+        ("JUZGADO NOVENO PENAL MUNICIPAL DE CONOCIMIENTO", "función distinta"),
+        ("JUZGADO NOVENO PENAL MUNICIPAL DE EJECUCIÓN", "no permite leer el nombre completo"),
+        ("JUZGADO NOVENO PENAL DEL CIRCUITO DE CONTROL DE GARANTÍAS", "no se pudo identificar"),
+        (None, "no hay fallo"),
+    ],
+)
+def test_juzgado_variante_y_menciones_que_no_lo_acreditan(mencion, motivo):
+    cui = "05001408800920260041200"
+    docs = [Doc(doc_id="d1", ruta="fallo.txt", nombre="fallo.txt", instancia="1a", sha256="", rol="fallo_a_quo", paginas=[Pagina(n=1, texto=mencion)])] if mencion else []
+    alertas = []
+    datos = ingest._juzgado_a_quo(docs, cui, alertas)
+    assert datos["juzgado_a_quo"] == "Juzgado Noveno Penal Municipal con Función de Control de Garantías de Medellín"
+    assert datos["juzgado_a_quo_derivado"] == bool(motivo)
+    if motivo:
+        [aviso] = alertas
+        assert motivo in aviso and "se deriva del radicado" in aviso and "Verifique el nombre" in aviso
+    else:
+        assert alertas == []
 
 
 def test_reaplicar_cambia_roles_sin_releer(tmp_path):
@@ -1534,6 +1561,28 @@ def test_partes_tabla_sin_documento_y_nombre_en_dos_lineas():
     acc, dem = ingest._partes_tabla(texto)
     assert acc == ["MARIA PRUEBA UNO"]
     assert dem == ["CONCEJAL PEDRO PRUEBA DOS", "SEGUROS DE PRUEBA S.A ARL PRUEBA"]
+
+
+@pytest.mark.parametrize("apellido,continuacion,esperado", [
+    ("DE LA", "CRUZ", ["ANA MARÍA DE LA CRUZ"]),
+    ("DE LA", "CAUSANTE", []),
+    ("DE LA", "", []),
+])
+def test_partes_en_columnas_no_usa_el_rol_como_apellido(apellido, continuacion, esperado):
+    def linea(tipo="", identificacion="", nombre="", apellido="", parte=""):
+        return f"{tipo:24}{identificacion:16}{nombre:22}{apellido:22}{parte}".rstrip()
+
+    texto = "\n".join([
+        linea("TIPO ID", "IDENTIFICACIÓN", "NOMBRE", "APELLIDO", "PARTE"),
+        linea("CÉDULA DE CIUDADANIA", "12345678", "ANA MARÍA", apellido, "DEMANDANTE/ACCIONANTE"),
+        linea(apellido=continuacion),
+        linea("NIT", "800000001", "EPS FICTICIA", parte="DEMANDADO/INDICIADO/"),
+        linea(parte="CAUSANTE"),
+        "GENERADO AUTOMÁTICAMENTE",
+    ])
+    alertas = []
+    assert ingest._partes_tabla(texto, alertas) == (esperado, ["EPS FICTICIA"])
+    assert any("nombre del accionante" in a for a in alertas) is not bool(esperado)
 
 
 def test_etiquetas_exigen_forma_de_etiqueta_y_juntan_continuaciones():

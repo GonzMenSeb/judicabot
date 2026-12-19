@@ -35,6 +35,15 @@ def test_juzgado_no_penal_municipal():
 
 
 @pytest.mark.parametrize(
+    "numero,letras",
+    list(enumerate(("Primero", "Segundo", "Tercero", "Cuarto", "Quinto", "Sexto", "Séptimo", "Octavo", "Noveno", "Décimo", "Once"), 1)),
+)
+def test_juzgado_derivado_ordina_solo_del_uno_al_diez(numero, letras):
+    j = radicado.juzgado_de_radicado(f"050014088{numero:03d}20260053000")
+    assert radicado.nombre_juzgado(j, "cuerpo_numero") == f"Juzgado {letras} ({numero}) Penal Municipal con Función de Control de Garantías de Medellín"
+
+
+@pytest.mark.parametrize(
     "forma,esperado",
     [
         ("cuerpo", "Juzgado Dieciocho Penal Municipal con Función de Control de Garantías de Medellín"),

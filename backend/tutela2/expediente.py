@@ -90,13 +90,22 @@ def auto_con_cambios(caso_dir: Path, md: Metadatos, cambios: dict) -> DatosAuto:
     return nuevo
 
 
+def metadatos_con_partes(md: Metadatos, guardado: DatosAuto | None) -> Metadatos:
+    if guardado is None:
+        return md
+    accionante = (guardado.accionante or "").strip()
+    accionadas = [n.strip() for n in (guardado.accionada or "").split(";") if n.strip()]
+    return md.model_copy(update={"accionante": accionante or md.accionante, "accionadas": accionadas or md.accionadas})
+
+
 def auto_efectivo(caso_dir: Path, md: Metadatos, guardado: DatosAuto | None = None) -> DatosAuto:
-    base = doc_auto.auto_por_defecto(md)
     if guardado is None:
         guardado = leer_auto(caso_dir)
-        if guardado is None:
-            return base
-    efectivo = base.model_copy(update={k: v for k, v in guardado.model_dump().items() if v is not None})
+    base = doc_auto.auto_por_defecto(metadatos_con_partes(md, guardado))
+    if guardado is None:
+        return base
+    cambios = guardado.model_dump(exclude={"accionante", "accionada"}, exclude_none=True)
+    efectivo = base.model_copy(update=cambios)
     if guardado.fecha is None and guardado.fecha_reparto:
         reparto = _a_fecha(guardado.fecha_reparto)
         if reparto:

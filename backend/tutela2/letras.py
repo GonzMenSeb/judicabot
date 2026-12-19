@@ -102,6 +102,14 @@ def numero_titulo(n: int) -> str:
     return " ".join(p if p == "y" else p.capitalize() for p in numero_a_letras(n).split())
 
 
+def numero_de_juzgado(n: int) -> str:
+    if 1 <= n <= 9:
+        return _ORDINALES_UNIDAD[n - 1].capitalize()
+    if n == 10:
+        return _ORDINALES_DECENA[1].capitalize()
+    return numero_titulo(n)
+
+
 def _tabla_letras() -> dict[str, int]:
     tabla = {_sin_tildes(numero_a_letras(n)): n for n in range(1, 1000)}
     for decena in range(1, 10):

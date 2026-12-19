@@ -63,7 +63,7 @@ export function FormAuto({
   return (
     <section class="docs-bloque" aria-labelledby="docs-auto-t">
       <h2 id="docs-auto-t">Datos del auto que asume el conocimiento</h2>
-      <p class="sub">Se leyeron del expediente. Corríjalos si alguno está mal.</p>
+      <p class="sub">Se leyeron del expediente. Los nombres de las partes se usan en todos los documentos.</p>
       <div class="docs-rejilla">
         {ORDEN.map((clave) => {
           const { etiqueta, tipo } = CAMPOS[clave];
@@ -109,6 +109,7 @@ export function FormAuto({
       )}
       {editable && (
         <>
+          <p class="docs-ayuda">Corrija los nombres incompletos. Si hay varias accionadas, sepárelas con punto y coma (;).</p>
           <p class="docs-ayuda">
             Si deja vacía la fecha del auto, al guardar se propone el siguiente día hábil después del reparto (sin fines de semana ni festivos).
           </p>

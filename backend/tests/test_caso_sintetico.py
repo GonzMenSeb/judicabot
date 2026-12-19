@@ -2,12 +2,16 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import shutil
 from pathlib import Path
 
 import pytest
+from docx import Document
+from docx.oxml.ns import qn
+from fastapi.testclient import TestClient
 
-from tutela2 import api, radicado, salidas, vista
+from tutela2 import api, ingest, radicado, salidas, server, vista
 from tutela2 import config as cfgmod
 from tutela2.models import Identificacion, Ingesta
 
@@ -139,6 +143,104 @@ def test_el_borrador_marca_a_la_abogada_y_el_fallo_no(caso) -> None:
     previo = salidas.trabajo(carpeta) / vista.ARCHIVOS["borrador"]
     assert marcas(previo) == [("antecedentes-del-caso", modulo.ABOGADA.title(), ap.id)]
     assert marcas(salidas.principal(carpeta) / vista.ARCHIVOS["fallo"]) == []
+
+
+@pytest.fixture(scope="module")
+def multilinea(tmp_path_factory, dataset_sintetico):
+    modulo = _modulo()
+    modulo.ACCIONANTE = "MARÍA DEL PILAR DE LOS ÁNGELES RODRÍGUEZ HERNÁNDEZ DE LA CRUZ Y GONZÁLEZ RESTREPO"
+    modulo.ACCIONADA = "SECRETARÍA SECCIONAL DE SALUD Y PROTECCIÓN SOCIAL DE ANTIOQUIA"
+    modulo._partes_acta = lambda: [
+        ["CÉDULA DE CIUDADANIA", modulo.CEDULA_PLANA, "MARÍA DEL PILAR DE LOS ÁNGELES", "RODRÍGUEZ HERNÁNDEZ DE LA CRUZ Y GONZÁLEZ RESTREPO", "DEMANDANTE/ACCIONANTE"],
+        ["NIT", modulo.NIT_PLANO, "SECRETARÍA SECCIONAL DE SALUD Y PROTECCIÓN SOCIAL", "DE ANTIOQUIA", "DEMANDADO/INDICIADO/CAUSANTE"],
+    ]
+    orig = modulo._parrafos_fallo
+    modulo._parrafos_fallo = lambda: [
+        tuple(p.replace("CON FUNCIÓN DE CONTROL DE GARANTÍAS", "DE CONTROL DE GARANTÍAS") if isinstance(p, str) else p for p in bloque)
+        for bloque in orig()
+    ]
+    carpeta = tmp_path_factory.mktemp("multilinea")
+    modulo.generar(carpeta)
+    return modulo, carpeta
+
+
+def _texto_docx(ruta: Path) -> str:
+    return "\n".join("".join(t.text or "" for t in p.iter(qn("w:t"))) for p in Document(ruta).element.body.iter(qn("w:p")))
+
+
+@pytest.mark.parametrize("columnas", [True, False], ids=["pdftotext", "pypdf"])
+def test_pdf_de_acta_reconstruye_nombres_o_avisa_si_pierde_columnas(multilinea, columnas):
+    modulo, origen = multilinea
+    extraer = ingest._textos_pdf if columnas else ingest._textos_pypdf
+    [texto] = extraer(origen / "01PrimeraInstancia/C01Principal/001.pdf")
+    assert re.search(r"PILAR DE LOS[^\n]*\n[^\n]*ÁNGELES", texto)
+    alertas = []
+    partes = ingest._partes_tabla(texto, alertas)
+    if columnas:
+        assert partes == ([modulo.ACCIONANTE], [modulo.ACCIONADA]) and not alertas
+    else:
+        assert partes == ([], [])
+        assert any("nombre del accionante" in a for a in alertas)
+        assert any("nombre de la accionada" in a for a in alertas)
+
+
+@pytest.mark.parametrize("corregir", [False, True], ids=["texto-completo", "revisar-en-documentos"])
+def test_partes_y_juzgado_en_todos_los_documentos(multilinea, tmp_path, monkeypatch, corregir):
+    modulo, origen = multilinea
+    carpeta = tmp_path / "caso"
+    shutil.copytree(origen / "01PrimeraInstancia", carpeta / "01PrimeraInstancia")
+    modulo.preparar(carpeta, "fake")
+    monkeypatch.setenv("TUTELA2_PROVEEDOR", "fake")
+    if corregir:
+        extraer = ingest._textos_pdf
+
+        def pdf(ruta):
+            paginas = extraer(ruta)
+            if ruta.name == "005.pdf":
+                return [re.sub(r"DE\s+CONTROL\s+DE\s+GARANTÍAS", "DE EJECUCIÓN", p, flags=re.I) for p in paginas]
+            if ruta.name in {"001.pdf", "009.pdf"}:
+                return [p.replace("ÁNGELES", "ROTO: ÁNGELES").replace("DE ANTIOQUIA", "CAUSANTE") for p in paginas]
+            return paginas
+
+        monkeypatch.setattr(ingest, "_textos_pdf", pdf)
+    nuevo = api.nuevo(carpeta)
+    assert nuevo["estado"] == "revision", nuevo["error"]
+    md = _ingesta(carpeta).metadatos
+    assert md.juzgado_a_quo == "Juzgado Noveno Penal Municipal con Función de Control de Garantías de Medellín"
+    assert md.juzgado_a_quo_derivado is corregir
+    accionante, accionadas = modulo.ACCIONANTE, [modulo.ACCIONADA]
+    if corregir:
+        assert any("nombre del accionante en el acta" in a for a in nuevo["resumen"]["alertas"])
+        assert any("nombre de la accionada en el acta" in a for a in nuevo["resumen"]["alertas"])
+        assert any("se deriva del radicado" in a for a in nuevo["resumen"]["alertas"])
+        assert md.accionante is None and md.accionadas == []
+        accionadas += ["COOPERATIVA FICTICIA, SEDE NORTE"]
+        monkeypatch.setenv("CASOS_DIR", str(tmp_path))
+        with TestClient(server.app, base_url="http://127.0.0.1") as cliente:
+            r = cliente.put("/api/casos/caso/revision", json={"auto": {"accionante": accionante, "accionada": "; ".join(accionadas)}})
+        assert r.status_code == 200, r.text
+        assert r.json()["resumen"]["auto"]["accionada"] == "; ".join(accionadas)
+        assert api.estado(carpeta)["resumen"]["metadatos"]["accionadas"] == accionadas
+    else:
+        assert (md.accionante, md.accionadas) == (accionante, accionadas)
+    iniciado = api.iniciar(carpeta)
+    assert iniciado["estado"] == "esperando_decision", iniciado["error"]
+    assert iniciado["resumen"]["metadatos"]["accionante"] == accionante
+    decision = {**modulo.DECISION_POR_DEFECTO, "ordenes": [{**modulo.DECISION_POR_DEFECTO["ordenes"][0], "destinatario": accionadas[0]}]}
+    final = api.decidir(carpeta, decision)
+    assert final["estado"] == "terminado", final["error"]
+    for clave in ("AutoAsume", "FalloSegunda", "OficioRemite", "NotificacionFallo", "previo.docx"):
+        [salida] = [r for r in final["salidas"] if clave in r]
+        texto = _texto_docx(salidas.raiz(carpeta) / salida)
+        assert accionante in texto, clave
+        assert all(n in texto for n in accionadas), clave
+        if clave == "FalloSegunda":
+            assert "Juzgado Noveno (9) Penal Municipal" in texto
+            assert accionante in next(p for p in texto.splitlines() if "AMPARAR" in p)
+        if clave == "previo.docx":
+            assert ("se deriva del radicado" in texto) is corregir
+    informe = _texto_docx(salidas.trabajo(carpeta) / "informe_verificacion.docx")
+    assert ("se deriva del radicado" in informe) is corregir
 
 
 def test_aislar_proveedor_ignora_el_entorno_de_gemini(tmp_path, monkeypatch) -> None:
