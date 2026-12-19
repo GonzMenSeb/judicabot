@@ -3,12 +3,21 @@ export const URL_VIGENCIA = "https://vigenciaspublicas.ramajudicial.gov.co/Certi
 export const DESCARGA_MS = 60_000;
 export const LATIDO_MS = 20_000;
 export const REINTENTO_MS = 5_000;
+export const APERTURA_MS = 15_000;
+export const RESPUESTA_LATIDO_MS = 8_000;
+export const CLAVE_EN_MEMORIA_MS = 120_000;
 export const SERVIDOR_POR_DEFECTO = "https://judicabot.web.vespiridion.org";
+export const PERMISO_RELATORIA = `${PREFIJO}*`;
 
 const ESQUEMAS_SOCKET = { "https:": "wss:", "http:": "ws:" };
 const LATIDO = JSON.stringify({ tipo: "latido" });
 const VACIO = new Uint8Array(0);
-const TERMINALES = new Set(["rechazada", "bloqueada"]);
+const TERMINALES = new Set(["rechazada", "bloqueada", "ficha_vencida", "host_no_permitido", "sin_conexion_inicial"]);
+const ERRORES_DESCARGA = {
+  permiso: "Falta el permiso de Chrome para leer la relatoría",
+  tiempo: "La consulta tardó más de 60 segundos",
+  red: "El navegador no pudo descargar la página; revise el acceso al sitio, la conexión, la VPN o los filtros de red",
+};
 const OPCIONES = Object.freeze({ credentials: "omit", cache: "no-store", redirect: "follow", referrerPolicy: "no-referrer" });
 // La página de vigencia está detrás de varios servidores: el GET deja dos cookies de afinidad
 // (ApplicationGatewayAffinity y ApplicationGatewayAffinityCORS) y, si el POST no las devuelve, cae en
@@ -124,26 +133,47 @@ export function armarEntrega(id, codigo, cuerpo, detalle, extra = {}) {
   return entrega;
 }
 
-export function crearPuente({ crearSocket, descargar, almacen, reloj, version, alCambiarEstado }) {
+export function crearPuente({ crearSocket, descargar, almacen, reloj, version, alCambiarEstado, tienePermiso = async () => true }) {
   let actual = null;
   let reintentoPendiente = false;
   let turno = 0;
   let enCurso = null;
+  let clave = null;
+  let venceClave = null;
 
   const vivo = () => actual !== null && actual.socket.readyState <= 1;
 
-  function pararLatido(conexion) {
-    if (conexion.latido === null) return;
-    reloj.cancelar(conexion.latido);
-    conexion.latido = null;
+  function cancelar(conexion, campo) {
+    if (conexion[campo] !== null) reloj.cancelar(conexion[campo]);
+    conexion[campo] = null;
+  }
+
+  function olvidarClave() {
+    clave = null;
+    if (venceClave !== null) reloj.cancelar(venceClave);
+    venceClave = null;
   }
 
   function soltar() {
     if (actual === null) return;
     const conexion = actual;
     actual = null;
-    pararLatido(conexion);
+    cancelar(conexion, "latido");
+    cancelar(conexion, "plazo");
     conexion.socket.close();
+  }
+
+  function perder(conexion) {
+    if (actual !== conexion) return;
+    soltar();
+    alCambiarEstado("desconectada", "");
+    reintentar();
+  }
+
+  async function actualizarPermiso(conexion = actual) {
+    if (!conexion?.lista) return;
+    const permitido = await tienePermiso();
+    if (actual === conexion) alCambiarEstado(permitido ? "conectada" : "sin_permiso", "");
   }
 
   function reintentar() {
@@ -161,6 +191,9 @@ export function crearPuente({ crearSocket, descargar, almacen, reloj, version, a
     const [servicio, opciones] = preparado;
     const legado = mensaje.tipo === "pedido";
     try {
+      if (servicio.nombre === "relatoria" && !(await tienePermiso())) {
+        return [null, VACIO, ERRORES_DESCARGA.permiso, { causa: "permiso" }];
+      }
       const respuesta = await descargar(mensaje.url, { ...opciones, signal: AbortSignal.timeout(DESCARGA_MS) });
       if (respuesta.type === "opaqueredirect" || servicioDe(respuesta.url)?.nombre !== servicio.nombre) {
         return [null, VACIO, legado ? "redirección fuera de la relatoría" : "redirección no permitida"];
@@ -174,7 +207,8 @@ export function crearPuente({ crearSocket, descargar, almacen, reloj, version, a
       const extra = servicio.devuelveTipo ? { tipo: respuesta.headers?.get("content-type") ?? null } : {};
       return [respuesta.status, cuerpo, "", extra];
     } catch (error) {
-      return [null, VACIO, String(error?.message ?? error)];
+      const causa = error?.name === "TimeoutError" ? "tiempo" : "red";
+      return [null, VACIO, ERRORES_DESCARGA[causa], { causa }];
     }
   }
 
@@ -183,67 +217,102 @@ export function crearPuente({ crearSocket, descargar, almacen, reloj, version, a
     if (socket.readyState === 1) socket.send(armarEntrega(mensaje.id, codigo, cuerpo, detalle, extra));
   }
 
-  async function abrir(mio, contrasena) {
-    const { servidor, ficha, estado } = await almacen.leer();
+  async function abrir(mio, manual) {
+    const { servidor, ficha, estado, detalle } = await almacen.leer();
     if (mio !== turno) return;
-    let credencial;
-    if (contrasena) credencial = { contrasena };
-    else if (typeof ficha === "string") credencial = { ficha };
-    else {
-      if (!TERMINALES.has(estado)) alCambiarEstado("sin_contrasena", "");
+    const conClave = clave !== null;
+    if (!manual && !conClave && TERMINALES.has(estado)) {
+      alCambiarEstado(estado, detalle ?? "");
+      return;
+    }
+    if (!conClave && typeof ficha !== "string") {
+      alCambiarEstado("sin_contrasena", "");
       return;
     }
     alCambiarEstado("conectando", "");
     let socket;
     try {
       socket = crearSocket(urlSocket(servidor || SERVIDOR_POR_DEFECTO));
-    } catch (error) {
-      alCambiarEstado("desconectada", String(error?.message ?? error));
+    } catch {
+      alCambiarEstado("desconectada", "");
       return reintentar();
     }
-    const conexion = { socket, latido: null };
+    const conexion = { socket, latido: null, plazo: null, lista: false };
     actual = conexion;
+    conexion.plazo = reloj.luego(APERTURA_MS, () => perder(conexion));
     socket.onopen = () => {
-      socket.send(JSON.stringify({ tipo: "hola", version, ...credencial }));
-      conexion.latido = reloj.cada(LATIDO_MS, () => {
-        if (socket.readyState === 1) socket.send(LATIDO);
-      });
+      if (actual !== conexion) return;
+      socket.send(JSON.stringify({ tipo: "hola", version, ...(conClave ? { contrasena: clave } : { ficha }) }));
     };
     socket.onmessage = (evento) => {
-      if (typeof evento.data !== "string") return;
-      const mensaje = JSON.parse(evento.data);
-      if (mensaje.tipo === "listo") {
+      if (actual !== conexion || typeof evento.data !== "string") return;
+      let mensaje;
+      try {
+        mensaje = JSON.parse(evento.data);
+      } catch {
+        return;
+      }
+      if (!conexion.lista && mensaje?.tipo === "listo" && typeof mensaje.ficha === "string") {
+        cancelar(conexion, "plazo");
+        conexion.lista = true;
+        olvidarClave();
         almacen.guardar({ ficha: mensaje.ficha });
-        alCambiarEstado("conectada", "");
-      } else if (mensaje.tipo === "pedido" || mensaje.tipo === "pedir") {
+        actualizarPermiso(conexion);
+        conexion.latido = reloj.cada(LATIDO_MS, () => {
+          if (actual !== conexion) return;
+          if (socket.readyState !== 1 || conexion.plazo !== null) return perder(conexion);
+          if (mensaje.latido === true) conexion.plazo = reloj.luego(RESPUESTA_LATIDO_MS, () => perder(conexion));
+          socket.send(LATIDO);
+        });
+      } else if (conexion.lista && mensaje?.tipo === "latido") {
+        cancelar(conexion, "plazo");
+      } else if (conexion.lista && (mensaje?.tipo === "pedido" || mensaje?.tipo === "pedir")) {
         atender(socket, mensaje);
       }
     };
-    socket.onerror = () => socket.close();
+    socket.onerror = () => perder(conexion);
     socket.onclose = (evento) => {
-      pararLatido(conexion);
       if (actual !== conexion) return;
-      actual = null;
+      soltar();
       if (evento.code === 4401) {
-        if ("ficha" in credencial) almacen.guardar({ ficha: null });
-        alCambiarEstado("rechazada", "");
+        olvidarClave();
+        const usandoClave = conClave && !conexion.lista;
+        if (!usandoClave) almacen.guardar({ ficha: null });
+        alCambiarEstado(usandoClave ? "rechazada" : "ficha_vencida", "");
       } else if (evento.code === 4429) {
+        olvidarClave();
         alCambiarEstado("bloqueada", "");
+      } else if (evento.code === 4403) {
+        olvidarClave();
+        alCambiarEstado("host_no_permitido", "");
       } else {
-        alCambiarEstado("desconectada", evento.reason ?? "");
+        alCambiarEstado("desconectada", "");
         reintentar();
       }
     };
   }
 
   async function conectar(contrasena) {
-    if (contrasena === undefined) {
-      if (vivo()) return;
+    const manual = contrasena !== undefined;
+    if (!manual) {
+      if (vivo()) return actualizarPermiso();
       if (enCurso) return enCurso;
+    } else {
+      olvidarClave();
+      if (contrasena) {
+        clave = contrasena;
+        venceClave = reloj.luego(CLAVE_EN_MEMORIA_MS, () => {
+          olvidarClave();
+          ++turno;
+          enCurso = null;
+          soltar();
+          alCambiarEstado("sin_conexion_inicial", "");
+        });
+      }
     }
     const mio = ++turno;
     soltar();
-    enCurso = abrir(mio, contrasena);
+    enCurso = abrir(mio, manual);
     try {
       await enCurso;
     } finally {
@@ -251,5 +320,5 @@ export function crearPuente({ crearSocket, descargar, almacen, reloj, version, a
     }
   }
 
-  return { conectar, abierto: () => actual !== null && actual.socket.readyState === 1 };
+  return { conectar, actualizarPermiso, abierto: () => actual?.lista === true && actual.socket.readyState === 1 };
 }
