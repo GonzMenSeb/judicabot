@@ -529,6 +529,57 @@ def test_ruta_vista_404_y_validacion(cliente, caso):
         assert r.status_code == 404 and "no tiene vista previa" in r.json()["detail"]
 
 
+@pytest.mark.parametrize(
+    "contenido",
+    [
+        pytest.param(None, id="truncado"),
+        pytest.param(b'{"tipo":"fallo","sha256":"x","paginas":[{"bloques":[]}]}', id="otra-forma"),
+        pytest.param(b'{"tipo":"fallo","sha256":"x","paginas":[{"bloques":[{"id":"a"}]}],"citas":[],"indice":[]}', id="bloque-incompleto"),
+        pytest.param(b"[]", id="no-es-un-objeto"),
+        pytest.param(b"\xff\xfe no es utf-8", id="binario"),
+        pytest.param(b"", id="vacio"),
+    ],
+)
+def test_ruta_vista_trata_un_archivo_dañado_o_de_otra_forma_como_sin_vista_y_no_lo_entrega(cliente, caso, caplog, contenido):
+    docx = salidas.principal(caso) / "003FalloSegunda202600999.docx"
+    render.render_fallo(estado_para(), Config(plantilla_gen="B"), docx, hoy=HOY)
+    json_vista = docx.with_name("fallo.vista.json")
+    valida = json_vista.read_bytes()
+    json_vista.write_bytes(valida[:200] if contenido is None else contenido)
+    url = "/api/casos/caso-1/vista/fallo"
+    with caplog.at_level("WARNING"):
+        r = cliente.get(url)
+    assert r.status_code == 404
+    assert r.headers["content-type"] == "application/json"
+    assert r.json()["detail"] == "El fallo no tiene una vista previa legible: el archivo de la vista está dañado."
+    assert any("no se puede leer" in m for m in caplog.messages)
+    assert docx.is_file()
+
+    json_vista.write_bytes(valida)
+    st = json_vista.stat()
+    os.utime(json_vista, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
+    assert cliente.get(url).status_code == 200
+
+
+def test_ruta_vista_no_guarda_en_la_cache_una_vista_que_no_se_puede_leer(cliente, caso):
+    from tutela2 import rutas_vista
+
+    docx = salidas.trabajo(caso) / "previo.docx"
+    render.render_previo(estado_para(), Config(), docx)
+    ruta = docx.with_name("previo.vista.json")
+    ruta.write_text("{roto", encoding="utf-8")
+    assert cliente.get("/api/casos/caso-1/vista/borrador").status_code == 404
+    assert not rutas_vista._cache
+
+
+def test_ruta_vista_sin_vista_no_pide_regenerar(cliente, caso):
+    salidas.principal(caso).mkdir(parents=True)
+    (salidas.principal(caso) / "003FalloSegunda202600999.docx").write_bytes(b"PK")
+    detalle = cliente.get("/api/casos/caso-1/vista/fallo").json()["detail"]
+    assert "no tiene vista previa" in detalle
+    assert "generarlo" not in detalle.lower() and "regener" not in detalle.lower()
+
+
 def test_ruta_vista_no_sigue_enlaces_fuera_de_salidas(cliente, caso, tmp_path):
     fuera = tmp_path / "secreto.json"
     fuera.write_text('{"secreto": true}', encoding="utf-8")
@@ -767,3 +818,14 @@ def test_salidas_listar_oculta_las_vistas_y_sus_temporales(tmp_path, oculto):
     assert salidas.listar(tmp_path) == ["trabajo/datos.json", "trabajo/previo.docx", "trabajo/vista.json.txt"]
     with zipfile.ZipFile(io.BytesIO(salidas.zip_bytes(tmp_path))) as z:
         assert sorted(z.namelist()) == ["trabajo/datos.json", "trabajo/previo.docx", "trabajo/vista.json.txt"]
+
+
+@pytest.mark.parametrize("gen,con_logo", [("A", False), ("B", True)])
+def test_el_logo_de_la_rama_judicial_solo_va_en_el_fallo_de_la_plantilla_b(tmp_path, gen, con_logo):
+    """La vista previa de Configuración > Formato (frontend/src/vistas/formato/previas.tsx) pinta el logo solo con la plantilla B."""
+    docx, _ = generar(tmp_path, "fallo", gen, estado_para())
+    with zipfile.ZipFile(docx) as z:
+        imagenes = [n for n in z.namelist() if n.startswith("word/media/")]
+        encabezados = [z.read(n).decode("utf-8") for n in z.namelist() if n.startswith("word/header")]
+    assert bool(imagenes) is con_logo
+    assert any("<w:drawing" in h for h in encabezados) is con_logo

@@ -54,6 +54,9 @@
 
 .dec-orden { display: grid; gap: 0.8rem; margin-bottom: 0.8rem; padding: 1rem; border: 1px solid var(--linea); border-radius: 10px; background: #fff; }
 .dec-orden-fila { display: grid; grid-template-columns: minmax(0, 1fr) 6rem 9rem; gap: 0.8rem; }
+.dec-sin-plazo { grid-column: span 2; margin: 0; align-self: center; color: var(--suave); font-size: 0.9rem; }
+.dec-casilla > small { display: block; margin-left: 1.75rem; color: var(--suave); }
+.dec-casilla > small.dec-error { color: var(--mal); }
 .dec-orden-mas { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: 0.8rem; margin-top: 0.7rem; }
 .dec-orden-pie { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.4rem; }
 .dec-mas > summary { cursor: pointer; color: var(--acento); font-size: 0.92rem; }

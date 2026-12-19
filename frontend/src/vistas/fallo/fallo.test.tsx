@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/preact";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bloque, Vista } from "../../api/contrato";
 import type { EstadoCaso } from "./tipos";
 
@@ -68,6 +68,13 @@ function responder(parcial: { vista?: unknown; salidas?: unknown; estado?: unkno
 
 beforeEach(() => {
   get.mockReset();
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  Reflect.deleteProperty(URL, "createObjectURL");
+  Reflect.deleteProperty(URL, "revokeObjectURL");
 });
 
 describe("Fallo", () => {
@@ -209,8 +216,9 @@ describe("Fallo", () => {
     expect(await screen.findByText("Proceso con error")).toBeTruthy();
   });
 
-  it("muestra un error de API y permite reintentar", async () => {
-    responder({ vista: new ErrorApi(500, "Fallo interno", "Fallo interno") });
+  it("muestra un error de API y permite reintentar cuando no hay nada más que mostrar", async () => {
+    const roto = new ErrorApi(500, "Fallo interno", "Fallo interno");
+    responder({ vista: roto, salidas: roto, estado: roto });
     render(<Fallo caso="caso-1" />);
     const alerta = await screen.findByRole("alert");
     expect(alerta.textContent).toContain("No se pudo cargar el fallo");
@@ -257,5 +265,210 @@ describe("Fallo", () => {
     render(<Fallo caso="x" />);
     await waitFor(() => expect(screen.getByText("No se encontró el caso")).toBeTruthy());
     expect(screen.getByRole("link", { name: "Volver a los casos" }).getAttribute("href")).toBe("#/segunda");
+  });
+});
+
+const FALTA_IMPUGNANTE = "⟦FALTA: impugnante⟧";
+const FALTA_RESULTADO = "⟦FALTA: resultado del fallo de primera instancia⟧";
+
+function vistaConFaltas(): Vista {
+  const vista = structuredClone(VISTA);
+  const [primera, segunda] = vista.paginas;
+  primera?.bloques.splice(2, 1, b("p1", "parrafo", { texto: `Contra el fallo impugnó ${FALTA_IMPUGNANTE} por considerar que el juez ` }, { texto: "erró", negrita: true }));
+  segunda?.bloques.unshift(b("p4", "parrafo", { texto: `La primera instancia ${FALTA_RESULTADO}, y luego ${FALTA_RESULTADO}.` }));
+  return vista;
+}
+
+describe("Fallo: datos por completar", () => {
+  it("resalta cada marcador ⟦FALTA …⟧ en la vista previa, como lo hace el .docx", async () => {
+    responder({ vista: vistaConFaltas() });
+    const { container } = render(<Fallo caso="caso-1" />);
+    await screen.findByRole("heading", { name: "Vista previa del fallo" });
+    const marcas = Array.from(container.querySelectorAll<HTMLElement>(".visor mark.falta"));
+    expect(marcas.map((m) => m.textContent?.replace("Dato por completar: ", ""))).toEqual([FALTA_IMPUGNANTE, FALTA_RESULTADO, FALTA_RESULTADO]);
+    expect(marcas[0]?.querySelector(".solo-lectura")?.textContent).toBe("Dato por completar: ");
+    expect(container.querySelector(".visor")?.textContent).toContain("Contra el fallo impugnó ");
+    expect(Array.from(container.querySelectorAll(".visor strong")).map((e) => e.textContent)).toContain("erró");
+  });
+
+  it("no marca nada cuando el texto no trae marcadores", async () => {
+    responder();
+    const { container } = render(<Fallo caso="caso-1" />);
+    await screen.findByRole("heading", { name: "Vista previa del fallo" });
+    expect(container.querySelectorAll("mark.falta")).toHaveLength(0);
+  });
+
+  it("también resalta un marcador dentro de una cita o de una celda de tabla o del pie", async () => {
+    const vista = structuredClone(VISTA);
+    vista.paginas[0]?.bloques.splice(
+      2,
+      1,
+      b("tabla-1", "tabla", { texto: "Impugnante", negrita: true }, { texto: FALTA_IMPUGNANTE }),
+      b("p9", "parrafo", { texto: `Cita ${FALTA_RESULTADO}`, cita_id: "c2" }),
+    );
+    vista.paginas[2]?.bloques.push(b("pie-x", "pie", { texto: "⟦FALTA: pie del despacho⟧" }));
+    responder({ vista });
+    const { container } = render(<Fallo caso="caso-1" />);
+    await screen.findByRole("heading", { name: "Vista previa del fallo" });
+    expect(container.querySelectorAll("table mark.falta")).toHaveLength(1);
+    expect(container.querySelectorAll(".cita mark.falta")).toHaveLength(1);
+    expect(container.querySelectorAll("footer mark.falta")).toHaveLength(1);
+  });
+
+  it("«Antes de firmar» cuenta los datos por completar y los lista sin repetir", async () => {
+    responder({ vista: vistaConFaltas() });
+    render(<Fallo caso="caso-1" />);
+    const aside = await screen.findByRole("complementary", { name: "Descargas" });
+    expect(within(aside).getByText(/El fallo tiene 3 datos por completar\. Están resaltados en amarillo/)).toBeTruthy();
+    const items = Array.from(aside.querySelectorAll(".detalle-avisos")).flatMap((d) => Array.from(d.querySelectorAll("li")).map((li) => li.textContent));
+    expect(items).toContain(FALTA_IMPUGNANTE);
+    expect(items).toContain(`${FALTA_RESULTADO} (2 veces)`);
+  });
+
+  it("con un solo marcador habla en singular y sin marcadores no avisa de datos por completar", async () => {
+    const una = structuredClone(VISTA);
+    una.paginas[0]?.bloques.push(b("p5", "parrafo", { texto: FALTA_IMPUGNANTE }));
+    responder({ vista: una });
+    const primera = render(<Fallo caso="caso-1" />);
+    expect(await screen.findByText(/El fallo tiene 1 dato por completar\./)).toBeTruthy();
+    primera.unmount();
+
+    responder();
+    render(<Fallo caso="caso-1" />);
+    await screen.findByRole("heading", { name: "Vista previa del fallo" });
+    expect(screen.queryByText(/por completar/)).toBeNull();
+  });
+
+  it("sin vista previa recuerda buscar los marcadores en el .docx, porque no puede listarlos", async () => {
+    responder({ vista: new ErrorApi(404, "El fallo existe, pero no tiene vista previa.", "El fallo existe, pero no tiene vista previa.") });
+    render(<Fallo caso="caso-1" />);
+    expect(await screen.findByText(/Sin vista previa no se pueden listar los datos por completar/)).toBeTruthy();
+  });
+});
+
+describe("Fallo: sin vista previa o con una vista dañada", () => {
+  it("no promete regenerar el fallo: dice la causa que da el servidor y qué hacer con el .docx", async () => {
+    const motivo = "El fallo existe, pero no tiene vista previa: se generó antes de que existiera o la vista no se pudo guardar.";
+    responder({ vista: new ErrorApi(404, motivo, motivo) });
+    render(<Fallo caso="caso-1" />);
+    const aviso = await screen.findByText("El fallo no tiene vista previa");
+    const texto = aviso.parentElement?.textContent ?? "";
+    expect(texto).toContain(motivo);
+    expect(texto).toContain("ábralo en Word y revíselo allí antes de firmar");
+    expect(texto).not.toMatch(/vuelva a generarlo/i);
+    expect(screen.queryByRole("button", { name: "Reintentar" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Descargar fallo" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Descargar todo (.zip)" })).toBeTruthy();
+  });
+
+  it("un archivo de vista dañado (404 del servidor) deja las descargas y dice que el archivo está dañado", async () => {
+    const motivo = "El fallo no tiene una vista previa legible: el archivo de la vista está dañado.";
+    responder({ vista: new ErrorApi(404, motivo, motivo) });
+    render(<Fallo caso="caso-1" />);
+    expect(await screen.findByText(/el archivo de la vista está dañado/)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Descargar fallo" })).toBeTruthy();
+  });
+
+  it("un error al pedir la vista (500, texto que no es JSON) no tira la pantalla: avisa, deja las descargas y permite reintentar", async () => {
+    responder({ vista: new ErrorApi(500, null, "El servidor tuvo un problema (código 500). Intente de nuevo en un momento.") });
+    render(<Fallo caso="caso-1" />);
+    expect(await screen.findByText(/No se pudo cargar la vista previa: El servidor tuvo un problema/)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Descargar fallo" })).toBeTruthy();
+    expect(screen.queryByText("No se pudo cargar el fallo")).toBeNull();
+    responder();
+    fireEvent.click(screen.getByRole("button", { name: "Reintentar" }));
+    expect(await screen.findByRole("heading", { name: "Vista previa del fallo" })).toBeTruthy();
+  });
+
+  it.each([
+    ["sin citas", { tipo: "fallo", sha256: "x", paginas: [{ bloques: [] }] }],
+    ["sin bloques", { tipo: "fallo", sha256: "x", paginas: [{}], citas: [], indice: [] }],
+    ["sin segmentos", { tipo: "fallo", sha256: "x", paginas: [{ bloques: [{ id: "a", tipo: "parrafo" }] }], citas: [], indice: [] }],
+    ["no es un objeto", []],
+  ])("una vista con otra forma (%s) no deja «Cargando el fallo…» para siempre", async (_nombre, vista) => {
+    responder({ vista });
+    render(<Fallo caso="caso-1" />);
+    expect(await screen.findByText("El fallo no tiene vista previa")).toBeTruthy();
+    expect(screen.queryByText("Cargando el fallo…")).toBeNull();
+    expect(screen.getByRole("link", { name: "Descargar fallo" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Reintentar" })).toBeNull();
+  });
+});
+
+describe("Fallo: descargas", () => {
+  const prepararDescarga = (respuesta: () => Response | Promise<Response>) => {
+    const crear = vi.fn(() => "blob:fallo");
+    Object.assign(URL, { createObjectURL: crear, revokeObjectURL: vi.fn() });
+    const clic = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+    const peticion = vi.fn(async () => respuesta());
+    vi.stubGlobal("fetch", peticion);
+    return { crear, clic, peticion };
+  };
+
+  it("descarga con fetch y entrega el archivo con su nombre", async () => {
+    responder();
+    const { crear, peticion } = prepararDescarga(() => new Response("PK", { status: 200 }));
+    render(<Fallo caso="caso-1" />);
+    fireEvent.click(await screen.findByRole("link", { name: "Descargar fallo" }));
+    await waitFor(() => expect(crear).toHaveBeenCalledOnce());
+    expect(peticion).toHaveBeenCalledWith(`/api/casos/caso-1/salidas/${P}/003FalloSegunda202600412.docx`, {});
+    expect(screen.queryByText("No se pudo descargar el archivo")).toBeNull();
+  });
+
+  it("deja que el navegador maneje el clic con modificadores (nueva pestaña, guardar como)", async () => {
+    responder();
+    const { peticion } = prepararDescarga(() => new Response("PK"));
+    render(<Fallo caso="caso-1" />);
+    const enlace = await screen.findByRole("link", { name: "Descargar fallo" });
+    expect(fireEvent.click(enlace, { ctrlKey: true })).toBe(true);
+    expect(peticion).not.toHaveBeenCalled();
+  });
+
+  it("si la sesión venció lo dice en la página y ofrece volver a entrar", async () => {
+    responder();
+    const { crear } = prepararDescarga(() => new Response(JSON.stringify({ detail: "No autenticado" }), { status: 401, headers: { "Content-Type": "application/json" } }));
+    render(<Fallo caso="caso-1" />);
+    fireEvent.click(await screen.findByRole("link", { name: "Descargar todo (.zip)" }));
+    const alerta = await screen.findByText("No se pudo descargar el archivo");
+    const texto = alerta.parentElement?.parentElement?.textContent ?? "";
+    expect(texto).toContain("Su sesión venció o fue revocada. Recargue la página para volver a entrar con la contraseña.");
+    expect(screen.getByRole("button", { name: "Volver a entrar" })).toBeTruthy();
+    expect(crear).not.toHaveBeenCalled();
+  });
+
+  it("si el archivo ya no existe lo dice con el mensaje del servidor y ofrece actualizar la lista", async () => {
+    responder();
+    prepararDescarga(() => new Response(JSON.stringify({ detail: "Archivo no encontrado." }), { status: 404, headers: { "Content-Type": "application/json" } }));
+    render(<Fallo caso="caso-1" />);
+    fireEvent.click(await screen.findByRole("link", { name: "Descargar Oficio a la Corte Constitucional" }));
+    expect(await screen.findByText("Archivo no encontrado.")).toBeTruthy();
+    const llamadasAntes = get.mock.calls.length;
+    fireEvent.click(screen.getByRole("button", { name: "Actualizar la lista de archivos" }));
+    await waitFor(() => expect(get.mock.calls.length).toBeGreaterThan(llamadasAntes));
+  });
+
+  it("un nuevo intento limpia el aviso anterior", async () => {
+    responder();
+    let falla = true;
+    prepararDescarga(() => (falla ? new Response(JSON.stringify({ detail: "Archivo no encontrado." }), { status: 404 }) : new Response("PK")));
+    render(<Fallo caso="caso-1" />);
+    const enlace = await screen.findByRole("link", { name: "Descargar fallo" });
+    fireEvent.click(enlace);
+    expect(await screen.findByText("Archivo no encontrado.")).toBeTruthy();
+    falla = false;
+    fireEvent.click(enlace);
+    await waitFor(() => expect(screen.queryByText("Archivo no encontrado.")).toBeNull());
+  });
+
+  it("si falta el .docx pero hay vista previa, no dice «Fallo generado» y explica que falta", async () => {
+    const sinDocx = ARCHIVOS.filter((a) => !a.endsWith("003FalloSegunda202600412.docx"));
+    responder({ salidas: { archivos: sinDocx }, estado: { ...ESTADO, salidas: sinDocx } });
+    render(<Fallo caso="caso-1" />);
+    expect(await screen.findByRole("heading", { name: "Vista previa del fallo" })).toBeTruthy();
+    expect(screen.queryByText("Fallo generado")).toBeNull();
+    expect(screen.getByText("Falta el archivo del fallo")).toBeTruthy();
+    expect(screen.getByText("Falta el archivo del fallo (.docx)")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Descargar fallo" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Descargar todo (.zip)" })).toBeTruthy();
   });
 });

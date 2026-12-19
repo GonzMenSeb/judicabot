@@ -110,7 +110,7 @@ function PreviaFallo() {
   return (
     <>
       <Pagina etiqueta="Primera página" pie={pie}>
-        <Logo />
+        {b && <Logo />}
         <p class="fmt-c fmt-n">
           <V k="nombre" mayus={b} />
         </p>

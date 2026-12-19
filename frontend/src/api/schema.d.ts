@@ -322,6 +322,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/casos/{caso_id}/formato": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Aplicar Formato Al Caso */
+        post: operations["aplicar_formato_al_caso_api_casos__caso_id__formato_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/casos/{caso_id}/resumen": {
         parameters: {
             query?: never;
@@ -879,6 +896,18 @@ export interface components {
             /** Grupo */
             grupo: string;
             /**
+             * Max Caracteres
+             * @default 500
+             */
+            max_caracteres: number;
+            /** Max Lineas */
+            max_lineas?: number | null;
+            /**
+             * Obligatorio
+             * @default false
+             */
+            obligatorio: boolean;
+            /**
              * Tipo
              * @enum {string}
              */
@@ -1350,6 +1379,15 @@ export interface components {
             campo: string;
             /** Mensaje */
             mensaje: string;
+        };
+        /** FormatoAplicado */
+        FormatoAplicado: {
+            /**
+             * Plantilla Gen
+             * @enum {string}
+             */
+            plantilla_gen: "A" | "B";
+            valores: components["schemas"]["Despacho"];
         };
         /** FormatoCuerpo */
         FormatoCuerpo: {
@@ -2791,6 +2829,51 @@ export interface operations {
             };
         };
     };
+    aplicar_formato_al_caso_api_casos__caso_id__formato_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                caso_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FormatoAplicado"];
+                };
+            };
+            /** @description Caso no encontrado. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description La redacción ya inició o hay una ejecución en curso: el caso conserva su formato. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     resumen_del_caso_api_casos__caso_id__resumen_get: {
         parameters: {
             query?: never;
@@ -3083,6 +3166,13 @@ export interface operations {
                 content: {
                     "application/json": unknown;
                 };
+            };
+            /** @description Caso no encontrado o sin archivos generados. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

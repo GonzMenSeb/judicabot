@@ -561,6 +561,18 @@ def test_zip_con_rutas_relativas(cliente, caso, con_salidas):
     assert cliente.get("/api/casos/nada/zip").status_code == 404
 
 
+def test_zip_de_un_caso_sin_archivos_generados_responde_404_con_mensaje(cliente, caso, tmp_path):
+    r = cliente.get(f"/api/casos/{caso}/zip")
+    assert r.status_code == 404
+    assert r.json()["detail"] == "Este caso aún no tiene archivos generados para descargar."
+    trabajo = tmp_path / "casos" / caso / "salidas" / "trabajo"
+    trabajo.mkdir(parents=True)
+    (trabajo / "previo.vista.json").write_bytes(b"{}")
+    assert cliente.get(f"/api/casos/{caso}/zip").status_code == 404
+    (trabajo / "previo.docx").write_bytes(b"PK")
+    assert cliente.get(f"/api/casos/{caso}/zip").status_code == 200
+
+
 def test_run_iniciar(cliente, caso, api):
     r = cliente.post(f"/api/casos/{caso}/run", json={"cmd": "iniciar"})
     assert r.status_code == 200

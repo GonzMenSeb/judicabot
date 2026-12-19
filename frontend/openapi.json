@@ -440,6 +440,27 @@
             "title": "Grupo",
             "type": "string"
           },
+          "max_caracteres": {
+            "default": 500,
+            "title": "Max Caracteres",
+            "type": "integer"
+          },
+          "max_lineas": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Lineas"
+          },
+          "obligatorio": {
+            "default": false,
+            "title": "Obligatorio",
+            "type": "boolean"
+          },
           "tipo": {
             "enum": [
               "texto",
@@ -1775,6 +1796,27 @@
           "mensaje"
         ],
         "title": "FaltanteDecision",
+        "type": "object"
+      },
+      "FormatoAplicado": {
+        "properties": {
+          "plantilla_gen": {
+            "enum": [
+              "A",
+              "B"
+            ],
+            "title": "Plantilla Gen",
+            "type": "string"
+          },
+          "valores": {
+            "$ref": "#/components/schemas/Despacho"
+          }
+        },
+        "required": [
+          "valores",
+          "plantilla_gen"
+        ],
+        "title": "FormatoAplicado",
         "type": "object"
       },
       "FormatoCuerpo": {
@@ -4242,6 +4284,54 @@
         "summary": "Pagina Expediente"
       }
     },
+    "/api/casos/{caso_id}/formato": {
+      "post": {
+        "operationId": "aplicar_formato_al_caso_api_casos__caso_id__formato_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "caso_id",
+            "required": true,
+            "schema": {
+              "title": "Caso Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FormatoAplicado"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Caso no encontrado."
+          },
+          "409": {
+            "description": "La redacción ya inició o hay una ejecución en curso: el caso conserva su formato."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Aplicar Formato Al Caso",
+        "tags": [
+          "formato"
+        ]
+      }
+    },
     "/api/casos/{caso_id}/resumen": {
       "get": {
         "operationId": "resumen_del_caso_api_casos__caso_id__resumen_get",
@@ -4636,6 +4726,9 @@
               }
             },
             "description": "Successful Response"
+          },
+          "404": {
+            "description": "Caso no encontrado o sin archivos generados."
           },
           "422": {
             "content": {

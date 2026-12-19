@@ -4,6 +4,7 @@ import { FECHA_MAX, FECHA_MIN } from "../../estado/fechas";
 import { Boton, Chip } from "../../ui";
 import {
   admiteOrdenes,
+  aDecision,
   agregarDerecho,
   agregarLibre,
   agregarOrden,
@@ -13,6 +14,7 @@ import {
   DISPOSICIONES_DERECHO,
   DISPOSICIONES_REPARO,
   elegirSustitutiva,
+  conTerminoPrevio,
   SUSTITUTIVAS,
   RESULTADOS,
   sustitutivaEfectiva,
@@ -58,12 +60,31 @@ function Campo({ id, etiqueta, ayuda, error, class: clase, children }: PropsCamp
   );
 }
 
-function Casilla({ id, checked, onChange, children }: { id: string; checked: boolean; onChange: (v: boolean) => void; children: ComponentChildren }) {
+interface PropsCasilla {
+  id: string;
+  checked: boolean;
+  onChange: (v: boolean) => void;
+  children: ComponentChildren;
+  disabled?: boolean;
+  nota?: string;
+  error?: string | undefined;
+}
+
+function Casilla({ id, checked, onChange, children, disabled, nota, error }: PropsCasilla) {
+  const descripcion = [nota ? `${id}-nota` : "", error ? `${id}-error` : ""].filter(Boolean).join(" ");
   return (
-    <label class="dec-interr" for={id}>
-      <input id={id} type="checkbox" checked={checked} onChange={(e) => onChange(e.currentTarget.checked)} />
-      <span>{children}</span>
-    </label>
+    <div class="dec-casilla">
+      <label class="dec-interr" for={id}>
+        <input id={id} type="checkbox" checked={checked} disabled={disabled} aria-invalid={error ? "true" : undefined} aria-describedby={descripcion || undefined} onChange={(e) => onChange(e.currentTarget.checked)} />
+        <span>{children}</span>
+      </label>
+      {nota && <small id={`${id}-nota`}>{nota}</small>}
+      {error && (
+        <small class="dec-error" id={`${id}-error`}>
+          {error}
+        </small>
+      )}
+    </div>
   );
 }
 
@@ -270,39 +291,50 @@ export function Derechos({ f, cambiar, err }: PropsSeccion) {
   );
 }
 
-function TarjetaOrden({ o, i, cambiar, err }: { o: OrdenForm; i: number; cambiar: Cambiar; err: PropsSeccion["err"] }) {
+function TarjetaOrden({ o, i, sinReferente, cambiar, err }: { o: OrdenForm; i: number; sinReferente: boolean; cambiar: Cambiar; err: PropsSeccion["err"] }) {
   const editar = (parche: Partial<OrdenForm>) => cambiar((x) => ({ ...x, ordenes: x.ordenes.map((y) => (y.id === o.id ? { ...y, ...parche } : y)) }));
   const eDest = err(`ordenes.${i}.destinatario`);
   const eConducta = err(`ordenes.${i}.conducta`);
   const ePlazo = err(`ordenes.${i}.plazo.n`);
+  const eMismo = err(`ordenes.${i}.mismo_termino`);
   const base = `dec-orden-${o.id}`;
+  const ordena = o.verbo === "ORDENAR";
+  const notaMismo = !ordena ? "Solo aplica a ORDENAR." : !o.mismo && sinReferente ? "Solo se puede usar si la orden anterior en el RESUELVE tiene plazo." : undefined;
   return (
     <div class="dec-orden" role="group" aria-label={`Orden ${i + 1}`}>
       <div class="dec-orden-fila">
         <Campo id={`${base}-destinatario`} etiqueta="Destinatario" ayuda="Con artículo: «el BANCO X», «la EPS Y»." error={eDest}>
           <input {...atributos(`${base}-destinatario`, eDest, true)} type="text" placeholder="la EPS HORIZONTE SALUD S.A.S." value={o.destinatario} onInput={(e) => editar({ destinatario: e.currentTarget.value })} />
         </Campo>
-        <Campo id={`${base}-plazo`} etiqueta="Plazo" error={ePlazo}>
-          <input {...atributos(`${base}-plazo`, ePlazo)} type="number" min="1" max="999999" value={o.n} disabled={o.mismo} onInput={(e) => editar({ n: e.currentTarget.value })} />
-        </Campo>
-        <Campo id={`${base}-unidad`} etiqueta="Unidad">
-          <select id={`${base}-unidad`} value={o.unidad} disabled={o.mismo} onChange={(e) => editar({ unidad: e.currentTarget.value as typeof o.unidad })}>
-            {UNIDADES.map(([v, t]) => (
-              <option key={v} value={v}>
-                {t}
-              </option>
-            ))}
-          </select>
-        </Campo>
+        {ordena ? (
+          <>
+            <Campo id={`${base}-plazo`} etiqueta="Plazo" error={o.mismo ? undefined : ePlazo}>
+              <input {...atributos(`${base}-plazo`, o.mismo ? undefined : ePlazo)} type="number" min="1" max="999999" value={o.n} disabled={o.mismo} onInput={(e) => editar({ n: e.currentTarget.value })} />
+            </Campo>
+            <Campo id={`${base}-unidad`} etiqueta="Unidad">
+              <select id={`${base}-unidad`} value={o.unidad} disabled={o.mismo} onChange={(e) => editar({ unidad: e.currentTarget.value as typeof o.unidad })}>
+                {UNIDADES.map(([v, t]) => (
+                  <option key={v} value={v}>
+                    {t}
+                  </option>
+                ))}
+              </select>
+            </Campo>
+          </>
+        ) : (
+          <p class="dec-sin-plazo" id={`${base}-sin-plazo`}>
+            {o.verbo} no lleva plazo. Para darle uno, cambie el verbo a ORDENAR en «Más opciones».
+          </p>
+        )}
       </div>
-      <Campo id={`${base}-conducta`} etiqueta="Qué debe hacer" error={eConducta}>
-        <textarea {...atributos(`${base}-conducta`, eConducta)} rows={3} placeholder="Autorizar y entregar el medicamento prescrito sin dilaciones" value={o.conducta} onInput={(e) => editar({ conducta: e.currentTarget.value })} />
+      <Campo id={`${base}-conducta`} etiqueta="Qué debe hacer" ayuda="Escríbalo como continúa la frase del RESUELVE: verbo en subjuntivo y minúscula inicial (autorice, entregue, informe)." error={eConducta}>
+        <textarea {...atributos(`${base}-conducta`, eConducta, true)} rows={3} placeholder="autorice y entregue el medicamento prescrito sin dilaciones" value={o.conducta} onInput={(e) => editar({ conducta: e.currentTarget.value })} />
       </Campo>
-      <details class="dec-mas">
+      <details class="dec-mas" open={Boolean(eMismo) || undefined}>
         <summary>Más opciones</summary>
         <div class="dec-orden-mas">
           <Campo id={`${base}-verbo`} etiqueta="Verbo">
-            <select id={`${base}-verbo`} value={o.verbo} onChange={(e) => editar({ verbo: e.currentTarget.value as typeof o.verbo })}>
+            <select id={`${base}-verbo`} value={o.verbo} onChange={(e) => editar({ verbo: e.currentTarget.value as typeof o.verbo, mismo: false })}>
               {VERBOS.map((v) => (
                 <option key={v} value={v}>
                   {v}
@@ -313,7 +345,7 @@ function TarjetaOrden({ o, i, cambiar, err }: { o: OrdenForm; i: number; cambiar
           <Campo id={`${base}-condicion`} etiqueta="Condición">
             <input id={`${base}-condicion`} type="text" placeholder="Opcional" value={o.condicion} onInput={(e) => editar({ condicion: e.currentTarget.value })} />
           </Campo>
-          <Casilla id={`${base}-mismo`} checked={o.mismo} onChange={(v) => editar({ mismo: v })}>
+          <Casilla id={`${base}-mismo`} checked={o.mismo} onChange={(v) => editar({ mismo: v })} disabled={!ordena || (!o.mismo && sinReferente)} nota={notaMismo} error={eMismo}>
             Mismo término de la orden anterior
           </Casilla>
         </div>
@@ -332,6 +364,8 @@ function TarjetaOrden({ o, i, cambiar, err }: { o: OrdenForm; i: number; cambiar
 
 export function Ordenes({ f, cambiar, err }: PropsSeccion) {
   const errGeneral = err("ordenes");
+  const { ordenes, orden_numerales } = aDecision(f);
+  const terminos = conTerminoPrevio(ordenes, orden_numerales);
   const sub =
     sustitutivaEfectiva(f) === "AMPARAR"
       ? "Qué debe hacer cada destinatario y en cuánto tiempo."
@@ -339,7 +373,7 @@ export function Ordenes({ f, cambiar, err }: PropsSeccion) {
   return (
     <Seccion id="dec-ordenes" titulo="Órdenes" sub={sub} oculta={!admiteOrdenes(f)}>
       {f.ordenes.map((o, i) => (
-        <TarjetaOrden key={o.id} o={o} i={i} cambiar={cambiar} err={err} />
+        <TarjetaOrden key={o.id} o={o} i={i} sinReferente={!terminos.has(i)} cambiar={cambiar} err={err} />
       ))}
       {errGeneral && (
         <small class="dec-error" role="alert">

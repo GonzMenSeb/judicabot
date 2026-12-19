@@ -261,6 +261,26 @@ describe("Documentos", () => {
     expect(screen.queryByRole("button", { name: "Volver a leer el expediente" })).toBeNull();
   });
 
+  it("ofrece usar el formato actual si cambió después de crear el caso, y solo mientras la redacción no inicia", async () => {
+    const despacho = { juez: "JUEZ DEL CASO", ciudad: "Medellín" };
+    const rutas = {
+      "GET /api/casos/c1/config": () => ok({ despacho, plantilla_gen: "B" }),
+      "GET /api/formato": () => ok({ campos: [], valores: { ...despacho, juez: "JUEZ NUEVO" }, plantilla_gen: "B", documentos: [] }),
+    };
+    base(estadoRevision(), rutas);
+    render(<Documentos caso="c1" />);
+
+    expect(await screen.findByRole("button", { name: "Usar el formato actual" })).toBeTruthy();
+    expect(screen.getByText(/JUEZ DEL CASO · Medellín · Generación B\./)).toBeTruthy();
+
+    cleanup();
+    base({ ...estadoRevision(), estado: "esperando_decision" }, rutas);
+    render(<Documentos caso="c1" />);
+
+    expect(await screen.findByText(/El caso conserva su formato\. Para usar el nuevo, cree otro caso\./)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Usar el formato actual" })).toBeNull();
+  });
+
   it("indica Reglas del código cuando Jev no opinó y muestra faltantes y esperados", async () => {
     const sinJev = { jev_rol: null, jev_confianza: null, jev_umbral: null };
     base(

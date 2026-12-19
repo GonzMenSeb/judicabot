@@ -1,6 +1,22 @@
 import type { CampoFormato, Despacho, FormatoCuerpo, FormatoRespuesta } from "../../api/contrato";
 import type { MockRuta } from "../../api/mock";
 
+const OBLIGATORIOS_MOCK = new Set([
+  "nombre",
+  "nombre_corto",
+  "nombre_cuerpo",
+  "ciudad",
+  "juez",
+  "cargo_juez",
+  "escribiente",
+  "cargo_escribiente",
+  "firmante_oficio",
+  "cargo_firmante_oficio",
+  "cargo_evaluador",
+  "cierre_fallo",
+  "cierre_auto",
+]);
+
 const campo = (
   clave: string,
   etiqueta: string,
@@ -8,7 +24,17 @@ const campo = (
   tipo: CampoFormato["tipo"],
   grupo: string,
   ...documentos: string[]
-): CampoFormato => ({ clave, etiqueta, ayuda, tipo, grupo, documentos });
+): CampoFormato => ({
+  clave,
+  etiqueta,
+  ayuda,
+  tipo,
+  grupo,
+  documentos,
+  obligatorio: OBLIGATORIOS_MOCK.has(clave),
+  max_caracteres: tipo === "lista" ? 200 : 500,
+  max_lineas: tipo === "lista" ? 20 : null,
+});
 
 export const DOCUMENTOS_MOCK: FormatoRespuesta["documentos"] = [
   { id: "fallo", nombre: "Fallo de segunda instancia" },
