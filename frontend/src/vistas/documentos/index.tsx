@@ -126,9 +126,11 @@ function VistaDocumentos({ caso }: { caso: string }) {
 
   const ingesta: ResumenIngesta | null = estado ? ingestaDe(estado) : null;
   const autoBase = ingesta?.auto ?? AUTO_VACIO;
+  const autoIlegible = ingesta?.auto_ilegible === true;
   // Con el historial perdido el servidor ya no acepta cambiar los roles ni el auto (borraría el fallo): solo lectura.
   const editable = Boolean(estado && (estado.estado === "revision" || estado.estado === "incompleto") && !trabajo && !estado.historial_perdido);
   const cuerpo = cuerpoRevision(cambios, autoBase, edicion);
+  if (autoIlegible && editable) cuerpo.auto = { ...autoBase, ...cuerpo.auto };
   const nRoles = Object.keys(cambios).length;
   const porConfirmar = ingesta ? sinConfirmar(ingesta.documentos, cambios) : [];
   const sinTexto = ingesta ? obligatoriosSinTexto(ingesta) : [];
@@ -278,7 +280,7 @@ function VistaDocumentos({ caso }: { caso: string }) {
     setAviso(null);
     setGuardando(true);
     try {
-      if (await guardarRevision()) mostrarToast("Cambios guardados.", { tipo: "ok" });
+      if (await guardarRevision()) mostrarToast(autoIlegible && editable ? "Datos del auto recuperados y guardados." : "Cambios guardados.", { tipo: "ok" });
     } finally {
       setGuardando(false);
     }
@@ -290,7 +292,7 @@ function VistaDocumentos({ caso }: { caso: string }) {
   };
 
   const iniciar = async () => {
-    if (iniciandoAhora.current) return;
+    if (iniciandoAhora.current || autoIlegible) return;
     iniciandoAhora.current = true;
     setAviso(null);
     // La confirmación del descarte solo sobrevive a la reentrada deliberada por el diálogo de la clave.
@@ -343,7 +345,7 @@ function VistaDocumentos({ caso }: { caso: string }) {
   };
 
   const solicitarInicio = () => {
-    if (iniciandoAhora.current) return;
+    if (iniciandoAhora.current || autoIlegible) return;
     sinTextoConfirmados.current = {};
     if (porConfirmar.length || sinTextoAlIniciar.length) setConfirmandoRevisar(true);
     else void iniciar();
@@ -639,6 +641,7 @@ function VistaDocumentos({ caso }: { caso: string }) {
         base={autoBase}
         edicion={edicion}
         editable={editable}
+        autoIlegible={autoIlegible}
         onCambio={cambiarAuto}
         errores={erroresDelAuto}
         avisos={avisosDelAuto}
@@ -659,6 +662,8 @@ function VistaDocumentos({ caso }: { caso: string }) {
         estado={estado.estado}
         enCurso={Boolean(trabajo)}
         resumenCambios={resumenCambios}
+        autoIlegible={autoIlegible}
+        autoEditable={editable}
         modelo={modelo}
         guardando={guardando}
         iniciando={iniciando}

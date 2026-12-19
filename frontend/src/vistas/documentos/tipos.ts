@@ -63,6 +63,7 @@ export interface ResumenIngesta {
   docs_ajenos: string[];
   docs_revisar: string[];
   auto: DatosAuto;
+  auto_ilegible?: boolean;
 }
 
 export type EstadoApi = "sin_iniciar" | "revision" | "incompleto" | "esperando_decision" | "corriendo" | "terminado" | "error";

@@ -148,6 +148,37 @@ afterEach(() => {
 });
 
 describe("Documentos", () => {
+  it("avisa que el auto está dañado, no permite iniciar y guarda todos los datos solo al confirmar la recuperación", async () => {
+    const res = ingesta(DOCS, { auto_ilegible: true });
+    const llamadas = base(estadoRevision(res), {
+      "PUT /api/casos/c1/revision": () => ok(estadoRevision()),
+    });
+    render(<Documentos caso="c1" />);
+
+    expect(await screen.findByText("No se pudieron leer todos los datos guardados del auto")).toBeTruthy();
+    expect(screen.getByText(/Compárelos con el auto original/)).toBeTruthy();
+    const iniciar = screen.getByRole<HTMLButtonElement>("button", { name: "Iniciar redacción" });
+    expect(iniciar.disabled).toBe(true);
+    expect(llamadas.some((l) => l.ruta.endsWith("/revision"))).toBe(false);
+
+    fireEvent.input(screen.getByLabelText("Firmante", { exact: true }), { target: { value: "Ana Ejemplo" } });
+    fireEvent.click(screen.getByRole("button", { name: "Guardar datos recuperados del auto" }));
+    await waitFor(() => expect(iniciar.disabled).toBe(false));
+    expect(llamadas.find((l) => l.ruta.endsWith("/revision"))?.cuerpo).toEqual({ auto: { ...res.auto, firmante: "Ana Ejemplo" } });
+    expect(screen.queryByText("No se pudieron leer todos los datos guardados del auto")).toBeNull();
+    expect(cuerpoDe(llamadas)).toEqual([]);
+  });
+
+  it("si ya se inició la redacción, explica cómo restaurar el auto y no permite editarlo", async () => {
+    const res = ingesta(DOCS, { auto_ilegible: true });
+    base({ ...estadoRevision(), estado: "esperando_decision", ingesta: res });
+    render(<Documentos caso="c1" />);
+
+    expect(await screen.findByText(/Pida al administrador restaurar una copia válida de auto.json/)).toBeTruthy();
+    expect(screen.getByLabelText<HTMLInputElement>("Firmante", { exact: true }).disabled).toBe(true);
+    expect(screen.queryByRole("button", { name: "Guardar datos recuperados del auto" })).toBeNull();
+  });
+
   it("muestra los documentos con rol, confianza de Jev y evidencia", async () => {
     base(estadoRevision());
     render(<Documentos caso="c1" />);

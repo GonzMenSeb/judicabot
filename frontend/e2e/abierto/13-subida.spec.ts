@@ -1,5 +1,5 @@
 import type { APIRequestContext, Page } from "@playwright/test";
-import { appendFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { casosDir, copiarInsumos, crearCaso, elegirCarpeta, expect, idDeCaso, proxyLento, raiz, test } from "../apoyo";
 
@@ -265,4 +265,28 @@ test("un caso.json dañado se explica en español y «Procesar los documentos» 
   await expect(page.getByText("9 documentos").first()).toBeVisible();
   const estado = (await (await request.get(`/api/casos/${id}/estado`)).json()) as { estado: string };
   expect(estado.estado).toBe("revision");
+});
+
+test("un auto.json incompleto conserva datos legibles y exige revisarlos antes de redactar", async ({ page, request }) => {
+  const nombre = "Caso con auto.json dañado";
+  await crearCaso(page, nombre);
+  const id = await idDeCaso(request, nombre);
+  const archivo = join(casosDir(), id, "auto.json");
+  writeFileSync(archivo, '{"accionante": 7, "firmante": "Ana Ejemplo"}');
+  await page.reload();
+
+  const aviso = page.getByText("No se pudieron leer todos los datos guardados del auto");
+  await expect(aviso).toBeVisible();
+  await expect(page.getByLabel("Firmante", { exact: true })).toHaveValue("Ana Ejemplo");
+  const iniciar = page.getByRole("button", { name: "Iniciar redacción" });
+  await expect(iniciar).toBeDisabled();
+  const rechazo = await request.post(`/api/casos/${id}/run`, { data: { cmd: "iniciar" } });
+  expect(rechazo.status()).toBe(422);
+  expect((await rechazo.json()).detail).toContain("Guardar datos recuperados del auto");
+
+  await page.getByLabel("Accionante", { exact: true }).fill("Marta corregida");
+  await page.getByRole("button", { name: "Guardar datos recuperados del auto" }).click();
+  await expect(aviso).toBeHidden();
+  await expect(iniciar).toBeEnabled();
+  expect(JSON.parse(readFileSync(archivo, "utf8"))).toMatchObject({ accionante: "Marta corregida", firmante: "Ana Ejemplo" });
 });

@@ -605,7 +605,7 @@ def ejecutar(caso_id: str, body: RunBody) -> dict[str, str]:
             raise HTTPException(422, {"mensaje": f"Su decisión no se aplicó: {motivos}", "errores": rechazos})
     from collections import deque
 
-    from tutela2 import descarte, ediciones, eventos
+    from tutela2 import descarte, ediciones, eventos, expediente
 
     job = {"id": uuid.uuid4().hex, "caso": caso_id, "cmd": body.cmd, "estado": "corriendo", "log": deque(maxlen=200), "resultado": None, "error": None}
     with _LOCK:
@@ -624,6 +624,13 @@ def ejecutar(caso_id: str, body: RunBody) -> dict[str, str]:
                 raise HTTPException(422, {"codigo": "obligatorios_sin_texto", "mensaje": aviso})
         if body.cmd == "decidir" and ediciones.hay_conflictos(caso_dir):
             raise HTTPException(409, "Hay conflictos de edición sin resolver en el borrador: resuélvalos antes de decidir.")
+        if body.cmd == "iniciar" or (body.cmd == "decidir" and body.decision.get("accion") == "decidir"):
+            try:
+                expediente.leer_auto(caso_dir)
+            except expediente.AutoIlegible as e:
+                raise HTTPException(422, str(e)) from e
+            except OSError as e:
+                raise HTTPException(503, almacenamiento.describir(e, caso_dir) or "No se pudo leer auto.json. Pida al administrador revisar el disco del caso.") from e
         # Mismo orden que ``api.decidir`` y el Dock: primero los conflictos de edición, luego los apoderados.
         if body.cmd == "decidir" and body.decision.get("accion") == "decidir":
             bloqueo = _bloqueo_apoderados(caso_dir)
