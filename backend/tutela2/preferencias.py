@@ -140,12 +140,26 @@ def _quitar(datos: dict[str, Any], ruta: tuple[Any, ...]) -> None:
         datos.pop(ruta[-1], None)
 
 
-_IGNORADAS_POR_POLITICA = frozenset({"modelo_no_permitido", "razonamiento_no_admitido"})
+def _motivo(e: Any) -> str:
+    ctx = e.get("ctx") or {}
+    if e["type"] == "modelo_no_permitido":
+        return "no es un modelo permitido"
+    if e["type"] == "razonamiento_no_admitido":
+        return f"con {ctx.get('modelo')} debe ser uno de: {', '.join(ctx.get('admitidos', []))}"
+    return validacion.mensaje_campo(e).rstrip(".")
+
+
+def _dejada_por_la_politica(e: Any) -> bool:
+    """Un modelo que existe en el catálogo y solo lo deja fuera ``TUTELA2_MODELOS_PERMITIDOS``: política del servidor, no un archivo dañado."""
+    if e["type"] != "modelo_no_permitido":
+        return False
+    return e.get("input") in (cfgmod.MODELOS_GEMINI if tuple(e["loc"]) == ("gemini", "modelo") else cfgmod.MODELOS)
 
 
 def _depurar_con_ignoradas(bruto: Any, origen: str) -> tuple[Preferencias, list[str]]:
     """Las preferencias válidas de ``bruto`` y, de las que se descartaron, «campo (motivo)»; las que solo dejó fuera
-    ``TUTELA2_MODELOS_PERMITIDOS`` no cuentan: es la política del servidor, no un archivo dañado."""
+    ``TUTELA2_MODELOS_PERMITIDOS`` no cuentan. Un nombre de modelo que no existe o un nivel de razonamiento que el modelo
+    no admite sí: son valores que no sirven."""
     if not isinstance(bruto, dict):
         return Preferencias(), []
     bruto = copy.deepcopy(bruto)
@@ -156,8 +170,8 @@ def _depurar_con_ignoradas(bruto: Any, origen: str) -> tuple[Preferencias, list[
         except ValidationError as exc:
             for e in exc.errors():
                 log.warning("Se ignora la preferencia %s de %s: %s", ".".join(map(str, e["loc"])), origen, e["type"])
-                if e["type"] not in _IGNORADAS_POR_POLITICA:
-                    ignoradas.append(f"«{'.'.join(map(str, e['loc']))}» ({validacion.mensaje_campo(e).rstrip('.')})")
+                if not _dejada_por_la_politica(e):
+                    ignoradas.append(f"«{'.'.join(map(str, e['loc']))}» ({_motivo(e)})")
                 _quitar(bruto, e["loc"])
     return Preferencias(), ignoradas
 

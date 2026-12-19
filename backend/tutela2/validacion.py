@@ -70,6 +70,8 @@ def leer_json_objeto(ruta: Path) -> tuple[dict[str, Any] | None, str | None]:
         return None, "está vacío" if not texto.strip() else f"no es un JSON válido (línea {e.lineno}, columna {e.colno})"
     except RecursionError:
         return None, "no es un JSON válido (demasiados niveles anidados)"
+    except ValueError:
+        return None, "no es un JSON válido (un número tiene demasiados dígitos)"
     if not isinstance(datos, dict):
         return None, "debe contener un objeto JSON entre llaves"
     return datos, None

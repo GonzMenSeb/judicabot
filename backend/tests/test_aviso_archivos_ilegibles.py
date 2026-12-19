@@ -246,3 +246,41 @@ def test_devolver_el_get_con_su_aviso_se_acepta_y_el_aviso_no_se_guarda(cliente,
     r = cliente.put("/api/ia", json=leido)
     assert r.status_code == 200 and r.json()["effort"] == "max"
     assert "aviso" not in json.loads((casos / ".preferencias.json").read_text(encoding="utf-8"))
+
+
+def test_un_modelo_que_no_existe_o_un_nivel_que_el_modelo_no_admite_si_se_avisan_y_se_respaldan(cliente, casos):
+    (casos / ".preferencias.json").write_text(json.dumps({"modelo": "claude-inventado", "effort": "low"}), encoding="utf-8")
+    r = cliente.get("/api/ia").json()
+    assert "«modelo» (no es un modelo permitido)" in r["aviso"] and r["modelo"] == "claude-sonnet-5-5" and r["effort"] == "low"
+    assert cliente.put("/api/ia", json={"effort": "medium"}).status_code == 200
+    assert len(_copias(casos, ".preferencias.json")) == 1
+
+    incompatible = {"proveedor": "gemini", "gemini": {"modelo": "gemini-4-carbon", "razonamiento": "xhigh"}}
+    (casos / ".preferencias.json").write_text(json.dumps(incompatible), encoding="utf-8")
+    r = cliente.get("/api/ia").json()
+    assert "«gemini.razonamiento» (con gemini-4-carbon debe ser uno de: low, medium, high)" in r["aviso"]
+
+
+def test_un_modelo_valido_que_solo_deja_fuera_la_politica_del_servidor_no_se_avisa_pero_uno_inventado_si(cliente, casos, monkeypatch):
+    monkeypatch.setenv("TUTELA2_MODELOS_PERMITIDOS", "claude-sonnet-5-5")
+    (casos / ".preferencias.json").write_text(json.dumps({"modelo": "claude-opus-5-5"}), encoding="utf-8")
+    assert cliente.get("/api/ia").json()["aviso"] is None
+    (casos / ".preferencias.json").write_text(json.dumps({"modelo": "claude-inventado"}), encoding="utf-8")
+    assert "«modelo»" in cliente.get("/api/ia").json()["aviso"]
+
+
+def test_un_numero_de_miles_de_digitos_es_un_archivo_ilegible_y_no_un_500(cliente, casos):
+    enorme = ('{"max_tokens": ' + "9" * 5000 + "}").encode()
+    (casos / ".preferencias.json").write_bytes(enorme)
+    r = cliente.get("/api/ia")
+    assert r.status_code == 200 and "un número tiene demasiados dígitos" in r.json()["aviso"]
+    r = cliente.put("/api/ia", json={"effort": "low"})
+    assert r.status_code == 200
+    assert _copias(casos, ".preferencias.json")[0].read_bytes() == enorme
+
+    (casos / ".formato.json").write_bytes(('{"plantilla_gen": ' + "9" * 5000 + "}").encode())
+    r = cliente.get("/api/formato")
+    assert r.status_code == 200 and "un número tiene demasiados dígitos" in r.json()["aviso"]
+    actual = r.json()
+    r = cliente.put("/api/formato", json={"valores": actual["valores"], "plantilla_gen": "B", "version_base": actual["version"]})
+    assert r.status_code == 200 and len(_copias(casos, ".formato.json")) == 1
