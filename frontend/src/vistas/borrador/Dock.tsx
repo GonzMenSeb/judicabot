@@ -1,5 +1,7 @@
 import "./dock.css";
 import { Boton, cx } from "../../ui";
+import { mensajeDock } from "../avanceCaso";
+import type { Interrupcion } from "../avanceCaso";
 
 export interface PropsDock {
   pendientes: number;
@@ -13,6 +15,8 @@ export interface PropsDock {
   motivoNoCorregir: string | null;
   alCorregir: () => void;
   conflictos?: number;
+  /** El caso quedó en error y no hay ejecución en curso: lo que se ve es el borrador de antes y no hay decisión que enviar hasta continuar. */
+  interrupcion?: Interrupcion | null;
 }
 
 type Tono = "alerta" | "ok" | "info";
@@ -53,9 +57,9 @@ function mensaje({ pendientes, revisados, total, enCurso, bloqueo, alertas = "li
 }
 
 export function Dock(props: PropsDock) {
-  const { enCurso, bloqueo, hrefDecision, puedeCorregir, motivoNoCorregir, alCorregir, conflictos = 0 } = props;
-  const { tono, titulo, linea } = mensaje(props);
-  const bloqueado = conflictos > 0 && !enCurso;
+  const { enCurso, bloqueo, hrefDecision, puedeCorregir, motivoNoCorregir, alCorregir, conflictos = 0, interrupcion } = props;
+  const bloqueado = (conflictos > 0 && !enCurso) || !!interrupcion;
+  const { tono, titulo, linea } = interrupcion ? mensajeDock(interrupcion) : mensaje(props);
   return (
     <div class="bor-dock">
       <div class="bor-dock-fila">

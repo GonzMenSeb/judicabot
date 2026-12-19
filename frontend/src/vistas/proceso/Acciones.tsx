@@ -35,7 +35,10 @@ export function AccionFinal({ caso, estado }: { caso: string; estado: EstadoCaso
 interface PropsError {
   caso: string;
   mensaje: string;
-  cmd: string | null;
+  /** La última decisión del caso (`decidir` o `rehacer_*`): dice a dónde se vuelve y qué se explica. */
+  accion: string | null;
+  /** El servidor ya no tiene el trabajo que se seguía: se reinició y la ejecución quedó a medias. */
+  perdida?: boolean;
   tope?: boolean;
   correccion?: string;
   proveedor?: ProveedorCaso | null;
@@ -43,7 +46,13 @@ interface PropsError {
   alReintentar: () => void;
 }
 
-export function BloqueError({ caso, mensaje, cmd, tope = false, correccion, proveedor = null, alNuevoJob, alReintentar }: PropsError) {
+function destinoDe(accion: string | null): { ruta: string; texto: string } {
+  if (accion === "decidir") return { ruta: "decision", texto: "Volver a la decisión" };
+  if (accion?.startsWith("rehacer")) return { ruta: "borrador", texto: "Volver al borrador" };
+  return { ruta: "documentos", texto: "Volver a documentos" };
+}
+
+export function BloqueError({ caso, mensaje, accion, perdida = false, tope = false, correccion, proveedor = null, alNuevoJob, alReintentar }: PropsError) {
   const [cargando, setCargando] = useState(false);
   const [confirmando, setConfirmando] = useState(false);
   const [confirmandoDescarte, setConfirmandoDescarte] = useState<string | null>(null);
@@ -78,7 +87,8 @@ export function BloqueError({ caso, mensaje, cmd, tope = false, correccion, prov
     }
   };
 
-  const haciaDecision = cmd === "decidir";
+  const destino = destinoDe(accion);
+  const correccionFallida = Boolean(accion?.startsWith("rehacer"));
   const descartar = async (punto: string) => {
     setCargando(true);
     try {
@@ -96,7 +106,7 @@ export function BloqueError({ caso, mensaje, cmd, tope = false, correccion, prov
       <Aviso
         class={correccion ? "tz-aviso tz-aviso-correccion" : "tz-aviso"}
         tipo="error"
-        titulo="La ejecución se detuvo"
+        titulo={perdida ? "La ejecución se interrumpió" : "La ejecución se detuvo"}
         acciones={
           <>
             {tope ? (
@@ -114,12 +124,12 @@ export function BloqueError({ caso, mensaje, cmd, tope = false, correccion, prov
               </Boton>
             )}
             {/Inteligencia artificial/.test(mensaje) && <Boton href="#/configuracion/ia">Ir a Inteligencia artificial</Boton>}
-            <Boton href={`${baseCaso(caso)}/${haciaDecision ? "decision" : "documentos"}`}>
-              {haciaDecision ? "Volver a la decisión" : "Volver a documentos"}
-            </Boton>
+            <Boton href={`${baseCaso(caso)}/${destino.ruta}`}>{destino.texto}</Boton>
           </>
         }
       >
+        {perdida && "El servidor ya no tiene esta ejecución: se reinició o la perdió. "}
+        {correccionFallida && "Su corrección no se aplicó: el borrador sigue como estaba antes de pedirla. "}
         {mensaje}
       </Aviso>
       <Dialogo

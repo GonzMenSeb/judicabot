@@ -51,6 +51,7 @@ interface Servidor {
   descarteStatus: number;
   claves: { api_key?: boolean; gemini_key?: boolean } | null;
   claveGuardada: unknown;
+  jobStatus: number | null;
 }
 
 let servidor: Servidor;
@@ -85,6 +86,7 @@ function instalarFetch() {
       }
       const job = /^\/api\/jobs\/([^/]+)$/.exec(ruta)?.[1];
       if (job) {
+        if (servidor.jobStatus) return json({ detail: "boom" }, servidor.jobStatus);
         const datos = servidor.jobs[job];
         return datos ? json({ id: job, estado: "corriendo", error: null, ...datos }) : json({ detail: "Job no encontrado." }, 404);
       }
@@ -117,6 +119,7 @@ beforeEach(() => {
     descarteStatus: 200,
     claves: null,
     claveGuardada: null,
+    jobStatus: null,
   };
   estadoServidor.value = null;
   jobActual.value = null;
@@ -258,13 +261,32 @@ describe("proceso en vivo", () => {
     expect(within(alerta).queryByRole("button", { name: "Continuar" })).toBeNull();
   });
 
-  it("si el error ocurrió al decidir, «Volver» lleva a la decisión", async () => {
+  it("si el error ocurrió después de guardar la decisión, «Volver» lleva a la decisión", async () => {
     servidor.jobs.j1 = { caso: "c1", cmd: "decidir" };
+    servidor.estado = { ok: false, estado: "error", error: "Falló el fallo.", job_activo: "j1", resumen: { decision: { accion: "decidir" } } };
     await montar();
     emitir("fin", { estado: "error", error: null });
     const alerta = await screen.findByRole("alert");
-    expect(within(alerta).getByRole("link", { name: "Volver a la decisión" }).getAttribute("href")).toBe("#/segunda/c1/decision");
     expect(within(alerta).getByText("La ejecución se detuvo antes de terminar.")).toBeTruthy();
+    await waitFor(() => expect(within(alerta).getByRole("link", { name: "Volver a la decisión" }).getAttribute("href")).toBe("#/segunda/c1/decision"));
+  });
+
+  it("si falla una corrección, «Volver» lleva al borrador, que no cambió, y no a la decisión ni a documentos", async () => {
+    servidor.jobs.j1 = { caso: "c1", cmd: "decidir" };
+    servidor.estado = {
+      ok: false,
+      estado: "error",
+      error: "El proceso quedó a medias en las consideraciones. Use «Continuar» para reanudarlo.",
+      job_activo: "j1",
+      resumen: { decision: { accion: "rehacer_consideraciones", instruccion: "Reescribir la sección V." } },
+    };
+    await montar();
+    emitir("fin", { estado: "error", error: "Error del proveedor." });
+    const alerta = await screen.findByRole("alert");
+    await waitFor(() => expect(within(alerta).getByRole("link", { name: "Volver al borrador" }).getAttribute("href")).toBe("#/segunda/c1/borrador"));
+    expect(within(alerta).queryByRole("link", { name: "Volver a la decisión" })).toBeNull();
+    expect(within(alerta).queryByRole("link", { name: "Volver a documentos" })).toBeNull();
+    expect(alerta.textContent).toContain("Su corrección no se aplicó: el borrador sigue como estaba antes de pedirla.");
   });
 
   it("reconecta con el cursor y muestra el estado de la conexión", async () => {
@@ -711,7 +733,7 @@ describe("seguimiento incrustado", () => {
   });
 
   it("sin la marca de incrustado, el mismo componente sí consulta el estado al terminar", async () => {
-    render(<Seguimiento caso="c1" jobId="j1" cmd="iniciar" alNuevoJob={alfa} alReintentar={alfa} alEstado={alfa} />);
+    render(<Seguimiento caso="c1" jobId="j1" alNuevoJob={alfa} alReintentar={alfa} alEstado={alfa} />);
     await waitFor(() => expect(FuenteSimulada.instancias).toHaveLength(1));
     emitir("evento", evento(1, "ingesta"));
     emitir("fin", fin);
@@ -728,5 +750,157 @@ describe("seguimiento incrustado", () => {
     expect(etapas).toHaveLength(6);
     expect(etapas[0]!.textContent).toContain("(en curso)");
     expect(etapas.slice(1).every((b) => b.textContent?.includes("(pendiente)"))).toBe(true);
+  });
+});
+
+describe("ejecución interrumpida o conexión incierta", () => {
+  const MEDIAS = "El proceso quedó a medias en la apertura. Use «Continuar» para reanudarlo.";
+
+  beforeEach(() => {
+    vi.stubGlobal("EventSource", FuenteSimulada);
+  });
+
+  const reiniciado = (extra: Record<string, unknown> = {}) => {
+    servidor.jobs = {};
+    servidor.estado = { ok: false, estado: "error", error: MEDIAS, job_activo: null, resumen: { apertura: null }, ...extra };
+  };
+
+  it("si el servidor se reinicia durante el seguimiento lo detecta al instante y ofrece Continuar sin lanzarlo", async () => {
+    jobActual.value = "j1";
+    casoActual.value = "c1";
+    await montar();
+    emitir("open");
+    emitir("evento", evento(1, "apertura"));
+    reiniciado();
+    emitir("error");
+
+    const alerta = await screen.findByRole("alert");
+    expect(within(alerta).getByText("La ejecución se interrumpió")).toBeTruthy();
+    expect(alerta.textContent).toContain("El servidor ya no tiene esta ejecución: se reinició o la perdió.");
+    expect(alerta.textContent).toContain(MEDIAS);
+    expect(screen.queryByText(/puede seguir en el servidor/)).toBeNull();
+    expect(screen.queryByText("Se perdió la conexión con el servidor")).toBeNull();
+    expect(FuenteSimulada.instancias.every((fuente) => fuente.cerrada)).toBe(true);
+    expect(jobActual.value).toBeNull();
+    expect(servidor.runs).toEqual([]);
+
+    fireEvent.click(within(alerta).getByRole("button", { name: "Continuar" }));
+    await waitFor(() => expect(servidor.runs).toEqual([{ cmd: "continuar" }]));
+    await waitFor(() => expect(ultima().url).toBe("/api/jobs/j2/eventos"));
+  });
+
+  it("si la pestaña no había lanzado la ejecución y el servidor se reinicia mientras la sigue, también dice que se interrumpió", async () => {
+    jobActual.value = null;
+    casoActual.value = null;
+    await montar();
+    emitir("open");
+    emitir("evento", evento(1, "apertura"));
+    reiniciado();
+    emitir("error");
+
+    const alerta = await screen.findByRole("alert");
+    expect(within(alerta).getByText("La ejecución se interrumpió")).toBeTruthy();
+    expect(alerta.textContent).toContain("El servidor ya no tiene esta ejecución: se reinició o la perdió.");
+    expect(within(alerta).getByRole("button", { name: "Continuar" })).toBeTruthy();
+    expect(servidor.runs).toEqual([]);
+  });
+
+  it("al abrir Proceso con el id de una ejecución que el servidor ya no tiene, ofrece Continuar y no vuelve a conectar", async () => {
+    jobActual.value = "j1";
+    casoActual.value = "c1";
+    reiniciado();
+    render(<Proceso caso="c1" />);
+
+    const alerta = await screen.findByRole("alert");
+    expect(within(alerta).getByText("La ejecución se interrumpió")).toBeTruthy();
+    expect(within(alerta).getByRole("button", { name: "Continuar" })).toBeTruthy();
+    expect(FuenteSimulada.instancias).toHaveLength(0);
+    expect(jobActual.value).toBeNull();
+    expect(servidor.runs).toEqual([]);
+  });
+
+  it("si la ejecución perdida ya había terminado, ofrece el borrador sin hablar de un error", async () => {
+    jobActual.value = "j1";
+    casoActual.value = "c1";
+    reiniciado({ ok: true, estado: "esperando_decision", error: null });
+    render(<Proceso caso="c1" />);
+
+    expect(await screen.findByRole("link", { name: "Ver el borrador" })).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(FuenteSimulada.instancias).toHaveLength(0);
+  });
+
+  it("un fallo pasajero al consultar la ejecución recordada no la da por perdida: la sigue", async () => {
+    jobActual.value = "j1";
+    casoActual.value = "c1";
+    servidor.estado = { ok: false, estado: "error", error: MEDIAS, job_activo: null, resumen: {} };
+    servidor.jobStatus = 503;
+    render(<Proceso caso="c1" />);
+
+    await waitFor(() => expect(FuenteSimulada.instancias).toHaveLength(1));
+    expect(ultima().url).toBe("/api/jobs/j1/eventos");
+    expect(screen.queryByText("La ejecución se interrumpió")).toBeNull();
+    expect(jobActual.value).toBe("j1");
+  });
+
+  async function perderLaConexion(luegoDelMontaje: () => void = () => undefined) {
+    await montar();
+    emitir("evento", evento(1, "apertura"));
+    luegoDelMontaje();
+    vi.useFakeTimers();
+    for (let i = 0; i < 9; i++) {
+      emitir("error");
+      act(() => {
+        vi.advanceTimersByTime(5000);
+      });
+    }
+    vi.useRealTimers();
+  }
+
+  it("con la conexión cortada pero el servidor diciendo que el caso quedó en error, ofrece Continuar y no dice que puede seguir", async () => {
+    await perderLaConexion(() => {
+      servidor.estado = { ok: false, estado: "error", error: MEDIAS, job_activo: null, resumen: {} };
+    });
+
+    const alerta = await screen.findByRole("alert");
+    expect(within(alerta).getByText("La ejecución se detuvo")).toBeTruthy();
+    expect(within(alerta).getByRole("button", { name: "Continuar" })).toBeTruthy();
+    expect(screen.queryByText(/puede seguir en el servidor/)).toBeNull();
+    expect(servidor.runs).toEqual([]);
+  });
+
+  it("con la conexión cortada y el servidor confirmando que sigue en curso, lo dice y ofrece reintentar", async () => {
+    await perderLaConexion();
+
+    expect(await screen.findByText("Se cortó el seguimiento en vivo")).toBeTruthy();
+    expect(screen.getByText(/El servidor confirma que la ejecución sigue en curso/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Reintentar" })).toBeTruthy();
+    expect(screen.queryByText(/puede seguir en el servidor\./)).toBeNull();
+  });
+
+  it("si tampoco responde el estado del caso, solo entonces dice que la ejecución puede seguir en el servidor", async () => {
+    await perderLaConexion(() => {
+      servidor.estadoStatus = 500;
+    });
+
+    expect(await screen.findByText("Se perdió la conexión con el servidor")).toBeTruthy();
+    await waitFor(() => expect(servidor.llamadas.filter((l) => l === "/api/casos/c1/estado").length).toBeGreaterThan(1));
+    expect(screen.getByText("La ejecución puede seguir en el servidor.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Reintentar" })).toBeTruthy();
+  });
+
+  it("una corrección fallida antes del reinicio explica que el borrador no cambió y ofrece volver a él", async () => {
+    jobActual.value = "j1";
+    casoActual.value = "c1";
+    reiniciado({
+      error: "El proceso quedó a medias en las consideraciones. Use «Continuar» para reanudarlo.",
+      resumen: { decision: { accion: "rehacer_consideraciones", instruccion: "Reescribir la sección V." } },
+    });
+    render(<Proceso caso="c1" />);
+
+    const alerta = await screen.findByRole("alert");
+    expect(alerta.textContent).toContain("El servidor ya no tiene esta ejecución");
+    expect(alerta.textContent).toContain("Su corrección no se aplicó: el borrador sigue como estaba antes de pedirla.");
+    expect(within(alerta).getByRole("link", { name: "Volver al borrador" }).getAttribute("href")).toBe("#/segunda/c1/borrador");
   });
 });

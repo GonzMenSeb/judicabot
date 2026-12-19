@@ -1533,6 +1533,70 @@ describe("Pedir correcciones", () => {
     expect((screen.getByRole("button", { name: "Pedir correcciones" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
+  describe("con el caso en error", () => {
+    const CORRECCION = { accion: "rehacer_consideraciones", instruccion: "Reescribir la sección V.", fecha: "2026-11-04T10:00:00Z" };
+    const MEDIAS = "El proceso quedó a medias en las consideraciones. Error del proveedor (APIConnectionError): Connection error. Use «Continuar» para reanudarlo.";
+    const enError = (decision: Record<string, unknown> | null, error = MEDIAS) => {
+      const estado = structuredClone(conEstado("error", { error }));
+      if (estado.resumen) estado.resumen.decision = decision;
+      return estado;
+    };
+
+    it("tras una corrección fallida lo dice, muestra lo que se pidió y explica que ve el borrador anterior", async () => {
+      simularRed({ estado: enError(CORRECCION) });
+      await abrir();
+
+      const aviso = (await screen.findByText("Su última corrección no se pudo aplicar")).closest("[role=alert]") as HTMLElement;
+      expect(aviso.textContent).toContain("Pidió: «Reescribir la sección V.»");
+      expect(aviso.textContent).toContain("Lo que ve es el borrador anterior, sin cambios.");
+      expect(aviso.textContent).toContain(MEDIAS);
+      expect(within(aviso).getByRole("link", { name: "Ir al proceso para continuar" }).getAttribute("href")).toBe(`#/segunda/${CASO}/proceso`);
+      expect(screen.queryByText(/Se rehizo la sección V/)).toBeNull();
+    });
+
+    it("el Dock da el motivo real y no deja pasar a la decisión ni pedir otra corrección", async () => {
+      simularRed({ estado: enError(CORRECCION) });
+      await abrir();
+
+      await waitFor(() => expect(screen.getByText("Corrección sin aplicar", { selector: ".bor-dock b" })).toBeTruthy());
+      expect(screen.getByText(/Continúe o descarte la corrección desde Proceso antes de pedir otra\./)).toBeTruthy();
+      expect(screen.queryByText(/Solo se pueden pedir correcciones mientras el caso espera su decisión/)).toBeNull();
+      expect((screen.getByRole("button", { name: "Pedir correcciones" }) as HTMLButtonElement).disabled).toBe(true);
+      expect(screen.getByText("Pasar a la decisión").closest("a")?.getAttribute("aria-disabled")).toBe("true");
+    });
+
+    it("con la decisión ya guardada dice que falló el fallo, no la corrección", async () => {
+      simularRed({ estado: enError({ accion: "decidir", fecha: "2026-11-05T10:00:00Z" }, "El proceso quedó a medias en caso concreto. Use «Continuar» para reanudarlo.") });
+      await abrir();
+
+      const aviso = (await screen.findByText("El fallo quedó a medias", { selector: "[role=alert] b" })).closest("[role=alert]") as HTMLElement;
+      expect(aviso.textContent).toContain("La decisión ya está guardada.");
+      expect(screen.queryByText("Su última corrección no se pudo aplicar")).toBeNull();
+    });
+
+    it("si la primera redacción falló y el borrador no existe, lo dice además de que aún no está listo y ofrece ir al proceso", async () => {
+      simularRed({ vista: new Falla(404, "Vista no encontrada."), estado: enError(null, "El proceso quedó a medias en la apertura. Use «Continuar» para reanudarlo.") });
+      render(<Borrador caso={CASO} />);
+
+      const aviso = (await screen.findByText("La redacción quedó a medias", { selector: "[role=alert] b" })).closest("[role=alert]") as HTMLElement;
+      expect(aviso.textContent).toContain("El proceso quedó a medias en la apertura.");
+      expect(within(aviso).getByRole("link", { name: "Ir al proceso para continuar" }).getAttribute("href")).toBe(`#/segunda/${CASO}/proceso`);
+      expect(screen.getByText("El borrador aún no está listo")).toBeTruthy();
+    });
+
+    it("no muestra el aviso si hay una ejecución en curso ni cuando el caso espera su decisión", async () => {
+      simularRed({ estado: conEstado("error", { job_activo: "j-9", error: MEDIAS }) });
+      const { unmount } = await abrir();
+      await waitFor(() => expect(screen.getByText(/Hay una redacción en curso para este caso\. El borrador/)).toBeTruthy());
+      expect(screen.queryByText("La redacción quedó a medias")).toBeNull();
+      unmount();
+
+      simularRed();
+      await abrir();
+      expect(screen.queryByText(/quedó a medias/)).toBeNull();
+    });
+  });
+
   it("avisa y deshabilita si hay un trabajo en curso", async () => {
     simularRed({ estado: conEstado("corriendo", { job_activo: "j-9" }) });
     await abrir();

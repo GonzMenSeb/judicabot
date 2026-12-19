@@ -214,12 +214,55 @@ describe("Decisión: render con datos", () => {
     render(<Decision caso={CASO} />);
     expect(await screen.findByText(/quedó a medias en apertura/)).toBeTruthy();
     expect(screen.queryByText(/La decisión ya está guardada/)).toBeNull();
+    expect(screen.queryByText(/todavía no hay una decisión/)).toBeNull();
   });
 
   it("si falla la redacción final no pide volver a enviar la decisión guardada", async () => {
     servidor({ estado: { ok: false, estado: "error", error: "Falló el fallo", payload: null, salidas: [], resumen: { decision: { accion: "decidir" } }, job_activo: null } });
     render(<Decision caso={CASO} />);
-    expect(await screen.findByText(/La decisión ya está guardada/)).toBeTruthy();
+    expect(await screen.findByText(/La decisión ya está guardada: no hace falta enviarla otra vez\. Falló el fallo/)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Ir al proceso para continuar" }).getAttribute("href")).toBe(`#/segunda/${CASO}/proceso`);
+  });
+
+  it("tras una corrección fallida no dice que la decisión está guardada: dice que no hay decisión que enviar", async () => {
+    servidor({
+      estado: {
+        ok: false,
+        estado: "error",
+        error: "El proceso quedó a medias en las consideraciones. Use «Continuar» para reanudarlo.",
+        payload: null,
+        salidas: [],
+        resumen: { decision: { accion: "rehacer_consideraciones" } },
+        job_activo: null,
+      },
+    });
+    render(<Decision caso={CASO} />);
+
+    const texto = (await screen.findByText(/Su última corrección del borrador no se pudo aplicar/)).textContent ?? "";
+    expect(texto).toContain("todavía no hay una decisión que enviar");
+    expect(texto.match(/quedó a medias/g)).toHaveLength(1);
+    expect(screen.queryByText(/La decisión ya está guardada/)).toBeNull();
+    expect(screen.getByRole("link", { name: "Ir al proceso para continuar" }).getAttribute("href")).toBe(`#/segunda/${CASO}/proceso`);
+  });
+
+  it("si la primera redacción falló no dice que la decisión está guardada ni vuelca el error dos veces", async () => {
+    servidor({
+      estado: {
+        ok: false,
+        estado: "error",
+        error: "El proceso quedó a medias en apertura. Error del proveedor (InternalServerError): boom. Use «Continuar» para reanudarlo.",
+        payload: null,
+        salidas: [],
+        resumen: { apertura: null, decision: null },
+        job_activo: null,
+      },
+    });
+    render(<Decision caso={CASO} />);
+
+    const texto = (await screen.findByText(/La redacción del borrador no terminó, así que todavía no hay una decisión que tomar/)).textContent ?? "";
+    expect(texto.match(/quedó a medias/g)).toHaveLength(1);
+    expect(texto.match(/InternalServerError/g)).toHaveLength(1);
+    expect(screen.queryByText(/La decisión ya está guardada/)).toBeNull();
   });
 });
 

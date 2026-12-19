@@ -5,7 +5,7 @@ import type { AjusteCuerpo, EdicionesRespuesta, Vista } from "../../api/contrato
 import { casoActual, jobActual, mostrarToast, useTitulo } from "../../estado";
 import { navegar } from "../../rutas";
 import { Aviso, Boton, Cargando, CasoNoEncontrado, Chip, cx, Dialogo, Migas, Pasos, Vacio } from "../../ui";
-import { limiteCaso } from "../avanceCaso";
+import { AvisoInterrupcion, interrupcionDe, limiteCaso, resumirInstruccion } from "../avanceCaso";
 import { useGuardiaSalida } from "../formato/guardia";
 import type { PropsVista } from "../tipos";
 import { esHuellaBorrador } from "../versionBorrador";
@@ -38,7 +38,6 @@ import {
   leerRevisados,
   marcasDelIndice,
   redaccionPorNodo,
-  resumirInstruccion,
   seccionesDeCitas,
   tituloDelCaso,
 } from "./datos";
@@ -578,6 +577,7 @@ export default function Borrador({ caso }: PropsVista) {
         )}
       </div>
       <Pasos caso={caso} actual="borrador" limite={limiteCaso(null, estado)} detalles={{ borrador: "Revise antes de decidir" }} hrefDecision={hrefDecision} />
+      <AvisoInterrupcion caso={caso} estado={estado} />
     </>
   );
 
@@ -838,6 +838,7 @@ export default function Borrador({ caso }: PropsVista) {
         motivoNoCorregir={motivo}
         alCorregir={() => setCorrigiendo(true)}
         conflictos={conflictos.length}
+        interrupcion={interrupcionDe(estado)}
       />
       {visor &&
         visorAbierto &&

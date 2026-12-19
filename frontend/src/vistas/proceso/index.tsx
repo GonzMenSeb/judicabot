@@ -15,14 +15,15 @@ type Origen =
   | { fase: "cargando" }
   | { fase: "no_existe" }
   | { fase: "error"; mensaje: string }
-  | { fase: "job"; jobId: string; cmd: string | null }
-  | { fase: "sin_job"; estado: EstadoCaso };
+  | { fase: "job"; jobId: string }
+  | { fase: "sin_job"; estado: EstadoCaso; jobPerdido: boolean };
 
 function VistaProceso({ caso }: { caso: string }) {
   const [origen, setOrigen] = useState<Origen>({ fase: "cargando" });
   const [version, setVersion] = useState(0);
   const [resumen, setResumen] = useState<CasoResumen | null>(null);
   const [estado, setEstado] = useState<EstadoCaso | null>(null);
+  const [perdidoVisto, setPerdidoVisto] = useState(false);
 
   const nombre = resumen?.nombre ?? caso;
   useTitulo(`Proceso · ${nombre}`);
@@ -30,6 +31,7 @@ function VistaProceso({ caso }: { caso: string }) {
   useEffect(() => {
     const control = new AbortController();
     setResumen(null);
+    setPerdidoVisto(false);
     api.get<CasoResumen>(`/api/casos/${encodeURIComponent(caso)}/resumen`, { signal: control.signal }).then(setResumen, () => {});
     return () => control.abort();
   }, [caso]);
@@ -41,9 +43,9 @@ function VistaProceso({ caso }: { caso: string }) {
     cargar(caso, control.signal).then(
       (carga) => {
         if (carga.jobId) {
-          setOrigen({ fase: "job", jobId: carga.jobId, cmd: carga.cmd });
+          setOrigen({ fase: "job", jobId: carga.jobId });
         } else {
-          setOrigen({ fase: "sin_job", estado: carga.estado });
+          setOrigen({ fase: "sin_job", estado: carga.estado, jobPerdido: carga.jobPerdido });
         }
         setEstado(carga.estado);
       },
@@ -60,9 +62,14 @@ function VistaProceso({ caso }: { caso: string }) {
   }, [caso, version]);
 
   const reintentar = () => setVersion((v) => v + 1);
+  const perderse = () => {
+    setPerdidoVisto(true);
+    reintentar();
+  };
   const nuevoJob = (jobId: string) => {
+    setPerdidoVisto(false);
     setEstado(null);
-    setOrigen({ fase: "job", jobId, cmd: "continuar" });
+    setOrigen({ fase: "job", jobId });
   };
 
   if (origen.fase === "no_existe") {
@@ -103,13 +110,15 @@ function VistaProceso({ caso }: { caso: string }) {
           key={`${origen.jobId}:${version}`}
           caso={caso}
           jobId={origen.jobId}
-          cmd={origen.cmd}
           alNuevoJob={nuevoJob}
           alReintentar={reintentar}
+          alPerderse={perderse}
           alEstado={setEstado}
         />
       )}
-      {origen.fase === "sin_job" && <SinEjecucion caso={caso} estado={origen.estado} alNuevoJob={nuevoJob} alReintentar={reintentar} />}
+      {origen.fase === "sin_job" && (
+        <SinEjecucion caso={caso} estado={origen.estado} jobPerdido={origen.jobPerdido || perdidoVisto} alNuevoJob={nuevoJob} alReintentar={reintentar} />
+      )}
     </div>
   );
 }
@@ -117,11 +126,12 @@ function VistaProceso({ caso }: { caso: string }) {
 interface PropsSin {
   caso: string;
   estado: EstadoCaso;
+  jobPerdido: boolean;
   alNuevoJob: (jobId: string) => void;
   alReintentar: () => void;
 }
 
-function SinEjecucion({ caso, estado, alNuevoJob, alReintentar }: PropsSin) {
+function SinEjecucion({ caso, estado, jobPerdido, alNuevoJob, alReintentar }: PropsSin) {
   if (estado.estado === "esperando_decision" || estado.estado === "terminado") {
     return (
       <>
@@ -131,12 +141,12 @@ function SinEjecucion({ caso, estado, alNuevoJob, alReintentar }: PropsSin) {
     );
   }
   if (estado.estado === "error") {
-    const accion = estado.resumen?.decision?.accion;
     return (
       <BloqueError
         caso={caso}
         mensaje={estado.error ?? "El proceso quedó a medias."}
-        cmd={accion === "decidir" ? "decidir" : null}
+        accion={estado.resumen?.decision?.accion ?? null}
+        perdida={jobPerdido}
         tope={Boolean(estado.tope_intentos)}
         correccion={estado.correccion_descartable}
         proveedor={estado.proveedor_llm ?? null}

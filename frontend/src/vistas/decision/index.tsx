@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "preact/hooks";
 import { api, ErrorApi } from "../../api";
 import type { ApoderadosRespuesta, CasoResumen, JobInicio, ProveedorCaso } from "../../api/contrato";
-import { limiteCaso } from "../avanceCaso";
+import { interrupcionDe, limiteCaso } from "../avanceCaso";
 import { DATOS_PROVEEDOR, estadoServidor, jobActual, proveedorSinClave, useTitulo } from "../../estado";
 import { consulta, navegar } from "../../rutas";
 import { Aviso, Boton, Cargando, CasoNoEncontrado, Dialogo, Migas, Pasos, Vacio } from "../../ui";
@@ -150,6 +150,17 @@ export default function Decision({ caso }: PropsVista) {
   );
 }
 
+function mensajeInterrumpido(estado: Datos["estado"]): string {
+  const detalle = estado.error ?? "El proceso quedó a medias.";
+  const interrupcion = interrupcionDe(estado);
+  if (interrupcion === "decision") return `La decisión ya está guardada: no hace falta enviarla otra vez. ${detalle}`;
+  if (interrupcion === "correccion") return `Su última corrección del borrador no se pudo aplicar, así que todavía no hay una decisión que enviar. ${detalle}`;
+  if (estado.resumen && Object.keys(estado.resumen).length > 0) {
+    return `La redacción del borrador no terminó, así que todavía no hay una decisión que tomar. ${detalle}`;
+  }
+  return detalle;
+}
+
 function Contenido({ caso, datos, base, previoMostrado }: { caso: string; datos: Datos; base: string; previoMostrado: string | null }) {
   const { estado } = datos;
   if (estado.estado === "esperando_decision" && estado.payload) {
@@ -160,6 +171,7 @@ function Contenido({ caso, datos, base, previoMostrado }: { caso: string; datos:
   const perdido = !enCurso && Boolean(estado.historial_perdido);
   const sinIniciar = !enCurso && !perdido && (estado.estado === "sin_iniciar" || estado.estado === "revision" || estado.estado === "incompleto");
   const terminado = !enCurso && !perdido && estado.estado === "terminado";
+  const interrumpido = !enCurso && !perdido && !sinIniciar && !terminado && estado.estado === "error";
   const mensaje = enCurso
     ? "Hay una ejecución en curso para este caso."
     : perdido
@@ -169,21 +181,19 @@ function Contenido({ caso, datos, base, previoMostrado }: { caso: string; datos:
         : terminado
         ? "La decisión ya fue enviada y el fallo está generado."
         : estado.estado === "error"
-          ? estado.resumen?.decision?.accion === "decidir"
-            ? "El proceso quedó a medias. La decisión ya está guardada: continúe desde la vista del proceso, no hace falta enviarla otra vez."
-            : "El proceso quedó a medias. Continúe desde la vista del proceso."
+          ? mensajeInterrumpido(estado)
           : "No hay una decisión pendiente en este momento.";
   return (
     <Vacio
       titulo="Decisión"
       accion={
         <Boton variante={terminado ? "sello" : "secundario"} href={`${base}/${terminado ? "fallo" : perdido || sinIniciar ? "documentos" : "proceso"}`}>
-          {terminado ? "Ver el fallo" : perdido || sinIniciar ? "Ir a documentos" : "Ir al proceso"}
+          {terminado ? "Ver el fallo" : perdido || sinIniciar ? "Ir a documentos" : interrumpido ? "Ir al proceso para continuar" : "Ir al proceso"}
         </Boton>
       }
     >
       {mensaje}
-      {estado.error && !terminado && !enCurso && !perdido && !sinIniciar && <span> {estado.error}</span>}
+      {estado.error && !terminado && !enCurso && !perdido && !sinIniciar && !interrumpido && <span> {estado.error}</span>}
     </Vacio>
   );
 }

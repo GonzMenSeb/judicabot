@@ -194,6 +194,61 @@ describe("useEventos", () => {
     }
   });
 
+  describe("cuando el servidor deja de tener el trabajo", () => {
+    const servidorCon = (job: () => Response) =>
+      vi.fn(async (ruta: string) => (ruta === "/api/jobs/a" ? job() : new Response("{}", { status: 200 })));
+    const noEncontrado = () => new Response(JSON.stringify({ detail: "Job no encontrado." }), { status: 404 });
+
+    async function fallarUnaVez() {
+      await act(async () => {
+        ultima().emitir("evento", evento(1));
+        ultima().emitir("error");
+        await vi.advanceTimersByTimeAsync(0);
+      });
+    }
+
+    it("se declara perdido al instante y no sigue reintentando", async () => {
+      const sondeo = servidorCon(noEncontrado);
+      vi.stubGlobal("fetch", sondeo);
+      render(<Panel url="/api/jobs/a/eventos?desde=1" />);
+      await fallarUnaVez();
+
+      expect(sondeo).toHaveBeenCalledWith("/api/jobs/a", expect.objectContaining({ method: "GET" }));
+      expect(screen.getByTestId("conexion").textContent).toBe("perdido");
+      expect(textos()).toEqual(["evento 1"]);
+      act(() => {
+        vi.advanceTimersByTime(60_000);
+      });
+      expect(FuenteSimulada.instancias).toHaveLength(1);
+    });
+
+    it("un 404 de otra cosa o un error del servidor no lo declaran perdido: sigue reintentando", async () => {
+      for (const respuesta of [
+        () => new Response(JSON.stringify({ detail: "No encontrado." }), { status: 404 }),
+        () => new Response(JSON.stringify({ detail: "boom" }), { status: 500 }),
+      ]) {
+        FuenteSimulada.instancias = [];
+        vi.stubGlobal("fetch", servidorCon(respuesta));
+        const { unmount } = render(<Panel url="/api/jobs/a/eventos" />);
+        await fallarUnaVez();
+        expect(screen.getByTestId("conexion").textContent).toBe("conectando");
+        act(() => {
+          vi.advanceTimersByTime(500);
+        });
+        expect(FuenteSimulada.instancias).toHaveLength(2);
+        unmount();
+      }
+    });
+
+    it("sin red al comprobar el trabajo tampoco lo declara perdido", async () => {
+      vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+      render(<Panel url="/api/jobs/a/eventos" />);
+      await fallarUnaVez();
+
+      expect(screen.getByTestId("conexion").textContent).toBe("conectando");
+    });
+  });
+
   it("cierra la conexión al desmontar y no abre nada sin URL", () => {
     const { unmount } = render(<Panel url="/api/jobs/a/eventos" />);
     const fuente = ultima();

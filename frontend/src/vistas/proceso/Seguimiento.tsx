@@ -34,9 +34,9 @@ export interface PropsSeguimientoCompleto {
   incrustado?: false;
   jobId: string;
   caso: string;
-  cmd: string | null;
   alNuevoJob: (jobId: string) => void;
   alReintentar: () => void;
+  alPerderse?: () => void;
   alEstado: (estado: EstadoCaso) => void;
 }
 
@@ -83,7 +83,9 @@ export function Seguimiento(props: PropsSeguimiento) {
   const hayRazona = useMemo(() => eventos.some((e) => e.tipo === "razona"), [eventos]);
   const estados = estadoEtapas(activa, fin);
   const fallido = conexion === "fallido";
-  const terminada = fin !== null || fallido;
+  const perdido = conexion === "perdido";
+  const terminada = fin !== null || fallido || perdido;
+  const consultable = fin !== null || fallido;
   const corriendo = !terminada;
 
   const [fijada, setFijada] = useState<EtapaProceso | null>(null);
@@ -132,14 +134,18 @@ export function Seguimiento(props: PropsSeguimiento) {
     );
   };
   useEffect(() => {
-    if (terminada) consultar();
-  }, [terminada]);
+    if (consultable) consultar();
+  }, [consultable]);
+  useEffect(() => {
+    if (perdido) (completo?.alPerderse ?? completo?.alReintentar)?.();
+  }, [perdido]);
   useEffect(() => () => void senal(), []);
 
   const yaAbierto = useRef(false);
   if (conexion === "abierto") yaAbierto.current = true;
   let textoConexion: string;
   if (fin) textoConexion = fin.estado === "error" ? "Ejecución detenida por un error" : "Ejecución terminada";
+  else if (perdido) textoConexion = "El servidor ya no tiene esta ejecución";
   else if (fallido) textoConexion = sesionVencida.value ? "Sesión vencida" : "Sin conexión con el servidor";
   else if (conexion === "conectando") textoConexion = yaAbierto.current ? "Reconectando…" : "Conectando…";
   else textoConexion = activa ? `Conectado · ${datosEtapa(activa).titulo}` : "Conectado · esperando el primer paso";
@@ -178,7 +184,9 @@ export function Seguimiento(props: PropsSeguimiento) {
 
   const elegir = (id: EtapaProceso) => setFijada(id === activa ? null : id);
 
-  const errorFin = !final?.correccion_descartada && (fin?.estado === "error" || (fin !== null && final?.estado === "error"));
+  const errorFin =
+    !final?.correccion_descartada &&
+    (fin?.estado === "error" || (fin !== null && final?.estado === "error") || (fallido && final?.estado === "error" && !final.job_activo));
   const modelo = estadoServidor.value?.modelo;
   const estadoVisible = estados[visible];
   const sinEventos = eventos.length === 0;
@@ -229,7 +237,7 @@ export function Seguimiento(props: PropsSeguimiento) {
                 ? mensajeError(fin, eventos)
                 : (final?.error ?? mensajeError(fin, eventos))
           }
-          cmd={completo.cmd}
+          accion={final?.resumen?.decision?.accion ?? null}
           tope={Boolean(final?.tope_intentos)}
           correccion={final?.correccion_descartable}
           proveedor={final?.proveedor_llm ?? null}
@@ -257,16 +265,26 @@ export function Seguimiento(props: PropsSeguimiento) {
           </Boton>
         </div>
       )}
-      {completo && fallido && !fin && (
+      {completo && fallido && !fin && !errorFin && (
         <Aviso
           class="tz-aviso"
           tipo="alerta"
-          titulo={sesionVencida.value ? "Su sesión venció y se cortó el seguimiento" : "Se perdió la conexión con el servidor"}
+          titulo={
+            sesionVencida.value
+              ? "Su sesión venció y se cortó el seguimiento"
+              : final
+                ? "Se cortó el seguimiento en vivo"
+                : "Se perdió la conexión con el servidor"
+          }
           acciones={<Boton onClick={completo.alReintentar}>Reintentar</Boton>}
         >
           {sesionVencida.value
             ? "La ejecución puede seguir en el servidor. Entre de nuevo con el aviso de arriba y pulse Reintentar."
-            : "La ejecución puede seguir en el servidor."}
+            : final
+              ? final.job_activo === jobId
+                ? "El servidor confirma que la ejecución sigue en curso; solo se cortó el seguimiento. Pulse Reintentar para volver a conectar."
+                : "El servidor informa que la ejecución ya no está en curso."
+              : "La ejecución puede seguir en el servidor."}
         </Aviso>
       )}
       {completo && fallido && !fin && final && <AccionFinal caso={completo.caso} estado={final.estado} />}
