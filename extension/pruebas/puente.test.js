@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import assert from "node:assert/strict";
 import { setImmediate as turno } from "node:timers/promises";
 import { readFileSync } from "node:fs";
@@ -8,6 +8,7 @@ import {
   DESCARGA_MS,
   DETALLE_BLOQUEO,
   LATIDO_MS,
+  MARGEN_SONDEO_MS,
   PERMISO_RELATORIA,
   PREFIJO,
   REINTENTO_MS,
@@ -724,6 +725,50 @@ test("la vigilia vuelve a comprobar el bloqueo y recupera el estado cuando el ad
   assert.equal(socket.binarios()[0].cabecera.codigo, 200);
   await puente.conectar();
   assert.equal(sondeo.llamadas, 3);
+});
+
+test("si la relatoría no se alcanza durante la vigilia, el bloqueo ya confirmado no se borra", async () => {
+  const sondeo = sondeoFalso("bloqueada", "inalcanzable", "bloqueada", "legible");
+  const { puente, estados } = await conectado({ tienePermiso: async () => true, sondear: sondeo.sondear });
+  assert.deepEqual(estados.at(-1), ["sin_permiso", DETALLE_BLOQUEO]);
+  await puente.conectar();
+  assert.deepEqual(estados.at(-1), ["sin_permiso", DETALLE_BLOQUEO]);
+  assert.ok(!estados.some(([estado]) => estado === "conectada"));
+  await puente.conectar();
+  assert.deepEqual(estados.at(-1), ["sin_permiso", DETALLE_BLOQUEO]);
+  await puente.conectar();
+  assert.deepEqual(estados.at(-1), ["conectada", ""]);
+  assert.equal(sondeo.llamadas, 4);
+});
+
+test("un fallo de red que llega con poco plazo no se diagnostica para no pasar el plazo del servidor", async () => {
+  mock.timers.enable({ apis: ["Date"], now: 0 });
+  try {
+    const sondeo = sondeoFalso("legible", "bloqueada");
+    let cuando = 0;
+    const { socket } = await conectado({
+      tienePermiso: async () => true,
+      sondear: sondeo.sondear,
+      descargar: async () => {
+        mock.timers.tick(cuando);
+        throw REDES_CAIDA();
+      },
+    });
+    cuando = DESCARGA_MS - MARGEN_SONDEO_MS + 1;
+    socket.recibir({ tipo: "pedido", id: "tarde", url: URL_T200 });
+    await turno();
+    await turno();
+    assert.equal(socket.binarios()[0].cabecera.causa, "red");
+    assert.equal(sondeo.llamadas, 1);
+    cuando = DESCARGA_MS - MARGEN_SONDEO_MS;
+    socket.recibir({ tipo: "pedido", id: "a tiempo", url: URL_T200 });
+    await turno();
+    await turno();
+    assert.equal(socket.binarios()[1].cabecera.causa, "permiso");
+    assert.equal(sondeo.llamadas, 2);
+  } finally {
+    mock.timers.reset();
+  }
 });
 
 test("la vigilia sin bloqueo no sondea la red", async () => {

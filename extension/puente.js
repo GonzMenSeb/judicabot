@@ -9,6 +9,7 @@ export const CLAVE_EN_MEMORIA_MS = 120_000;
 export const SERVIDOR_POR_DEFECTO = "https://judicabot.web.vespiridion.org";
 export const PERMISO_RELATORIA = `${PREFIJO}*`;
 export const SONDEO_MS = 5_000;
+export const MARGEN_SONDEO_MS = 2 * SONDEO_MS;
 export const DETALLE_BLOQUEO = "bloqueo";
 
 const ESQUEMAS_SOCKET = { "https:": "wss:", "http:": "ws:" };
@@ -219,8 +220,12 @@ export function crearPuente({
   async function actualizarPermiso(conexion = actual, comprobar = false) {
     if (!conexion?.lista) return;
     const permitido = await tienePermiso();
-    if (permitido && (comprobar || bloqueada)) bloqueada = (await sondearUnaVez()) === "bloqueada";
-    else if (!permitido) bloqueada = false;
+    if (!permitido) bloqueada = false;
+    else if (comprobar || bloqueada) {
+      const lectura = await sondearUnaVez();
+      if (lectura === "bloqueada") bloqueada = true;
+      else if (lectura === "legible" || comprobar) bloqueada = false;
+    }
     if (actual !== conexion) return;
     if (!permitido) alCambiarEstado("sin_permiso", "");
     else publicarAcceso(conexion);
@@ -240,6 +245,7 @@ export function crearPuente({
     if (typeof preparado === "string") return [null, VACIO, preparado];
     const [servicio, opciones] = preparado;
     const legado = mensaje.tipo === "pedido";
+    const inicio = Date.now();
     try {
       if (servicio.nombre === "relatoria" && (bloqueada || !(await tienePermiso()))) {
         return [null, VACIO, ERRORES_DESCARGA.permiso, { causa: "permiso" }];
@@ -258,7 +264,8 @@ export function crearPuente({
       return [respuesta.status, cuerpo, "", extra];
     } catch (error) {
       let causa = error?.name === "TimeoutError" ? "tiempo" : "red";
-      if (causa === "red" && servicio.nombre === "relatoria" && (await sondearUnaVez()) === "bloqueada") {
+      const cabe = Date.now() - inicio <= DESCARGA_MS - MARGEN_SONDEO_MS;
+      if (causa === "red" && servicio.nombre === "relatoria" && cabe && (await sondearUnaVez()) === "bloqueada") {
         bloqueada = true;
         publicarAcceso();
         causa = "permiso";
