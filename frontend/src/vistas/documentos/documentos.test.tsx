@@ -368,12 +368,14 @@ describe("Documentos", () => {
     expect(screen.queryByText("Este radicado ya está en otro caso")).toBeNull();
   });
 
-  it("cuando faltan piezas, dice cómo completarlas: subir otra vez la carpeta completa y eliminar este caso (#34)", async () => {
+  it("cuando faltan piezas, dice cómo completarlas: agregar los archivos a este caso, sin subir todo de nuevo (#34)", async () => {
     base(estadoRevision(ingesta([doc(1, "escrito_tutela"), doc(2, "fallo_a_quo")], { faltantes: ["impugnacion"] })));
     render(<Documentos caso="c1" />);
     const nota = await screen.findByText(/Si algún documento está mal clasificado, corrija su rol\./);
-    expect(nota.textContent).toContain("suba de nuevo la carpeta completa con ellos desde la lista de casos");
-    expect(nota.textContent).toContain("verifique el caso nuevo antes de eliminar el anterior");
+    expect(nota.textContent).toContain("agréguelos a este caso con «Agregar documentos»");
+    expect(nota.textContent).toContain("se conservan sus correcciones");
+    expect(nota.textContent).not.toContain("suba de nuevo la carpeta completa");
+    expect(screen.getByRole("button", { name: "Agregar documentos" })).toBeTruthy();
   });
 
   it("un caso.json dañado se lee en español y ofrece volver a procesar (#94)", async () => {

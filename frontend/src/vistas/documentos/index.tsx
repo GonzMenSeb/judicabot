@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
 import { api, cancelable, ErrorApi, esAbortado } from "../../api";
 import { esDetalleDescarte } from "../../api/contrato";
-import type { CasoResumen, JobInicio, ProveedorCaso, RunCuerpo, Termino, TerminoRespuesta } from "../../api/contrato";
+import type { CasoResumen, InsumosAgregados, JobInicio, ProveedorCaso, RunCuerpo, Termino, TerminoRespuesta } from "../../api/contrato";
 import { cargarEstadoServidor, enumerar, estadoServidor, jobActual, casoActual, mostrarToast, nombreModelo, plural, proveedorDelCaso, proveedorSinClave, useTitulo } from "../../estado";
 import { navegar } from "../../rutas";
 import { Aviso, Boton, Cargando, CasoNoEncontrado, DialogoSalida, Migas, Vacio } from "../../ui";
@@ -10,6 +10,7 @@ import type { PropsVista } from "../tipos";
 import { esCasoCambiado, pasoActual } from "../casoCambiado";
 import { useGuardiaSalida } from "../formato/guardia";
 import "./estilos.css";
+import { BotonesAgregar, DialogoAgregar, useAgregarDocumentos } from "./AgregarDocumentos";
 import { Barra } from "./Barra";
 import { Cabeza } from "./Cabeza";
 import { DialogoClave } from "./DialogoClave";
@@ -84,6 +85,7 @@ function VistaDocumentos({ caso }: { caso: string }) {
   const [pidiendoClave, setPidiendoClave] = useState(false);
   const [confirmandoRevisar, setConfirmandoRevisar] = useState(false);
   const [confirmandoReleer, setConfirmandoReleer] = useState(false);
+  const [confirmandoAgregados, setConfirmandoAgregados] = useState(false);
   const [descarte, setDescarte] = useState<Descarte | null>(null);
   const nuevaSenal = useRef(cancelable()).current;
   const iniciandoAhora = useRef(false);
@@ -139,6 +141,7 @@ function VistaDocumentos({ caso }: { caso: string }) {
   const cuerpo = cuerpoRevision(cambios, autoBase, edicion);
   if (autoIlegible && editable) cuerpo.auto = { ...autoBase, ...cuerpo.auto };
   const nRoles = Object.keys(cambios).length;
+  const sinLeer = ingesta?.sin_leer ?? [];
   const porConfirmar = ingesta ? sinConfirmar(ingesta.documentos, cambios) : [];
   const sinTexto = ingesta ? obligatoriosSinTexto(ingesta) : [];
   const sinTextoAlIniciar = ingesta && nRoles ? obligatoriosSinTexto(ingesta, cambios) : sinTexto;
@@ -331,6 +334,10 @@ function VistaDocumentos({ caso }: { caso: string }) {
         });
         return;
       }
+      if (sinLeer.length) {
+        setAviso({ tipo: "alerta", texto: "Hay archivos agregados que la lectura no incluye. Léalos antes de iniciar la redacción." });
+        return;
+      }
       if (await faltaClave()) {
         reentrada = true;
         setPidiendoClave(true);
@@ -362,7 +369,7 @@ function VistaDocumentos({ caso }: { caso: string }) {
       jobActual.value = job_id;
       guardia.sinGuardia(() => navegar(hrefEtapa(caso, "proceso")));
     } catch (error) {
-      if (error instanceof ErrorApi && error.estado === 422 && (error.detalle as { codigo?: string })?.codigo === "obligatorios_sin_texto") {
+      if (error instanceof ErrorApi && error.estado === 422 && ["obligatorios_sin_texto", "archivos_sin_leer"].includes((error.detalle as { codigo?: string })?.codigo ?? "")) {
         setAviso({ tipo: "alerta", texto: error.message });
         void cargar();
       } else if (!pedirDescarte(error, "iniciar")) avisarError(error, "No se pudo iniciar la redacción.");
@@ -380,11 +387,11 @@ function VistaDocumentos({ caso }: { caso: string }) {
     else void iniciar();
   };
 
-  const procesar = async (descartar = false) => {
+  const procesar = async (descartar = false, soloAgregados = false) => {
     setProcesando(true);
     setAviso(null);
     try {
-      const cuerpoRun: RunCuerpo = { cmd: "nuevo", ...(descartar ? { descartar: true } : {}) };
+      const cuerpoRun: RunCuerpo = { cmd: "nuevo", ...(descartar ? { descartar: true } : {}), ...(soloAgregados ? { solo_agregados: true } : {}) };
       const { job_id } = await api.post<JobInicio>(`${base}/run`, cuerpoRun);
       jobActual.value = job_id;
       setTrabajo({ id: job_id, cmd: "nuevo" });
@@ -410,6 +417,19 @@ function VistaDocumentos({ caso }: { caso: string }) {
     descarteConfirmado.current = false;
     setDescarte(null);
   };
+
+  const alAgregar = (resultado: InsumosAgregados) => {
+    if (resultado.agregados === 0) {
+      mostrarToast(`Ese contenido ya estaba en el caso (${plural(resultado.repetidos, "archivo")}): no se agregó nada.`, { tipo: "info" });
+    } else {
+      const repetidos = resultado.repetidos ? `; ${plural(resultado.repetidos, "archivo ya estaba", "archivos ya estaban")}` : "";
+      const lectura = ingesta ? " Aún no se leen: use «Leer los archivos agregados»." : "";
+      mostrarToast(`Se agregaron ${plural(resultado.agregados, "archivo")}${repetidos}.${lectura}`, { tipo: "ok", ms: 10000 });
+    }
+    void cargar();
+  };
+
+  const agregarDocs = useAgregarDocumentos(caso, alAgregar);
 
   const alPerderseLectura = () => {
     setTrabajo(null);
@@ -494,6 +514,7 @@ function VistaDocumentos({ caso }: { caso: string }) {
       <DialogoSalida abierto={guardia.destino !== null} onQuedarse={guardia.quedarse} onSalir={guardia.salir}>
         <p>Si sale ahora, pierde lo que cambió en esta pantalla{resumenCambios ? `: ${resumenCambios.replace(/\.$/, "")}` : ""}.</p>
       </DialogoSalida>
+      <DialogoAgregar control={agregarDocs} />
     </div>
   );
 
@@ -555,9 +576,12 @@ function VistaDocumentos({ caso }: { caso: string }) {
               {nInsumos ? `El caso tiene ${plural(nInsumos, "archivo")}. ` : ""}Al procesarlos se lee y clasifica cada documento y se genera el auto que asume el
               conocimiento.
             </p>
-            <Boton variante="primario" grande cargando={procesando} onClick={() => void procesar()}>
-              Procesar los documentos
-            </Boton>
+            <div class="docs-inicio-acciones">
+              <Boton variante="primario" grande cargando={procesando} onClick={() => void procesar()}>
+                Procesar los documentos
+              </Boton>
+              <BotonesAgregar control={agregarDocs} ocupado={procesando} />
+            </div>
             <FormatoDelCaso caso={caso} editable={estado.estado === "sin_iniciar" && !estado.historial_perdido} sinIniciar onAplicado={() => void cargar()} />
           </section>
         )}
@@ -619,6 +643,27 @@ function VistaDocumentos({ caso }: { caso: string }) {
         </Aviso>
       )}
       {!editable && !trabajo && !estado.historial_perdido && <Aviso>La redacción ya inició; la clasificación de los documentos no se puede cambiar.</Aviso>}
+      {editable && sinLeer.length > 0 && (
+        <Aviso
+          tipo="alerta"
+          class="aviso-sin-leer"
+          titulo="Hay archivos agregados que aún no se leen"
+          acciones={
+            <Boton variante="primario" onClick={() => setConfirmandoAgregados(true)} cargando={procesando}>
+              Leer los archivos agregados
+            </Boton>
+          }
+        >
+          <ul class="docs-alertas">
+            {sinLeer.map((ruta) => (
+              <li key={ruta}>{ruta}</li>
+            ))}
+          </ul>
+          <span class="docs-nota">
+            Lo que se ve abajo (piezas obligatorias, roles, alertas y datos del auto) no los cuenta hasta que se lean, y no se puede iniciar la redacción antes.
+          </span>
+        </Aviso>
+      )}
       <div class="docs-avisos">
         {!trabajo && Boolean(ingesta.avisos_contexto?.length) && (
           <Aviso tipo="alerta" class="aviso-lectura" titulo="Antes de iniciar: el modelo no leerá todo el texto">
@@ -671,8 +716,8 @@ function VistaDocumentos({ caso }: { caso: string }) {
           )}
           {faltantes.length > 0 && editable && (
             <span class="docs-nota">
-              Si algún documento está mal clasificado, corrija su rol. Si faltan archivos, suba de nuevo la carpeta completa con ellos desde la lista de casos. Las correcciones
-              no se copian: verifique el caso nuevo antes de eliminar el anterior.
+              Si algún documento está mal clasificado, corrija su rol. Si faltan archivos, agréguelos a este caso con «Agregar documentos»: no hace falta subir todo de nuevo y se
+              conservan sus correcciones.
             </span>
           )}
           {sinTexto.length > 0 && (
@@ -701,6 +746,12 @@ function VistaDocumentos({ caso }: { caso: string }) {
           </Aviso>
         )}
       </div>
+      {editable && (
+        <div class="docs-agregar">
+          <span>¿Faltan archivos o llegaron nuevos? Agréguelos a este caso sin subir todo de nuevo.</span>
+          <BotonesAgregar control={agregarDocs} ocupado={procesando || guardando || iniciando} />
+        </div>
+      )}
       <ul class="docs-lista" aria-label="Documentos del expediente">
         {ingesta.documentos.map((doc) => (
           <FilaDoc
@@ -753,6 +804,7 @@ function VistaDocumentos({ caso }: { caso: string }) {
         resumenCambios={resumenCambios}
         autoIlegible={autoIlegible}
         autoEditable={editable}
+        sinLeer={sinLeer.length > 0}
         modelo={modelo}
         guardando={guardando}
         iniciando={iniciando}
@@ -779,6 +831,16 @@ function VistaDocumentos({ caso }: { caso: string }) {
         onConfirmar={() => {
           setConfirmandoReleer(false);
           void procesar();
+        }}
+      />
+      <DialogoReleer
+        abierto={confirmandoAgregados}
+        soloAgregados
+        sinGuardar={resumenCambios ? resumenCambios.replace(/\.$/, "") : null}
+        onCancelar={() => setConfirmandoAgregados(false)}
+        onConfirmar={() => {
+          setConfirmandoAgregados(false);
+          void procesar(false, true);
         }}
       />
       <DialogoRevisar

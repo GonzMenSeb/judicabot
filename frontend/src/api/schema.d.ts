@@ -362,6 +362,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/casos/{caso_id}/insumos": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Agregar Insumos
+         * @description Agrega archivos a ``insumos/`` de un caso que aún no inició la redacción. No reemplaza archivos, no lee ni llama a ningún modelo.
+         */
+        post: operations["agregar_insumos_api_casos__caso_id__insumos_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/casos/{caso_id}/resumen": {
         parameters: {
             query?: never;
@@ -899,6 +919,11 @@ export interface components {
              * @enum {string}
              */
             tipo: "titulo" | "encabezado" | "parrafo" | "cita_bloque" | "lista" | "tabla" | "firma" | "pie" | "resuelve_numeral";
+        };
+        /** Body_agregar_insumos_api_casos__caso_id__insumos_post */
+        Body_agregar_insumos_api_casos__caso_id__insumos_post: {
+            /** Files */
+            files: string[];
         };
         /** Body_crear_caso_api_casos_post */
         Body_crear_caso_api_casos_post: {
@@ -1617,6 +1642,24 @@ export interface components {
             /** Variable */
             variable: string | null;
         };
+        /**
+         * InsumosAgregados
+         * @description POST /api/casos/{id}/insumos: ``agregados`` se guardaron, ``repetidos`` ya estaban con el mismo contenido y no se guardaron otra vez,
+         *     ``n_insumos`` son los archivos del caso ahora y ``sin_leer`` los que la lectura guardada no incluye (0 si el caso aún no se leyó).
+         *     Agregar no lee ni llama a ningún modelo: leer es otro paso.
+         */
+        InsumosAgregados: {
+            /** Agregados */
+            agregados: number;
+            /** Id */
+            id: string;
+            /** N Insumos */
+            n_insumos: number;
+            /** Repetidos */
+            repetidos: number;
+            /** Sin Leer */
+            sin_leer: number;
+        };
         /** JevPreferencias */
         JevPreferencias: {
             /** Modo */
@@ -1808,6 +1851,12 @@ export interface components {
              * @default false
              */
             forzar: boolean;
+            /**
+             * Solo Agregados
+             * @description Con nuevo: tras agregar documentos a un caso ya leído, no vuelve a consultar a Jev por los archivos que ya tenían su opinión; solo por los agregados. Todos los archivos se leen de nuevo en el servidor (el OCR queda en caché).
+             * @default false
+             */
+            solo_agregados: boolean;
         };
         /** Segmento */
         Segmento: {
@@ -3014,6 +3063,62 @@ export interface operations {
                 content?: never;
             };
             /** @description La redacción ya inició o hay una ejecución en curso: el caso conserva su formato. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    agregar_insumos_api_casos__caso_id__insumos_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                caso_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_agregar_insumos_api_casos__caso_id__insumos_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InsumosAgregados"];
+                };
+            };
+            /** @description La subida no se puede guardar: nada legible, rutas inválidas o repetidas, o un archivo distinto en la misma ruta; `detail` dice qué hacer. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Caso no encontrado. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Hay una ejecución en curso o la redacción del caso ya inició. */
             409: {
                 headers: {
                     [name: string]: unknown;

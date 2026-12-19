@@ -15,6 +15,8 @@ import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from tutela2.almacenamiento import ErrorAlmacenamiento
+
 log = logging.getLogger("tutela2.papelera")
 
 CARPETA = ".papelera"
@@ -53,9 +55,19 @@ def ids(raiz: Path) -> set[str]:
         return set()
 
 
-def mover(raiz: Path, caso_id: str) -> str:
+def preparar(raiz: Path) -> Path:
+    """La carpeta de la papelera, creada si falta. Si es un enlace simbólico no se usa: los casos no salen de CASOS_DIR."""
     destino = carpeta(raiz)
     destino.mkdir(exist_ok=True)
+    if destino.is_symlink():
+        raise ErrorAlmacenamiento(
+            f"{destino} es un enlace simbólico y la papelera no se usa a través de él, así que no se movió nada. Avise a quien administra la herramienta."
+        )
+    return destino
+
+
+def mover(raiz: Path, caso_id: str) -> str:
+    destino = preparar(raiz)
     entrada = nombre_entrada(caso_id)
     os.rename(Path(raiz) / caso_id, destino / entrada)
     return entrada
@@ -65,6 +77,8 @@ def entrada_existente(raiz: Path, entrada: str) -> tuple[str, Path] | None:
     datos = interpretar(entrada)
     if datos is None:
         return None
+    if carpeta(raiz).is_symlink():
+        return None
     ruta = carpeta(raiz) / entrada
     return (datos[0], ruta) if ruta.is_dir() and not ruta.is_symlink() else None
 
@@ -72,6 +86,9 @@ def entrada_existente(raiz: Path, entrada: str) -> tuple[str, Path] | None:
 def purgar(raiz: Path, ahora: datetime | None = None) -> list[str]:
     limite = (ahora or datetime.now(timezone.utc)) - timedelta(days=DIAS_PAPELERA)
     borradas: list[str] = []
+    if carpeta(raiz).is_symlink():
+        log.warning("%s es un enlace simbólico: no se purga la papelera a través de él", carpeta(raiz))
+        return borradas
     with _PURGA:
         try:
             with os.scandir(carpeta(raiz)) as it:

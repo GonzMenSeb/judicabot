@@ -26,7 +26,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.types import Receive, Scope, Send
 
-from tutela2 import acceso, almacenamiento, hosts
+from tutela2 import acceso, agregar, almacenamiento, hosts
 from tutela2 import config as cfgmod
 from tutela2 import fallos, festivos, termino, validacion
 from tutela2.config import Config
@@ -99,6 +99,11 @@ class RunBody(BaseModel):
     descartar: bool = Field(
         default=False,
         description="Confirma que nuevo/iniciar descarten el borrador, la decisión y el fallo ya generados (antes se guarda una copia en la papelera).",
+    )
+    solo_agregados: bool = Field(
+        default=False,
+        description="Con nuevo: tras agregar documentos a un caso ya leído, no vuelve a consultar a Jev por los archivos que ya tenían su opinión; "
+        "solo por los agregados. Todos los archivos se leen de nuevo en el servidor (el OCR queda en caché).",
     )
 
 
@@ -303,14 +308,16 @@ def _comando(
     forzar: bool = False,
     descartar: bool = False,
     confirmar_sin_texto: list[str] | None = None,
+    solo_agregados: bool = False,
 ) -> dict[str, Any]:
     from tutela2 import preferencias
 
     api = _api()
     preferencias.aplicar_entorno(preferencias.leer(_preferencias()))
-    # ``descartar`` solo se pasa cuando es verdadero: los módulos falsos de las pruebas definen ``nuevo(caso_dir)``.
+    # ``descartar`` y ``solo_agregados`` solo se pasan cuando son verdaderos: los módulos falsos de las pruebas definen ``nuevo(caso_dir)``.
     if cmd == "nuevo":
-        return api.nuevo(caso_dir, descartar=True) if descartar else api.nuevo(caso_dir)
+        opciones = {**({"descartar": True} if descartar else {}), **({"solo_agregados": True} if solo_agregados else {})}
+        return api.nuevo(caso_dir, **opciones)
     if cmd == "iniciar":
         if confirmar_sin_texto:
             return api.iniciar(caso_dir, descartar=descartar, confirmar_sin_texto=confirmar_sin_texto)
@@ -632,6 +639,8 @@ def ejecutar(caso_id: str, body: RunBody) -> dict[str, str]:
             if trabajo:
                 raise HTTPException(409, descarte.detalle(trabajo, body.cmd))
         if body.cmd == "iniciar":
+            if aviso := agregar.aviso(agregar.pendientes(caso_dir)):
+                raise HTTPException(422, {"codigo": "archivos_sin_leer", "mensaje": aviso})
             aviso = _aviso_sin_texto(caso_dir, body.confirmar_sin_texto)
             if aviso:
                 raise HTTPException(422, {"codigo": "obligatorios_sin_texto", "mensaje": aviso})
@@ -659,6 +668,8 @@ def ejecutar(caso_id: str, body: RunBody) -> dict[str, str]:
             del JOBS[viejo]
             eventos.olvidar(viejo)
     extra = {"confirmar_sin_texto": body.confirmar_sin_texto} if body.confirmar_sin_texto else {}
+    if body.cmd == "nuevo" and body.solo_agregados:
+        extra["solo_agregados"] = True
     threading.Thread(
         target=_ejecutar,
         args=(job, lambda: _comando(body.cmd, caso_dir, body.decision, body.forzar, body.descartar, **extra)),
