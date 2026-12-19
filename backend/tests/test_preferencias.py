@@ -134,6 +134,7 @@ def test_get_sin_preferencias_devuelve_los_valores_por_defecto(cliente, archivo)
                 "proveedor", "modelo", "gemini.modelo", "gemini.razonamiento", "jev.modo", "jev.umbral", "effort", "max_tokens", "max_retries"
             )
         },
+        "aviso": None,
     }
     assert not archivo.exists()
 

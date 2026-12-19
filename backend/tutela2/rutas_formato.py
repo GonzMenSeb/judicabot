@@ -79,6 +79,11 @@ class FormatoRespuesta(BaseModel):
     plantilla_gen: Literal["A", "B"]
     documentos: list[DocumentoFormato]
     version: str
+    aviso: str | None = Field(
+        description="Texto para quien abre la pantalla cuando el archivo del formato guardado existe y no se pudo leer (los valores que se "
+        "muestran son entonces los de fábrica, no los guardados) o cuando este guardado acaba de reemplazar un archivo ilegible y dejó una "
+        "copia. `null` si no hay nada que avisar."
+    )
 
 
 class FormatoAplicado(BaseModel):
@@ -144,7 +149,7 @@ class _RutaFormato(APIRoute):
 router = APIRouter(route_class=_RutaFormato, tags=["formato"])
 
 
-def _respuesta() -> FormatoRespuesta:
+def _respuesta(aviso: str | None = None) -> FormatoRespuesta:
     despacho, plantilla = formato_global.vigente()
     return FormatoRespuesta(
         campos=list(formato_global.CATALOGO),
@@ -152,6 +157,7 @@ def _respuesta() -> FormatoRespuesta:
         plantilla_gen=plantilla,
         documentos=list(formato_global.DOCUMENTOS),
         version=formato_global.version_de(despacho, plantilla),
+        aviso=aviso or formato_global.aviso_archivo(),
     )
 
 
@@ -170,10 +176,10 @@ def obtener_formato() -> FormatoRespuesta:
 )
 def guardar_formato(body: FormatoCuerpo) -> FormatoRespuesta:
     try:
-        formato_global.guardar_formato(Despacho.model_validate(body.valores.model_dump()), body.plantilla_gen, body.version_base)
+        copia = formato_global.guardar_formato(Despacho.model_validate(body.valores.model_dump()), body.plantilla_gen, body.version_base)
     except formato_global.FormatoCambiado as exc:
         raise HTTPException(409, {"codigo": "formato_cambiado", "mensaje": str(exc)}) from exc
-    return _respuesta()
+    return _respuesta(formato_global.AVISO_COPIA.format(copia=copia.name) if copia else None)
 
 
 ESTADOS_CAMBIABLES = frozenset({"sin_iniciar", "revision", "incompleto"})
@@ -184,7 +190,10 @@ ESTADOS_CAMBIABLES = frozenset({"sin_iniciar", "revision", "incompleto"})
     response_model=FormatoAplicado,
     responses={
         404: {"description": "Caso no encontrado."},
-        409: {"description": "La redacción ya inició o hay una ejecución en curso: el caso conserva su formato."},
+        409: {
+            "description": "La redacción ya inició, hay una ejecución en curso o el formato guardado no se puede leer (y lo vigente sería el de fábrica): "
+            "el caso conserva su formato."
+        },
     },
 )
 def aplicar_formato_al_caso(caso_id: str) -> FormatoAplicado:
@@ -193,6 +202,8 @@ def aplicar_formato_al_caso(caso_id: str) -> FormatoAplicado:
     api = server._api()
     with server._LOCK:
         caso_dir = server._dir_caso(caso_id)
+        if aviso := formato_global.aviso_archivo():
+            raise HTTPException(409, aviso)
         if any(j["caso"] == caso_id and j["estado"] == "corriendo" for j in server.JOBS.values()):
             raise HTTPException(409, "Hay una ejecución en curso para este caso: espere a que termine.")
         estado = api.estado(caso_dir)

@@ -447,7 +447,8 @@ def test_estado_incluye_job_activo_y_falla_con_mensaje(cliente, caso, api, tmp_p
     api.modulo.estado = lambda caso_dir: (_ for _ in ()).throw(RuntimeError("sqlite roto"))
     r = cliente.get(f"/api/casos/{caso}/estado")
     assert r.status_code == 500
-    assert "sqlite roto" in r.json()["detail"]
+    assert r.json()["detail"].startswith("No se pudo leer el estado del caso")
+    assert "sqlite roto" not in r.text
     (tmp_path / "casos" / caso / ".resumen.json").unlink()
     assert cliente.get("/api/casos").json()[0]["estado"] == "error"
 
@@ -777,7 +778,8 @@ def test_revision_caso_inexistente_y_error_de_api(cliente, caso, api):
     api.modulo.revisar = lambda caso_dir, roles, auto: (_ for _ in ()).throw(RuntimeError("hilo existente"))
     r = cliente.put(f"/api/casos/{caso}/revision", json={})
     assert r.status_code == 500
-    assert "hilo existente" in r.json()["detail"]
+    assert r.json()["detail"].startswith("No se pudo guardar la revisión")
+    assert "hilo existente" not in r.text
 
 
 def test_revision_con_fallo_inesperado_es_500_con_mensaje_en_espanol_y_no_409(cliente, caso, api):

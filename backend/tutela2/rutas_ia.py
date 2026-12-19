@@ -6,7 +6,7 @@ from fastapi import APIRouter, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 from tutela2 import config as cfgmod
 from tutela2 import preferencias as pref
@@ -43,6 +43,11 @@ class IAEstado(BaseModel):
     max_tokens: int
     max_retries: int
     origen: dict[str, IAOrigen]
+    aviso: str | None = Field(
+        description="Texto para quien abre la pantalla cuando el archivo de preferencias existe y no se pudo usar (entero o en parte: rigen "
+        "entonces los valores por defecto y las variables TUTELA2_*, no lo guardado) o cuando este guardado acaba de reemplazar un archivo "
+        "así y dejó una copia. `null` si no hay nada que avisar."
+    )
 
 
 class IAErrorCampo(BaseModel):
@@ -114,7 +119,7 @@ def _o(valor: Any, defecto: Any) -> Any:
     return defecto if valor is None else valor
 
 
-def _estado() -> IAEstado:
+def _estado(aviso: str | None = None) -> IAEstado:
     from tutela2 import server
 
     guardadas = pref.leer(server._preferencias())
@@ -140,6 +145,7 @@ def _estado() -> IAEstado:
         max_tokens=_o(vigentes.max_tokens, llm.max_tokens),
         max_retries=_o(vigentes.max_retries, llm.max_retries),
         origen=pref.origenes(guardadas, vigentes),
+        aviso=aviso or pref.aviso_archivo(server._preferencias()),
     )
 
 
@@ -153,7 +159,7 @@ def guardar_ia(body: pref.Preferencias) -> IAEstado:
     from tutela2 import server
 
     try:
-        pref.actualizar(server._preferencias(), body)
+        _, copia = pref.actualizar_con_copia(server._preferencias(), body)
     except ValidationError as exc:
         raise RequestValidationError([{**e, "loc": ("body", *e["loc"])} for e in exc.errors()]) from exc
-    return _estado()
+    return _estado(pref.AVISO_COPIA.format(copia=copia.name) if copia else None)

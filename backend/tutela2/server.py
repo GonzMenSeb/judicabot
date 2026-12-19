@@ -258,7 +258,8 @@ def _estado_api(caso_dir: Path) -> dict[str, Any]:
         return dict(_api().estado(caso_dir))
     except Exception as exc:
         log.exception("No se pudo leer el estado de %s", caso_dir.name)
-        raise HTTPException(500, f"No se pudo leer el estado del caso: {exc}") from exc
+        codigo, mensaje = almacenamiento.respuesta_http(exc, caso_dir, "No se pudo leer el estado del caso")
+        raise HTTPException(codigo, mensaje) from exc
 
 
 class _JobHandler(logging.Handler):
@@ -740,7 +741,8 @@ def revisar(caso_id: str, body: RevisionBody) -> dict[str, Any]:
             resultado = dict(_api().revisar(caso_dir, body.roles, body.auto))
         except Exception as exc:
             log.exception("No se pudo guardar la revisión de %s", caso_id)
-            raise HTTPException(500, f"No se pudo guardar la revisión: {exc}") from exc
+            codigo, mensaje = almacenamiento.respuesta_http(exc, caso_dir, "No se pudo guardar la revisión")
+            raise HTTPException(codigo, mensaje) from exc
     if resultado.get("ok") is False:
         con_hilo = resultado.get("estado") in ("esperando_decision", "error", "terminado")
         mensaje = resultado.get("error") or "No se pudo guardar la revisión."

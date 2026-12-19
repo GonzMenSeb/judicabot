@@ -17,6 +17,8 @@ interface Carga {
   guardado: EstadoFormato;
   /** La versión del formato que esta pantalla leyó: al guardar se devuelve para no reemplazar lo que otro guardó antes. */
   version: string;
+  /** El archivo guardado no se pudo leer (lo que se muestra es lo de fábrica) o este guardado dejó una copia de uno ilegible. */
+  aviso: string | null;
 }
 
 const aCarga = (r: FormatoRespuesta): Carga => ({
@@ -24,6 +26,7 @@ const aCarga = (r: FormatoRespuesta): Carga => ({
   documentos: r.documentos,
   guardado: { valores: r.valores, plantilla: r.plantilla_gen },
   version: r.version,
+  aviso: r.aviso,
 });
 
 /** Lo que pasó cuando el formato ya no era el que esta pantalla leyó: se cargó el vigente con los cambios de quien edita encima. */
@@ -213,6 +216,11 @@ export default function Formato() {
         Lo que escriba aquí aparece en el fallo, el auto, el oficio y los correos. La vista previa muestra dónde. Los datos con <span aria-hidden="true">*</span>
         <span class="solo-lectura">asterisco</span> son obligatorios: sin ellos los documentos saldrían con un hueco.
       </p>
+      {carga.aviso && (
+        <Aviso tipo="alerta" titulo="Archivo del formato guardado" class="fmt-aviso">
+          {carga.aviso}
+        </Aviso>
+      )}
       <Aviso class="fmt-aviso">
         <strong>Los casos nuevos usan el formato guardado automáticamente.</strong> {AVISO_CASOS_EXISTENTES}
       </Aviso>

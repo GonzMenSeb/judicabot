@@ -1990,6 +1990,18 @@
       },
       "FormatoRespuesta": {
         "properties": {
+          "aviso": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Texto para quien abre la pantalla cuando el archivo del formato guardado existe y no se pudo leer (los valores que se muestran son entonces los de fábrica, no los guardados) o cuando este guardado acaba de reemplazar un archivo ilegible y dejó una copia. `null` si no hay nada que avisar.",
+            "title": "Aviso"
+          },
           "campos": {
             "items": {
               "$ref": "#/components/schemas/CampoFormato"
@@ -2025,7 +2037,8 @@
           "valores",
           "plantilla_gen",
           "documentos",
-          "version"
+          "version",
+          "aviso"
         ],
         "title": "FormatoRespuesta",
         "type": "object"
@@ -2153,6 +2166,18 @@
             "title": "Api Key",
             "type": "boolean"
           },
+          "aviso": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Texto para quien abre la pantalla cuando el archivo de preferencias existe y no se pudo usar (entero o en parte: rigen entonces los valores por defecto y las variables TUTELA2_*, no lo guardado) o cuando este guardado acaba de reemplazar un archivo así y dejó una copia. `null` si no hay nada que avisar.",
+            "title": "Aviso"
+          },
           "effort": {
             "enum": [
               "low",
@@ -2260,7 +2285,8 @@
           "effort",
           "max_tokens",
           "max_retries",
-          "origen"
+          "origen",
+          "aviso"
         ],
         "title": "IAEstado",
         "type": "object"
@@ -4633,7 +4659,7 @@
             "description": "Caso no encontrado."
           },
           "409": {
-            "description": "La redacción ya inició o hay una ejecución en curso: el caso conserva su formato."
+            "description": "La redacción ya inició, hay una ejecución en curso o el formato guardado no se puede leer (y lo vigente sería el de fábrica): el caso conserva su formato."
           },
           "422": {
             "content": {

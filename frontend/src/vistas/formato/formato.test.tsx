@@ -19,6 +19,7 @@ const respuestaBase = (): FormatoRespuesta => ({
   plantilla_gen: "B",
   documentos: DOCUMENTOS_MOCK,
   version: "v1",
+  aviso: null,
 });
 
 const json = (cuerpo: unknown, estado = 200) =>
@@ -87,6 +88,36 @@ describe("Formato de documentos", () => {
     const pestanas = within(screen.getByRole("group", { name: "Documento de la vista previa" })).getAllByRole("button");
     expect(pestanas.map((b) => b.textContent)).toEqual(["Fallo", "Auto", "Oficio", "Correos", "Formato de calidad"]);
     expect(pestanas[0]?.getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("no muestra ningún aviso del archivo cuando el formato guardado se leyó bien", async () => {
+    await montar();
+    expect(screen.queryByText("Archivo del formato guardado")).toBeNull();
+  });
+
+  it("avisa, con la razón del servidor, que el archivo guardado no se pudo leer y lo que se muestra es de fábrica", async () => {
+    const aviso = "El archivo del formato guardado (.formato.json) no se pudo leer: no es un JSON válido (línea 12, columna 3). Mientras no se corrija, la aplicación usa los datos que trae de fábrica.";
+    simular(() => json({ ...respuestaBase(), aviso }));
+    await montar();
+    expect(screen.getByText("Archivo del formato guardado")).toBeTruthy();
+    expect(screen.getByText(/\(\.formato\.json\) no se pudo leer: no es un JSON válido \(línea 12, columna 3\)/)).toBeTruthy();
+    expect(barra()).toBeNull();
+  });
+
+  it("al guardar sobre un archivo ilegible muestra lo que dijo el servidor: se guardó y dónde quedó la copia", async () => {
+    const aviso = "El archivo del formato guardado (.formato.json) no se pudo leer: está vacío.";
+    const copia = "Se guardó el formato. El archivo anterior no se podía leer: se conservó una copia como «.formato.json.20261219T150000Z.bak» en la carpeta de casos del servidor.";
+    simular((l) => {
+      if (l.metodo === "PUT" && l.cuerpo) return json({ ...respuestaBase(), valores: l.cuerpo.valores, plantilla_gen: l.cuerpo.plantilla_gen, aviso: copia });
+      return json({ ...respuestaBase(), aviso });
+    });
+    await montar();
+    expect(screen.getByText(/está vacío/)).toBeTruthy();
+    escribir("Nombre del juez", "Ana Pérez");
+    fireEvent.click(screen.getByRole("button", { name: "Guardar formato" }));
+    await screen.findByText(/se conservó una copia como «\.formato\.json\.20261219T150000Z\.bak»/);
+    expect(screen.queryByText(/está vacío/)).toBeNull();
+    expect(barra()).toBeNull();
   });
 
   it("deja el título y las migas al panel de configuración", async () => {

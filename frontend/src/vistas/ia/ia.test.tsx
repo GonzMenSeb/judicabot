@@ -27,6 +27,7 @@ const base = (): PreferenciasIa => ({
   max_tokens: 64000,
   max_retries: 1,
   origen: {},
+  aviso: null,
 });
 
 interface Respuesta {
@@ -160,6 +161,31 @@ describe("Inteligencia artificial", () => {
     expect(toasts.value.map((t) => t.texto)).toContain("Preferencias guardadas.");
     await waitFor(() => expect(llamadas.some((l) => l.clave === "GET /api/estado-servidor")).toBe(true));
     expect(screen.queryByText("Hay cambios sin guardar.")).toBeNull();
+  });
+
+  it("no muestra aviso del archivo de preferencias cuando se leyó bien", async () => {
+    await montar();
+    expect(screen.queryByText("Archivo de preferencias")).toBeNull();
+  });
+
+  it("avisa, con la razón del servidor, que el archivo de preferencias no se pudo usar y rigen los valores por defecto", async () => {
+    const aviso = "El archivo de preferencias (.preferencias.json) no se pudo leer: no es un JSON válido (línea 2, columna 1). Mientras no se corrija, rigen los valores por defecto del servidor.";
+    await montar({}, { ...base(), aviso });
+    expect(screen.getByText("Archivo de preferencias")).toBeTruthy();
+    expect(screen.getByText(/\(\.preferencias\.json\) no se pudo leer: no es un JSON válido \(línea 2, columna 1\)/)).toBeTruthy();
+  });
+
+  it("al guardar sobre un archivo ilegible muestra dónde quedó la copia que dejó el servidor", async () => {
+    const copia = "Se guardaron las preferencias. El archivo anterior no se podía usar: se conservó una copia como «.preferencias.json.20261219T150000Z.bak» en la carpeta de casos del servidor.";
+    await montar(
+      { "PUT /api/ia": (cuerpo) => ({ cuerpo: { ...fusionar(base(), cuerpo), aviso: copia } }) },
+      { ...base(), aviso: "El archivo de preferencias (.preferencias.json) no se pudo leer: está vacío." },
+    );
+    expect(screen.getByText(/está vacío/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("radio", { name: /Opus 5\.5/ }));
+    fireEvent.click(guardar());
+    await screen.findByText(/se conservó una copia como «\.preferencias\.json\.20261219T150000Z\.bak»/);
+    expect(screen.queryByText(/está vacío/)).toBeNull();
   });
 
   it("no envía nada si no hay cambios", async () => {

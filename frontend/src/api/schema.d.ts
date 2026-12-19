@@ -1517,6 +1517,11 @@ export interface components {
         };
         /** FormatoRespuesta */
         FormatoRespuesta: {
+            /**
+             * Aviso
+             * @description Texto para quien abre la pantalla cuando el archivo del formato guardado existe y no se pudo leer (los valores que se muestran son entonces los de fábrica, no los guardados) o cuando este guardado acaba de reemplazar un archivo ilegible y dejó una copia. `null` si no hay nada que avisar.
+             */
+            aviso: string | null;
             /** Campos */
             campos: components["schemas"]["CampoFormato"][];
             /** Documentos */
@@ -1569,6 +1574,11 @@ export interface components {
         IAEstado: {
             /** Api Key */
             api_key: boolean;
+            /**
+             * Aviso
+             * @description Texto para quien abre la pantalla cuando el archivo de preferencias existe y no se pudo usar (entero o en parte: rigen entonces los valores por defecto y las variables TUTELA2_*, no lo guardado) o cuando este guardado acaba de reemplazar un archivo así y dejó una copia. `null` si no hay nada que avisar.
+             */
+            aviso: string | null;
             /**
              * Effort
              * @enum {string}
@@ -3082,7 +3092,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description La redacción ya inició o hay una ejecución en curso: el caso conserva su formato. */
+            /** @description La redacción ya inició, hay una ejecución en curso o el formato guardado no se puede leer (y lo vigente sería el de fábrica): el caso conserva su formato. */
             409: {
                 headers: {
                     [name: string]: unknown;

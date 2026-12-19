@@ -19,6 +19,7 @@ const prefs: PreferenciasIa = {
   max_tokens: 64000,
   max_retries: 1,
   origen: {},
+  aviso: null,
 };
 
 describe("formulario", () => {

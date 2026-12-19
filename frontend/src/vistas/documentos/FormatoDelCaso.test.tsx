@@ -68,6 +68,18 @@ describe("FormatoDelCaso", () => {
     expect(screen.queryByRole("button", { name: "Usar el formato actual" })).toBeNull();
   });
 
+  it("si el formato guardado no se pudo leer lo avisa, no afirma que coincide y no ofrece aplicar lo de fábrica", async () => {
+    const aviso = "El archivo del formato guardado (.formato.json) no se pudo leer: no es un JSON válido (línea 3, columna 1).";
+    instalar({ "GET /api/casos/c1/config": () => config(), "GET /api/formato": () => ok({ ...(formato(NUEVO, "A").cuerpo as object), aviso }) });
+    render(<FormatoDelCaso caso="c1" editable onAplicado={() => {}} />);
+
+    expect(await screen.findByText("El formato guardado en Configuración no se pudo leer")).toBeTruthy();
+    expect(screen.getByText(/no es un JSON válido \(línea 3, columna 1\)/)).toBeTruthy();
+    expect(screen.queryByText("Coincide con el formato de Configuración.")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Usar el formato actual" })).toBeNull();
+    expect(screen.queryByText("El formato de Configuración es distinto del de este caso.")).toBeNull();
+  });
+
   it("si el formato cambió y el caso aún no inició la redacción ofrece usar el actual", async () => {
     instalar({ "GET /api/casos/c1/config": () => config(), "GET /api/formato": () => formato(NUEVO, "A") });
     render(<FormatoDelCaso caso="c1" editable onAplicado={() => {}} />);
