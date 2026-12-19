@@ -1,12 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from "preact/hooks";
-import { api, esAbortado } from "../../api";
-import type { CasoResumen, Despacho } from "../../api/contrato";
-import { versionCasos } from "../../estado";
+import { useEffect, useMemo, useState } from "preact/hooks";
+import { api } from "../../api";
+import type { Despacho } from "../../api/contrato";
 import { Aviso, Boton } from "../../ui";
 import { IconoProceso } from "../casos/iconos";
 import type { TipoProceso } from "../casos/iconos";
 import { ListaCasos } from "../casos/ListaCasos";
-import { useQuitados } from "../casos/quitados";
+import { useCasos } from "../casos/useCasos";
 import type { PropsVista } from "../tipos";
 import "./estilos.css";
 
@@ -38,28 +37,8 @@ function Proximo({ tipo, titulo }: ProcesoProximo) {
 }
 
 export default function Inicio(_props: PropsVista) {
-  const [casos, setCasos] = useState<CasoResumen[] | null>(null);
-  const [falloCasos, setFalloCasos] = useState(false);
+  const { casos, error, desactualizada, recargar, quitar } = useCasos();
   const [despacho, setDespacho] = useState<string | null>(null);
-  const quitados = useQuitados();
-
-  const cargarCasos = useCallback(async (signal?: AbortSignal) => {
-    const carga = quitados.iniciar();
-    setFalloCasos(false);
-    try {
-      const lista = await api.get<CasoResumen[]>("/api/casos", { signal });
-      setCasos(quitados.filtrar(carga, lista));
-    } catch (e) {
-      if (!esAbortado(e)) setFalloCasos(true);
-    }
-  }, [quitados]);
-
-  const version = versionCasos.value;
-  useEffect(() => {
-    const control = new AbortController();
-    void cargarCasos(control.signal);
-    return () => control.abort();
-  }, [cargarCasos, version]);
 
   useEffect(() => {
     const control = new AbortController();
@@ -69,14 +48,6 @@ export default function Inicio(_props: PropsVista) {
       .catch(() => undefined);
     return () => control.abort();
   }, []);
-
-  const quitar = useCallback(
-    (id: string) => {
-      quitados.quitar(id);
-      setCasos((lista) => lista && lista.filter((c) => c.id !== id));
-    },
-    [quitados],
-  );
 
   const { esperan, abiertos } = useMemo(() => {
     const lista = casos ?? [];
@@ -123,12 +94,12 @@ export default function Inicio(_props: PropsVista) {
           <Proximo key={p.tipo} {...p} />
         ))}
       </div>
-      {falloCasos && (
-        <Aviso tipo="alerta" acciones={<Boton onClick={() => void cargarCasos()}>Reintentar</Boton>}>
+      {error && (
+        <Aviso tipo="alerta" acciones={<Boton onClick={recargar}>Reintentar</Boton>}>
           No se pudo cargar el resumen de los casos.
         </Aviso>
       )}
-      {casos && casos.length > 0 && <ListaCasos casos={casos} alEliminado={quitar} />}
+      {casos && (casos.length > 0 || desactualizada) && <ListaCasos casos={casos} alEliminado={quitar} desactualizada={desactualizada} alActualizar={recargar} />}
     </div>
   );
 }

@@ -95,7 +95,11 @@ export function Ficha({ caso, nivel = 4, mostrarProceso, datos, alEliminar }: Pr
         )}
         <Titulo>{caso.nombre}</Titulo>
         <div class="meta">
-          {caso.radicado && <span class="radicado">Radicado {caso.radicado}</span>}
+          {caso.radicado && (
+            <span class="radicado" title={caso.radicado_1a && caso.radicado_1a !== caso.radicado ? `Radicado de 1ª instancia: ${caso.radicado_1a}` : undefined}>
+              Radicado {caso.radicado}
+            </span>
+          )}
           {caso.juzgado_a_quo && <span title={caso.juzgado_a_quo}>{caso.juzgado_a_quo}</span>}
         </div>
         {partes && (

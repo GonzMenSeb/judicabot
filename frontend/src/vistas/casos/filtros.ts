@@ -45,9 +45,13 @@
  *   ordenarPor(casos, orden)         prioridad (vencidos y los que vencen hoy, luego PRIORIDAD, el vencimiento más
  *                                    cercano y lo más reciente), vence (vencimiento más cercano; sin término al
  *                                    final), reciente, antiguo, radicado.
- *   agruparPor(ordenados, agrupacion, limite?) → { id, titulo, casos, total }[]   por estado o por plazo (orden de
- *                                    ESTADOS o de PLAZOS); `casos` son los primeros
- *                                    `limite` del total, repartidos; total = todos los del grupo; sin grupos vacíos.
+ *   agruparPor(ordenados, agrupacion, limite?) → { id, titulo, casos, total, siguiente }[]   por estado o por plazo
+ *                                    (orden de ESTADOS o de PLAZOS); cada grupo muestra sus primeros `limite` casos
+ *                                    (un número, o una función de su id: cada grupo se pagina por su cuenta, así
+ *                                    ninguno desaparece porque otros ocupen la página); total = todos los del grupo;
+ *                                    siguiente = el primero que falta mostrar; sin grupos vacíos.
+ *   terminadosOcultos(casos, preds, f, defaults)   terminados que cumplen todos los demás filtros y no se ven porque
+ *                                    «Terminados» está oculto por defecto.
  *   datosFila(caso, f)               FILA del proceso del caso con `eco` si su filtro está elegido.
  *
  * URL
@@ -469,25 +473,37 @@ export interface Grupo {
   id: string;
   /** "" sin agrupar. */
   titulo: string;
-  /** Los casos del grupo dentro de los primeros `limite`. */
+  /** Los primeros `limite` casos del grupo. */
   casos: CasoResumen[];
   /** Todos los casos del grupo. */
   total: number;
+  /** El primer caso del grupo que aún no se muestra, o null si ya se ven todos. */
+  siguiente: CasoResumen | null;
 }
 
-export function agruparPor(ordenados: readonly CasoResumen[], agrupacion: Agrupacion, limite = Infinity): Grupo[] {
-  const mostrados = ordenados.slice(0, limite);
-  if (agrupacion === "ninguno") return mostrados.length ? [{ id: "todos", titulo: "", casos: mostrados, total: ordenados.length }] : [];
+export function agruparPor(ordenados: readonly CasoResumen[], agrupacion: Agrupacion, limite: number | ((grupo: string) => number) = Infinity): Grupo[] {
+  const tope = typeof limite === "function" ? limite : () => limite;
+  const grupo = (id: string, titulo: string, todos: CasoResumen[]): Grupo => ({
+    id,
+    titulo,
+    casos: todos.slice(0, tope(id)),
+    total: todos.length,
+    siguiente: todos[tope(id)] ?? null,
+  });
+  if (agrupacion === "ninguno") return ordenados.length ? [grupo("todos", "", [...ordenados])] : [];
   const grupos: readonly { id: string; etiqueta: string }[] = agrupacion === "plazo" ? PLAZOS : ESTADOS;
   const de: (c: CasoResumen) => string = agrupacion === "plazo" ? plazoDe : estadoDe;
-  return grupos
-    .map((g) => ({
-      id: g.id,
-      titulo: g.etiqueta,
-      casos: mostrados.filter((c) => de(c) === g.id),
-      total: ordenados.filter((c) => de(c) === g.id).length,
-    }))
-    .filter((g) => g.casos.length > 0);
+  return grupos.map((g) => grupo(g.id, g.etiqueta, ordenados.filter((c) => de(c) === g.id))).filter((g) => g.total > 0);
+}
+
+/**
+ * Terminados que cumplen todos los filtros salvo el de estado y no se ven porque «Terminados» está oculto por defecto:
+ * los filtros que solo tienen sentido con un fallo dado (Sentido 2ª inst.) buscan justo ahí. 0 si el estado ya lo eligió
+ * quien filtra, porque entonces no hay nada oculto sin querer.
+ */
+export function terminadosOcultos(casos: readonly CasoResumen[], preds: readonly Predicado[], f: Filtros, defaults: Filtros): number {
+  if (f.estado.includes("terminado") || !mismoConjunto(f.estado, defaults.estado)) return 0;
+  return contar(casos, preds, "estado", (c) => estadoDe(c) === "terminado");
 }
 
 /** Los datos propios de la fila; `eco` si el filtro que reflejan tiene elegido su valor. */

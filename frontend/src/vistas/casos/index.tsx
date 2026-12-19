@@ -1,49 +1,15 @@
-import { useCallback, useEffect, useRef, useState } from "preact/hooks";
-import { api, cancelable, esAbortado } from "../../api";
-import type { CasoResumen } from "../../api/contrato";
-import { versionCasos } from "../../estado";
 import { Aviso, Boton, Cargando, Migas, Vacio } from "../../ui";
 import type { PropsVista } from "../tipos";
 import { IconoProceso } from "./iconos";
 import { ListaCasos } from "./ListaCasos";
 import { NuevoCaso } from "./NuevoCaso";
-import { useQuitados } from "./quitados";
-import { mensajeError } from "./subida";
+import { useCasos } from "./useCasos";
 import "./estilos.css";
 
 const MIGAS = [{ texto: "Inicio", href: "#/" }, { texto: "Fallo de tutela de segunda instancia" }];
 
 export default function Casos(_props: PropsVista) {
-  const [casos, setCasos] = useState<CasoResumen[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const nuevaSenal = useRef(cancelable()).current;
-  const quitados = useQuitados();
-
-  const cargar = useCallback(async () => {
-    const signal = nuevaSenal();
-    const carga = quitados.iniciar();
-    setError(null);
-    try {
-      const lista = await api.get<CasoResumen[]>("/api/casos", { signal });
-      setCasos(quitados.filtrar(carga, lista));
-    } catch (e) {
-      if (!esAbortado(e)) setError(mensajeError(e, "No se pudo cargar la lista de casos."));
-    }
-  }, [nuevaSenal, quitados]);
-
-  const version = versionCasos.value;
-  useEffect(() => {
-    void cargar();
-    return () => void nuevaSenal();
-  }, [cargar, nuevaSenal, version]);
-
-  const quitar = useCallback(
-    (id: string) => {
-      quitados.quitar(id);
-      setCasos((lista) => lista && lista.filter((c) => c.id !== id));
-    },
-    [quitados],
-  );
+  const { casos, error, desactualizada, recargar, quitar } = useCasos();
 
   return (
     <div data-vista="casos">
@@ -61,7 +27,7 @@ export default function Casos(_props: PropsVista) {
         proceso="segunda"
         aviso={
           error ? (
-            <Aviso tipo="error" titulo="No se pudieron cargar los casos" acciones={<Boton onClick={() => void cargar()}>Reintentar</Boton>}>
+            <Aviso tipo="error" titulo="No se pudieron cargar los casos" acciones={<Boton onClick={recargar}>Reintentar</Boton>}>
               {error}
             </Aviso>
           ) : casos === null ? (
@@ -70,6 +36,8 @@ export default function Casos(_props: PropsVista) {
         }
         vacio={<Vacio titulo="Aún no hay casos">Cree uno soltando la carpeta 01PrimeraInstancia.</Vacio>}
         alEliminado={quitar}
+        desactualizada={desactualizada}
+        alActualizar={recargar}
       />
     </div>
   );

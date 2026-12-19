@@ -66,7 +66,10 @@ export interface CasoResumen {
   id: string;
   nombre: string;
   proceso: ProcesoCaso;
+  /** El de segunda instancia (cui_2a) o, si falta, el de primera. */
   radicado: string | null;
+  /** El de primera instancia (el de la tutela, el fallo y la impugnación), aunque `radicado` muestre el de segunda. */
+  radicado_1a: string | null;
   accionante: string | null;
   accionadas: string[];
   juzgado_a_quo: string | null;
