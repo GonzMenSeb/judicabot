@@ -246,10 +246,12 @@ El cliente LLM sale de `llm.cliente_para(cfg)`, con `cfg` leído de `config.json
 | `GET /api/casos` | `[{id, estado, n_insumos}]` |
 | `POST /api/casos` | Multipart: `nombre` + `files` (varios), donde cada filename trae la ruta relativa de `webkitRelativePath`. Guarda en `casos/<slug>/insumos/<ruta relativa saneada>` |
 | `GET /api/casos/{id}/config`, `PUT /api/casos/{id}/config` | Leen y escriben `config.json` (validado con `Config`) |
-| `GET /api/casos/{id}/estado` | `api.estado` |
+| `GET /api/casos/{id}/estado` | `api.estado`; cuando espera decisión, `payload.previo_sha256` identifica el DOCX (o `null` si falta), y `payload.punto_decision` identifica el punto del grafo presentado |
 | `POST /api/casos/{id}/run {cmd, decision?, forzar?, descartar?}` | `{job_id}`; 422 `{mensaje, errores: [{campo, mensaje}]}` si la decisión no es aceptable (mismas reglas que la vista previa del RESUELVE y que el grafo): no se crea ningún trabajo; 409 si hay otra ejecución en curso (`detail` es texto) o, para `nuevo`/`iniciar` sin `descartar: true`, si descartarían trabajo ya generado: `detail: {codigo: "trabajo_previo", mensaje, trabajo: [texto]}` y no se crea ningún trabajo. Con `descartar: true` el trabajo copia antes el caso a la papelera (la respuesta del trabajo trae `papelera`) |
 | `GET /api/jobs/{id}` | El job |
 | `GET /api/casos/{id}/salidas/{archivo}` | `FileResponse`, solo si el archivo existe en `salidas/` y su nombre no lleva `..` |
+
+Para `cmd: "decidir"`, envíe esos dos campos dentro de `decision` para aplicar la decisión a la versión presentada. Para un flujo que revisa directamente el DOCX puede enviar solo `decision.previo_sha256`; es el mismo hash de `GET /api/casos/{id}/vista/borrador` (`sha256`). Se rechaza una versión obsoleta con `409`, `detail: {codigo: "borrador_cambiado", mensaje}`, sin crear un job. Aplica también a las correcciones opcionales. Si un cliente anterior omite ambos campos, se conserva el envío sin comprobación y la huella registrada no acredita una revisión de esa versión.
 
 **Pantallas de `static/`** (HTML, CSS y JS planos, en español, sencillos y limpios; tema claro y oscuro con variables CSS):
 1. **Casos:** lista de casos y creación subiendo una carpeta (`<input type=file webkitdirectory multiple>`).

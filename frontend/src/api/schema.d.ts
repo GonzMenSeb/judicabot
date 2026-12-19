@@ -298,7 +298,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Estado Caso */
+        /**
+         * Estado Caso
+         * @description Cuando el caso espera una decisión, payload incluye previo_sha256 del DOCX (null si falta) y punto_decision del estado presentado. Devuélvalos dentro de decision al enviar desde esa vista.
+         */
         get: operations["estado_caso_api_casos__caso_id__estado_get"];
         put?: never;
         post?: never;
@@ -1749,7 +1752,10 @@ export interface components {
              * @description Al iniciar, doc_id de las piezas obligatorias que se acepta no poder leer.
              */
             confirmar_sin_texto?: string[];
-            /** Decision */
+            /**
+             * Decision
+             * @description Para decidir o pedir correcciones. Envíe previo_sha256 del borrador revisado y, al decidir desde /estado, punto_decision de ese mismo payload. Si no coinciden se devuelve 409. Los clientes anteriores pueden omitir ambos (sin comprobación de versión).
+             */
             decision?: {
                 [key: string]: unknown;
             } | null;
@@ -3079,7 +3085,7 @@ export interface operations {
                     "application/json": components["schemas"]["JobInicio"];
                 };
             };
-            /** @description Ya hay una ejecución en curso, o el caso ya tiene trabajo y falta `descartar`. */
+            /** @description El borrador cambió (codigo: borrador_cambiado), hay una ejecución en curso, hay revisiones pendientes, o el caso ya tiene trabajo y falta `descartar`. */
             409: {
                 headers: {
                     [name: string]: unknown;

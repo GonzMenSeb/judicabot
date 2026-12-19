@@ -227,7 +227,7 @@ test("borrador: bloques, citas clicables, índice, revisión y sin Jev", async (
   await expect(abogada).toBeFocused();
 
   await page.getByRole("link", { name: "Pasar a la decisión" }).click();
-  await expect(page).toHaveURL(/\/decision$/);
+  await expect(page).toHaveURL(/\/decision\?previo=[a-f0-9]{64}$/);
 });
 
 test("decisión AMPARAR: validaciones, vista previa del RESUELVE y envío", async ({ page }) => {

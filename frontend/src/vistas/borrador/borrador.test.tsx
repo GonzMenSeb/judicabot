@@ -40,7 +40,7 @@ const SIN_IDENTIFICACION: ApoderadosRespuesta = {
 class Falla {
   constructor(
     readonly estado: number,
-    readonly detail: string,
+    readonly detail: string | { codigo: string; mensaje: string },
   ) {}
 }
 
@@ -750,7 +750,7 @@ describe("Borrador interacción", () => {
   it("enlaza a la decisión desde la barra inferior", async () => {
     simularRed();
     await abrir();
-    expect(screen.getByRole("link", { name: "Pasar a la decisión" }).getAttribute("href")).toBe(`#/segunda/${CASO}/decision`);
+    expect(screen.getByRole("link", { name: "Pasar a la decisión" }).getAttribute("href")).toBe(`#/segunda/${CASO}/decision?previo=${VISTA_BORRADOR.sha256}`);
   });
 
   it("dice que todo salió bien cuando no hay nada que revisar", async () => {
@@ -826,7 +826,7 @@ describe("Apoderados en el borrador", () => {
     const put = llamadas.find((l) => l.metodo === "PUT");
     expect(put?.url).toBe(`/api/casos/${CASO}/apoderados/${ID_ROJO}/revision`);
     expect(put?.cuerpo).toEqual({ revisado: true, nota: "", huella: rojo().huella });
-    expect((await screen.findByRole("link", { name: "Pasar a la decisión" })).getAttribute("href")).toBe(`#/segunda/${CASO}/decision`);
+    expect((await screen.findByRole("link", { name: "Pasar a la decisión" })).getAttribute("href")).toBe(`#/segunda/${CASO}/decision?previo=${VISTA_BORRADOR.sha256}`);
     await waitFor(() => expect(within(panel()).queryByRole("alert")).toBeNull());
     expect(document.activeElement).toBe(marca);
     expect(localStorage.getItem(CLAVE)).toBeNull();
@@ -989,7 +989,7 @@ describe("Apoderados en el borrador", () => {
     expect(put?.url).toBe(`/api/casos/${CASO}/apoderados/${ID_ROJO}/revision`);
     expect(put?.cuerpo).toEqual({ revisado: true, nota: "", huella: rojo().huella });
     expect(boton.getAttribute("aria-pressed")).toBe("true");
-    expect((await screen.findByRole("link", { name: "Pasar a la decisión" })).getAttribute("href")).toBe(`#/segunda/${CASO}/decision`);
+    expect((await screen.findByRole("link", { name: "Pasar a la decisión" })).getAttribute("href")).toBe(`#/segunda/${CASO}/decision?previo=${VISTA_BORRADOR.sha256}`);
     expect(marcaRevisado("CARLOS EDUARDO PINEDA RUIZ").getAttribute("aria-pressed")).toBe("true");
   });
 
@@ -1432,7 +1432,7 @@ describe("Pedir correcciones", () => {
     expect(envio?.url).toBe(`/api/casos/${CASO}/run`);
     expect(envio?.cuerpo).toEqual({
       cmd: "decidir",
-      decision: { accion: "rehacer_consideraciones", instruccion: "El a quo declaró improcedente." },
+      decision: { accion: "rehacer_consideraciones", instruccion: "El a quo declaró improcedente.", previo_sha256: VISTA_BORRADOR.sha256 },
     });
     expect(jobActual.value).toBe("j-1");
   });
@@ -1500,6 +1500,30 @@ describe("Pedir correcciones", () => {
     fireEvent.click(screen.getByRole("button", { name: "Rehacer" }));
     expect(await screen.findByText("Ya hay una ejecución en curso para este caso.")).toBeTruthy();
     expect(location.hash).not.toBe(`#/segunda/${CASO}/proceso`);
+  });
+
+  it("conserva la instrucción obsoleta y requiere revisar el borrador actualizado antes de reenviarla", async () => {
+    const mensaje = "El borrador cambió desde que abrió esta pantalla.";
+    const previoNuevo = "f".repeat(64);
+    let vista = VISTA_BORRADOR;
+    const llamadas = simularRed({ vista: () => vista, run: new Falla(409, { codigo: "borrador_cambiado", mensaje }) });
+    await abrirDialogo();
+    fireEvent.click(screen.getByRole("radio", { name: /Rehacer la apertura/ }));
+    fireEvent.input(screen.getByLabelText("Qué debe corregir"), { target: { value: "Corrija las fechas." } });
+    fireEvent.click(screen.getByRole("button", { name: "Rehacer" }));
+    expect(await screen.findByText(mensaje)).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Rehacer" }) as HTMLButtonElement).disabled).toBe(true);
+    vista = { ...VISTA_BORRADOR, sha256: previoNuevo };
+    fireEvent.click(screen.getByRole("button", { name: "Actualizar el borrador" }));
+    await waitFor(() => expect(screen.getByRole("link", { name: "Pasar a la decisión" }).getAttribute("href")).toContain(previoNuevo));
+    fireEvent.click(screen.getByRole("button", { name: "Pedir correcciones" }));
+    expect((await screen.findByLabelText("Qué debe corregir") as HTMLTextAreaElement).value).toBe("Corrija las fechas.");
+    expect(llamadas.filter((l) => l.metodo === "POST")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Rehacer" }));
+    await waitFor(() => expect(llamadas.filter((l) => l.metodo === "POST").map((l) => l.cuerpo)).toEqual([
+      { cmd: "decidir", decision: { accion: "rehacer_apertura", instruccion: "Corrija las fechas.", previo_sha256: VISTA_BORRADOR.sha256 } },
+      { cmd: "decidir", decision: { accion: "rehacer_apertura", instruccion: "Corrija las fechas.", previo_sha256: previoNuevo } },
+    ]));
   });
 
   it("deshabilita la corrección si el caso no espera decisión", async () => {

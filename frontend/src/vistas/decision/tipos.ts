@@ -21,6 +21,8 @@ export interface ReparoPayload {
 }
 
 export interface PayloadDecision {
+  previo_sha256?: string | null;
+  punto_decision?: string;
   reparos?: ReparoPayload[];
   decision_a_quo?: string | null;
   impugnante?: string | null;

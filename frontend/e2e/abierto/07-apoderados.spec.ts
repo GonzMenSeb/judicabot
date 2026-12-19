@@ -36,7 +36,7 @@ test("apoderados: la consulta simulada la deja en verde, las correcciones a mano
 
   // Con el proveedor de prueba la vigencia se consulta sola (consulta simulada): sin subir nada, la abogada queda en verde.
   await expect(abogada).toHaveClass(/\bverificada\b/, { timeout: 30_000 });
-  await expect(pasar).toHaveAttribute("href", /\/decision$/);
+  await expect(pasar).toHaveAttribute("href", /\/decision\?previo=[a-f0-9]{64}$/);
   await abrirFila();
   await expect(panel.getByRole("region", { name: "Verificados" })).toContainText(ABOGADA);
   const verPoder = fila.getByRole("button", { name: /^Poder · p\. \d+$/ });
@@ -54,7 +54,7 @@ test("apoderados: la consulta simulada la deja en verde, las correcciones a mano
   await expect(abogada).toHaveClass(/\brevisar\b/);
   await expect(panel.getByRole("region", { name: "Por revisar" })).toContainText(ABOGADA);
   await expect(fila).toContainText("Poder descartado");
-  await expect(pasar).toHaveAttribute("href", /\/decision$/);
+  await expect(pasar).toHaveAttribute("href", /\/decision\?previo=[a-f0-9]{64}$/);
 
   // «Señalar el poder a mano…» en la página del poder: el servidor comprueba que la nombra y vuelve a verde.
   await fila.getByRole("button", { name: "Señalar el poder a mano…" }).click();
@@ -129,7 +129,7 @@ test("apoderados: la consulta simulada la deja en verde, las correcciones a mano
   const revisado = panel.getByRole("button", { name: `Revisado: ${ABOGADA}` });
   await revisado.click();
   await expect(revisado).toHaveAttribute("aria-pressed", "true");
-  await expect(page.getByRole("link", { name: "Pasar a la decisión" })).toHaveAttribute("href", /\/decision$/);
+  await expect(page.getByRole("link", { name: "Pasar a la decisión" })).toHaveAttribute("href", /\/decision\?previo=[a-f0-9]{64}$/);
   await expect(panel.getByRole("alert")).toHaveCount(0);
 
   // Un certificado vigente la deja en verde: ya no hace falta la revisión.
@@ -137,7 +137,7 @@ test("apoderados: la consulta simulada la deja en verde, las correcciones a mano
   await expect(abogada).toHaveClass(/\bverificada\b/);
   await expect(panel.getByRole("region", { name: "Verificados" })).toContainText(ABOGADA);
   await expect(panel.getByRole("button", { name: `Revisado: ${ABOGADA}` })).toHaveCount(0);
-  await expect(page.getByRole("link", { name: "Pasar a la decisión" })).toHaveAttribute("href", /\/decision$/);
+  await expect(page.getByRole("link", { name: "Pasar a la decisión" })).toHaveAttribute("href", /\/decision\?previo=[a-f0-9]{64}$/);
   await abogada.click();
   await expect(detalle.getByText("Abogada verificada")).toBeVisible();
   await expect(detalle.getByText("Vigente", { exact: true })).toBeVisible();

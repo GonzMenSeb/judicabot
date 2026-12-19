@@ -22,7 +22,7 @@ test("decisión CONFIRMAR de punta a punta usando solo el teclado", async ({ pag
   await expect(page.getByRole("article", { name: /Borrador del fallo/ })).toBeVisible();
   await expect(page.locator("main")).toBeFocused();
   await teclear(page, "Pasar a la decisión", "link");
-  await expect(page).toHaveURL(/\/decision$/);
+  await expect(page).toHaveURL(/\/decision\?previo=[a-f0-9]{64}$/);
 
   await expect(page.getByRole("complementary", { name: "Vista previa del RESUELVE" })).toBeVisible();
   await teclear(page, "Confirmar", "radio");

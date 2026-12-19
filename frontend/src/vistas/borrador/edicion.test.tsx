@@ -1109,7 +1109,7 @@ describe("Barra inferior con conflictos", () => {
     simularRed({ ediciones: ED });
     await abrir();
     await waitFor(() => expect((screen.getByRole("button", { name: "Pedir correcciones" }) as HTMLButtonElement).disabled).toBe(false));
-    expect(screen.getByText("Pasar a la decisión").closest("a")?.getAttribute("href")).toBe(`#/segunda/${CASO}/decision`);
+    expect(screen.getByText("Pasar a la decisión").closest("a")?.getAttribute("href")).toBe(`#/segunda/${CASO}/decision?previo=${VISTA_BORRADOR.sha256}`);
     expect(screen.queryByText("Resuelva los conflictos de edición antes de seguir.")).toBeNull();
   });
 });

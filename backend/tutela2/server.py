@@ -86,7 +86,12 @@ app.add_middleware(CabecerasEstaticas)
 
 class RunBody(BaseModel):
     cmd: Literal["nuevo", "iniciar", "decidir", "continuar"]
-    decision: dict[str, Any] | None = None
+    decision: dict[str, Any] | None = Field(
+        default=None,
+        description="Para decidir o pedir correcciones. Envíe previo_sha256 del borrador revisado y, al decidir "
+        "desde /estado, punto_decision de ese mismo payload. Si no coinciden se devuelve 409. "
+        "Los clientes anteriores pueden omitir ambos (sin comprobación de versión).",
+    )
     forzar: bool = False
     confirmar_sin_texto: list[str] = Field(
         default_factory=list,
@@ -507,7 +512,11 @@ def escribir_config(caso_id: str, body: dict[str, Any]) -> dict[str, Any]:
     return cfg.model_dump()
 
 
-@app.get("/api/casos/{caso_id}/estado")
+@app.get(
+    "/api/casos/{caso_id}/estado",
+    description="Cuando el caso espera una decisión, payload incluye previo_sha256 del DOCX (null si falta) "
+    "y punto_decision del estado presentado. Devuélvalos dentro de decision al enviar desde esa vista.",
+)
 def estado_caso(caso_id: str) -> dict[str, Any]:
     caso_dir = _dir_caso(caso_id)
     # El job se consulta antes que el hilo: si termina entre las dos lecturas, lo peor es un «corriendo» de más
@@ -589,7 +598,8 @@ def _aviso_sin_texto(caso_dir: Path, confirmados: list[str]) -> str | None:
 @app.post(
     "/api/casos/{caso_id}/run",
     response_model=JobInicio,
-    responses={409: {"description": "Ya hay una ejecución en curso, o el caso ya tiene trabajo y falta `descartar`."}},
+    responses={409: {"description": "El borrador cambió (codigo: borrador_cambiado), hay una ejecución en curso, "
+        "hay revisiones pendientes, o el caso ya tiene trabajo y falta `descartar`."}},
 )
 def ejecutar(caso_id: str, body: RunBody) -> dict[str, str]:
     caso_dir = _dir_caso(caso_id)
@@ -622,6 +632,10 @@ def ejecutar(caso_id: str, body: RunBody) -> dict[str, str]:
             aviso = _aviso_sin_texto(caso_dir, body.confirmar_sin_texto)
             if aviso:
                 raise HTTPException(422, {"codigo": "obligatorios_sin_texto", "mensaje": aviso})
+        if body.cmd == "decidir":
+            api = _api()
+            if not api.previo_vigente(caso_dir, body.decision):
+                raise HTTPException(409, {"codigo": "borrador_cambiado", "mensaje": api.BORRADOR_CAMBIADO})
         if body.cmd == "decidir" and ediciones.hay_conflictos(caso_dir):
             raise HTTPException(409, "Hay conflictos de edición sin resolver en el borrador: resuélvalos antes de decidir.")
         if body.cmd == "iniciar" or (body.cmd == "decidir" and body.decision.get("accion") == "decidir"):

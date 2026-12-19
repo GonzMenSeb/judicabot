@@ -107,7 +107,7 @@ test("edición in situ: se corrige un párrafo del borrador, persiste y llega al
   expect((await ediciones(page, id)).piezas[PIEZA]?.editados).toEqual([PARRAFO]);
 
   await page.getByRole("link", { name: "Pasar a la decisión" }).click();
-  await expect(page).toHaveURL(/\/decision$/);
+  await expect(page).toHaveURL(/\/decision\?previo=[a-f0-9]{64}$/);
   await expect(page.getByRole("complementary", { name: "Vista previa del RESUELVE" })).toBeVisible();
   await page.getByText("Confirmar", { exact: true }).click();
   await expect(page.getByRole("radio", { name: "Confirmar" })).toBeChecked();

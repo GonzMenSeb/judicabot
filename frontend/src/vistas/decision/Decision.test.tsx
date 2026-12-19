@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DecisionVistaRespuesta, EstadoServidor } from "../../api/contrato";
 import { estadoServidor } from "../../estado";
+import { consulta } from "../../rutas";
 import { APODERADOS_BORRADOR } from "../borrador/mock";
 import Decision from "./index";
 import type { PayloadDecision } from "./tipos";
@@ -9,6 +10,8 @@ import type { PayloadDecision } from "./tipos";
 const CASO = "caso-1";
 
 const payload: PayloadDecision = {
+  previo_sha256: "a".repeat(64),
+  punto_decision: "punto-1",
   reparos: [{ id: "R1", sintesis: "El a quo no valoró la orden médica." }],
   decision_a_quo: "Declaró improcedente la acción de tutela",
   impugnante: "Marta Quintero",
@@ -99,6 +102,7 @@ const vistas = (llamadas: Llamada[]) => llamadas.filter((l) => l.url.endsWith("/
 beforeEach(() => {
   sessionStorage.clear();
   location.hash = "";
+  consulta.value = "";
 });
 
 afterEach(() => {
@@ -531,6 +535,8 @@ describe("Decisión: interacción principal", () => {
     expect(run?.metodo).toBe("POST");
     expect(run?.cuerpo.cmd).toBe("decidir");
     expect(run?.cuerpo.decision).toMatchObject({
+      previo_sha256: payload.previo_sha256,
+      punto_decision: payload.punto_decision,
       accion: "decidir",
       resultado: "REVOCAR",
       sustitutiva: "AMPARAR",
@@ -644,10 +650,10 @@ describe("Decisión: interacción principal", () => {
   });
 
   it("al rehacer la apertura el borrador guardado reconcilia los derechos con el payload nuevo", async () => {
-    const estadoCon = (derechos: string[]) => ({
+    const estadoCon = (derechos: string[], punto = payload.punto_decision) => ({
       ok: true,
       estado: "esperando_decision",
-      payload: { ...payload, derechos_invocados: derechos },
+      payload: { ...payload, derechos_invocados: derechos, punto_decision: punto },
       salidas: [],
       resumen: {},
       error: null,
@@ -661,7 +667,7 @@ describe("Decisión: interacción principal", () => {
     fireEvent.change(screen.getByLabelText("Disposición del derecho salud"), { target: { value: "NIEGA" } });
     primera.unmount();
 
-    const llamadas = servidor({ estado: estadoCon(["salud", "vida", "dignidad humana"]) });
+    const llamadas = servidor({ estado: estadoCon(["salud", "vida", "dignidad humana"], "punto-2") });
     await montar();
     expect(screen.getByLabelText("Disposición del derecho vida")).toBeTruthy();
     expect(screen.getByLabelText("Disposición del derecho dignidad humana")).toBeTruthy();
@@ -684,6 +690,62 @@ const abrirDialogo = async () => {
   const titulo = await screen.findByRole("heading", { name: "¿Enviar la decisión?" });
   return within(titulo.closest("dialog") as HTMLElement);
 };
+
+describe("Decisión: versión del borrador", () => {
+  const enviar = () => screen.getByRole("button", { name: "Enviar decisión y redactar" }) as HTMLButtonElement;
+  const estadoCon = (cambios: Partial<PayloadDecision>) => ({
+    ok: true, estado: "esperando_decision", payload: { ...payload, ...cambios }, error: null, proveedor_llm: "fake",
+  });
+
+  it.each([{ previo_sha256: undefined }, { punto_decision: undefined }])("no permite enviar sin una versión completa (%j)", async (cambios) => {
+    const llamadas = servidor({ estado: estadoCon(cambios) });
+    await montar();
+    expect(enviar().disabled).toBe(true);
+    expect(screen.getByText(/No se pudo comprobar la versión del borrador/)).toBeTruthy();
+    fireEvent.click(enviar());
+    expect(llamadas.some((l) => l.url.endsWith("/run"))).toBe(false);
+  });
+
+  it("no adopta un DOCX distinto al mostrado al salir de Borrador", async () => {
+    consulta.value = `previo=${"b".repeat(64)}`;
+    const llamadas = servidor();
+    await montar();
+    expect(enviar().disabled).toBe(true);
+    expect(screen.getByText(/El borrador cambió desde que abrió esta pantalla/)).toBeTruthy();
+    expect(llamadas.some((l) => l.url.endsWith("/run"))).toBe(false);
+  });
+
+  it("tras el 409 conserva el eje pero no asocia una nota antigua a un reparo reutilizado", async () => {
+    servidor({ run: () => json({ detail: { codigo: "borrador_cambiado", mensaje: "El borrador cambió. Revise el borrador actual." } }, 409) });
+    const primera = await montar();
+    elegir("Confirmar");
+    escribir("Por qué, en pocas líneas", "Eje que se conserva.");
+    fireEvent.change(screen.getByLabelText("Disposición del reparo R1"), { target: { value: "DESESTIMA" } });
+    const dialogo = await abrirDialogo();
+    fireEvent.click(dialogo.getByRole("button", { name: "Enviar decisión" }));
+    expect(await screen.findByText(/El borrador cambió. Revise el borrador actual/)).toBeTruthy();
+    expect(enviar().disabled).toBe(true);
+    primera.unmount();
+
+    const previo = "b".repeat(64);
+    const actual = estadoCon({ previo_sha256: previo, punto_decision: "punto-2", reparos: [{ id: "R1", sintesis: "Un reparo diferente." }] });
+    servidor({ estado: actual });
+    const sinRevisar = await montar();
+    expect(enviar().disabled).toBe(true);
+    expect((screen.getByLabelText("Disposición del reparo R1") as HTMLSelectElement).value).toBe("ACOGE");
+    sinRevisar.unmount();
+
+    consulta.value = `previo=${previo}`;
+    const llamadas = servidor({ estado: actual });
+    await montar();
+    expect((screen.getByLabelText("Por qué, en pocas líneas") as HTMLTextAreaElement).value).toBe("Eje que se conserva.");
+    expect(screen.getByText("Un reparo diferente.")).toBeTruthy();
+    expect(await screen.findByText(/Se conservó lo que escribió/)).toBeTruthy();
+    expect(llamadas.some((l) => l.url.endsWith("/run"))).toBe(false);
+    fireEvent.click((await abrirDialogo()).getByRole("button", { name: "Enviar decisión" }));
+    expect(llamadas.find((l) => l.url.endsWith("/run"))?.cuerpo.decision).toMatchObject({ previo_sha256: previo, punto_decision: "punto-2" });
+  });
+});
 
 describe("Decisión: fecha del fallo", () => {
   it("no precarga la fecha: muestra «hoy (por defecto)» y no envía fecha_fallo", async () => {

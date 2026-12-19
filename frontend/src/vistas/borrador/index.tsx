@@ -8,6 +8,7 @@ import { Aviso, Boton, Cargando, CasoNoEncontrado, Chip, cx, Dialogo, Migas, Pas
 import { limiteCaso } from "../avanceCaso";
 import { useGuardiaSalida } from "../formato/guardia";
 import type { PropsVista } from "../tipos";
+import { esHuellaBorrador } from "../versionBorrador";
 import "./estilos.css";
 import {
   apoderadosEnTexto,
@@ -531,6 +532,8 @@ export default function Borrador({ caso }: PropsVista) {
   const sinEstado = estado === null;
   const motivo = motivoNoCorregir(estado, !estadoFallo);
   const corrigible = !sinEstado && motivo === null;
+  const huella = esHuellaBorrador(vista?.sha256) ? vista.sha256 : null;
+  const hrefDecision = `${enlaceEtapa(caso, "decision")}?previo=${huella ?? ""}`;
   const enCurso = Boolean(estado?.job_activo) || estado?.estado === "corriendo";
   const editable = ediciones?.editable === true;
   const modoEdicion = editando && editable;
@@ -574,7 +577,7 @@ export default function Borrador({ caso }: PropsVista) {
           </div>
         )}
       </div>
-      <Pasos caso={caso} actual="borrador" limite={limiteCaso(null, estado)} detalles={{ borrador: "Revise antes de decidir" }} />
+      <Pasos caso={caso} actual="borrador" limite={limiteCaso(null, estado)} detalles={{ borrador: "Revise antes de decidir" }} hrefDecision={hrefDecision} />
     </>
   );
 
@@ -830,8 +833,8 @@ export default function Borrador({ caso }: PropsVista) {
         alertas={estado ? "listo" : estadoFallo ? "fallo" : "cargando"}
         enCurso={enCurso}
         bloqueo={mensajeBloqueo(bloqueantes(datosApoderados))}
-        hrefDecision={enlaceEtapa(caso, "decision")}
-        puedeCorregir={corrigible}
+        hrefDecision={hrefDecision}
+        puedeCorregir={corrigible && huella !== null}
         motivoNoCorregir={motivo}
         alCorregir={() => setCorrigiendo(true)}
         conflictos={conflictos.length}
@@ -916,7 +919,9 @@ export default function Borrador({ caso }: PropsVista) {
         <DialogoCorrecciones
           abierto={corrigiendo}
           caso={caso}
+          previo={huella}
           proveedor={estado?.proveedor_llm ?? null}
+          onRecargar={recargar}
           onCerrar={() => setCorrigiendo(false)}
           onEnviado={(jobId) => {
             casoActual.value = caso;

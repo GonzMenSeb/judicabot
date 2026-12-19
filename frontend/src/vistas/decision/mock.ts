@@ -5,6 +5,8 @@ import type { DecisionCuerpo, PayloadDecision } from "./tipos";
 const CASO = "quintero-bedoya";
 
 const payload: PayloadDecision = {
+  previo_sha256: "0".repeat(64),
+  punto_decision: "punto-sintetico",
   reparos: [
     { id: "R1", sintesis: "El a quo no valoró la orden médica vigente que prescribe el tratamiento." },
     { id: "R2", sintesis: "Se desconoció el carácter fundamental del derecho a la salud de una persona con enfermedad crónica." },
