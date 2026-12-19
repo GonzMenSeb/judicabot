@@ -1,4 +1,6 @@
-import { Boton, Chip } from "../../ui";
+import { useState } from "preact/hooks";
+import { descargarArchivo, ErrorApi } from "../../api";
+import { Aviso, Boton, Chip } from "../../ui";
 import type { TonoChip } from "../../ui";
 import { nombreArchivo, urlSalida, urlZip } from "./datos";
 import type { AvisosFallo, EstadoCaso, GrupoSalidas } from "./tipos";
@@ -9,6 +11,7 @@ interface Props {
   grupos: GrupoSalidas[];
   avisos: AvisosFallo;
   estado: EstadoCaso | null;
+  onActualizar?: () => void;
 }
 
 const ETIQUETA_ESTADO: Record<EstadoCaso["estado"], string> = {
@@ -21,28 +24,67 @@ const ETIQUETA_ESTADO: Record<EstadoCaso["estado"], string> = {
   error: "Proceso con error",
 };
 
-function estadoChip(estado: EstadoCaso | null): { tono: TonoChip; texto: string } {
-  if (!estado || (estado.estado === "terminado" && !estado.job_activo)) return { tono: "ok", texto: "Fallo generado" };
+const figuraTerminado = (estado: EstadoCaso | null): boolean => !estado || (estado.estado === "terminado" && !estado.job_activo);
+
+function estadoChip(estado: EstadoCaso | null, hayFallo: boolean): { tono: TonoChip; texto: string } {
+  if (!estado || figuraTerminado(estado)) return hayFallo ? { tono: "ok", texto: "Fallo generado" } : { tono: "mal", texto: "Falta el archivo del fallo" };
   if (estado.job_activo) return { tono: "info", texto: "Proceso en curso" };
   return { tono: estado.estado === "error" ? "mal" : "alerta", texto: ETIQUETA_ESTADO[estado.estado] };
 }
 
-export function Descargas({ caso, principal, grupos, avisos, estado }: Props) {
-  const chip = estadoChip(estado);
+interface FalloDescarga {
+  mensaje: string;
+  sesion: boolean;
+}
+
+export function Descargas({ caso, principal, grupos, avisos, estado, onActualizar }: Props) {
+  const chip = estadoChip(estado, principal !== null);
+  const [fallida, setFallida] = useState<FalloDescarga | null>(null);
   const hayAvisos = avisos.revise.length > 0 || avisos.recuerde.length > 0 || avisos.citasVerificadas > 0;
+
+  const bajar = (ruta: string, nombre: string) => (e: MouseEvent) => {
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    setFallida(null);
+    descargarArchivo(ruta, nombre).catch((error: unknown) => {
+      const mensaje = error instanceof Error && error.message ? error.message : "No se pudo descargar el archivo.";
+      setFallida({ mensaje, sesion: error instanceof ErrorApi && error.estado === 401 });
+    });
+  };
+
   return (
     <aside class="res-lat" aria-label="Descargas">
       <section aria-labelledby="fallo-titulo-descarga">
         <Chip tono={chip.tono}>{chip.texto}</Chip>
         <h2 id="fallo-titulo-descarga">Fallo de segunda instancia</h2>
         {principal && <p class="sub archivo-principal">{nombreArchivo(principal)}</p>}
+        {!principal && figuraTerminado(estado) && (
+          <Aviso tipo="error" titulo="Falta el archivo del fallo (.docx)">
+            El .docx no está entre los archivos del servidor y no se incluirá en el .zip. No firme hasta recuperarlo: avise a quien administra la herramienta.
+          </Aviso>
+        )}
+        {fallida && (
+          <Aviso
+            tipo="error"
+            titulo="No se pudo descargar el archivo"
+            acciones={
+              fallida.sesion ? (
+                <Boton onClick={() => location.reload()}>Volver a entrar</Boton>
+              ) : (
+                onActualizar && <Boton onClick={onActualizar}>Actualizar la lista de archivos</Boton>
+              )
+            }
+          >
+            {fallida.mensaje}
+          </Aviso>
+        )}
         <div class="acciones">
           {principal && (
-            <Boton variante="primario" grande href={urlSalida(caso, principal)} download={nombreArchivo(principal)}>
+            <Boton variante="primario" grande href={urlSalida(caso, principal)} download={nombreArchivo(principal)} onClick={bajar(urlSalida(caso, principal), nombreArchivo(principal))}>
               Descargar fallo
             </Boton>
           )}
-          <Boton href={urlZip(caso)} download={`${caso}.zip`}>
+          <Boton href={urlZip(caso)} download={`${caso}.zip`} onClick={bajar(urlZip(caso), `${caso}.zip`)}>
             Descargar todo (.zip)
           </Boton>
         </div>
@@ -101,7 +143,12 @@ export function Descargas({ caso, principal, grupos, avisos, estado }: Props) {
                     {salida.nombre}
                     <small>{salida.archivo}</small>
                   </span>
-                  <Boton href={urlSalida(caso, salida.ruta)} download={salida.archivo} aria-label={`Descargar ${salida.nombre}`}>
+                  <Boton
+                    href={urlSalida(caso, salida.ruta)}
+                    download={salida.archivo}
+                    aria-label={`Descargar ${salida.nombre}`}
+                    onClick={bajar(urlSalida(caso, salida.ruta), salida.archivo)}
+                  >
                     Descargar
                   </Boton>
                 </div>

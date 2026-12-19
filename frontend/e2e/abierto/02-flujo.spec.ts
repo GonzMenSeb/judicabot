@@ -321,7 +321,11 @@ test("fallo: visor de páginas, descargas y contenido del docx y del zip", async
     await vista.getByRole("button", { name: `Ir a la página ${n}` }).click();
     const pagina = vista.getByRole("region", { name: `Página ${n} de ${total}` });
     await expect.poll(async () => (await pagina.innerText()).trim().length, { message: `texto de la página ${n}` }).toBeGreaterThan(40);
-    paginas.push((await pagina.evaluate((el) => el.textContent ?? "")).replace(MARCAS_DE_CITA, ""));
+    paginas.push((await pagina.evaluate((el) => {
+      const copia = el.cloneNode(true) as HTMLElement;
+      for (const nota of copia.querySelectorAll("mark.falta .solo-lectura")) nota.remove();
+      return copia.textContent ?? "";
+    })).replace(MARCAS_DE_CITA, ""));
   }
   const visor = comparable(paginas.join("\n"));
   expect(visor.length, paginas.map((x) => x.length).join(",")).toBeGreaterThan(2000);

@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef } from "preact/hooks";
 import type { CampoFormato, Despacho, FormatoRespuesta } from "../../api/contrato";
 import { cx } from "../../ui";
-import { con, lineas, nombreCorto, nuevaClave, texto } from "./modelo";
+import { cantidadCaracteres, con, lineas, nombreCorto, nuevaClave, texto } from "./modelo";
 import type { ErroresFormato, Plantilla, Seccion } from "./modelo";
 
 const SUBTITULOS: Record<string, string> = {
@@ -69,8 +69,22 @@ interface PropsEditorLista {
   campo: CampoFormato;
   lineas: string[];
   error: string | undefined;
+  erroresLinea: Record<number, string>;
   onCambio: (lineas: string[]) => void;
   onFoco: () => void;
+}
+
+const UMBRAL_CUENTA = 0.8;
+
+function Cuenta({ id, valor, maximo }: { id: string; valor: string; maximo: number }) {
+  const n = cantidadCaracteres(valor);
+  if (n < maximo * UMBRAL_CUENTA) return null;
+  const excede = n > maximo;
+  return (
+    <span id={id} class="fmt-cuenta" data-excede={excede ? "" : undefined}>
+      {n} de {maximo} caracteres{excede ? ": acórtelo" : ""}
+    </span>
+  );
 }
 
 function Icono({ d }: { d: string }) {
@@ -81,7 +95,7 @@ function Icono({ d }: { d: string }) {
   );
 }
 
-function EditorLista({ campo, lineas: valor, error, onCambio, onFoco }: PropsEditorLista) {
+function EditorLista({ campo, lineas: valor, error, erroresLinea, onCambio, onFoco }: PropsEditorLista) {
   const ids = useRef<number[]>([]);
   const pendiente = useRef<number | "agregar" | null>(null);
   const raiz = useRef<HTMLDivElement>(null);
@@ -116,33 +130,53 @@ function EditorLista({ campo, lineas: valor, error, onCambio, onFoco }: PropsEdi
     cambiar(l, k, j);
   };
 
-  const idError = `f-${campo.clave}-error`;
   return (
-    <div class="fmt-lista" id={`f-${campo.clave}`} ref={raiz} role="group" aria-labelledby={`f-${campo.clave}-etq`}>
-      {valor.map((linea, i) => (
-        <div class="fmt-linea" key={ids.current[i]}>
-          <input
-            type="text"
-            value={linea}
-            aria-label={`${campo.etiqueta}, línea ${i + 1} de ${valor.length}`}
-            aria-invalid={error ? "true" : undefined}
-            aria-describedby={error ? idError : undefined}
-            onFocus={onFoco}
-            onInput={(e) => editar(i, e.currentTarget.value)}
-          />
-          <div class="fmt-linea-acciones">
-            <button type="button" class="fmt-icono" disabled={i === 0} aria-label={`Subir línea ${i + 1} de ${campo.etiqueta}`} onClick={() => mover(i, -1)}>
-              <Icono d="M6 15l6-6 6 6" />
-            </button>
-            <button type="button" class="fmt-icono" disabled={i === valor.length - 1} aria-label={`Bajar línea ${i + 1} de ${campo.etiqueta}`} onClick={() => mover(i, 1)}>
-              <Icono d="M6 9l6 6 6-6" />
-            </button>
-            <button type="button" class="fmt-icono" aria-label={`Quitar línea ${i + 1} de ${campo.etiqueta}`} onClick={() => quitar(i)}>
-              <Icono d="M6 6l12 12M18 6L6 18" />
-            </button>
+    <div
+      class="fmt-lista"
+      id={`f-${campo.clave}`}
+      ref={raiz}
+      role="group"
+      aria-labelledby={`f-${campo.clave}-etq`}
+      aria-describedby={error ? `f-${campo.clave}-error` : undefined}
+    >
+      {valor.map((linea, i) => {
+        const errorLinea = erroresLinea[i];
+        const idErrorLinea = `f-${campo.clave}-error-${i}`;
+        const idCuenta = `f-${campo.clave}-cuenta-${i}`;
+        const hayCuenta = cantidadCaracteres(linea) >= campo.max_caracteres * UMBRAL_CUENTA;
+        return (
+          <div class="fmt-linea" key={ids.current[i]}>
+            <div class="fmt-linea-caja">
+              <input
+                type="text"
+                value={linea}
+                aria-label={`${campo.etiqueta}, línea ${i + 1} de ${valor.length}`}
+                aria-invalid={errorLinea ? "true" : undefined}
+                aria-describedby={[errorLinea ? idErrorLinea : null, hayCuenta ? idCuenta : null].filter(Boolean).join(" ") || undefined}
+                onFocus={onFoco}
+                onInput={(e) => editar(i, e.currentTarget.value)}
+              />
+              <Cuenta id={idCuenta} valor={linea} maximo={campo.max_caracteres} />
+              {errorLinea && (
+                <p id={idErrorLinea} class="fmt-error">
+                  {errorLinea}
+                </p>
+              )}
+            </div>
+            <div class="fmt-linea-acciones">
+              <button type="button" class="fmt-icono" disabled={i === 0} aria-label={`Subir línea ${i + 1} de ${campo.etiqueta}`} onClick={() => mover(i, -1)}>
+                <Icono d="M6 15l6-6 6 6" />
+              </button>
+              <button type="button" class="fmt-icono" disabled={i === valor.length - 1} aria-label={`Bajar línea ${i + 1} de ${campo.etiqueta}`} onClick={() => mover(i, 1)}>
+                <Icono d="M6 9l6 6 6-6" />
+              </button>
+              <button type="button" class="fmt-icono" aria-label={`Quitar línea ${i + 1} de ${campo.etiqueta}`} onClick={() => quitar(i)}>
+                <Icono d="M6 6l12 12M18 6L6 18" />
+              </button>
+            </div>
           </div>
-        </div>
-      ))}
+        );
+      })}
       <button type="button" class="btn fantasma fmt-agregar" data-agregar onClick={agregar}>
         <Icono d="M12 5v14M5 12h14" /> Agregar línea
       </button>
@@ -155,23 +189,40 @@ interface PropsCampo {
   documentos: FormatoRespuesta["documentos"];
   valores: Despacho;
   error: string | undefined;
+  erroresLinea: Record<number, string>;
   onValores: (valores: Despacho) => void;
   onFoco: (campo: CampoFormato) => void;
   onVer: (campo: CampoFormato, documento: string) => void;
 }
 
-function Campo({ campo, documentos, valores, error, onValores, onFoco, onVer }: PropsCampo) {
+function Campo({ campo, documentos, valores, error, erroresLinea, onValores, onFoco, onVer }: PropsCampo) {
   const id = `f-${campo.clave}`;
   const idError = `${id}-error`;
   const idAyuda = `${id}-ayuda`;
-  const describe = [campo.ayuda ? idAyuda : null, error ? idError : null].filter(Boolean).join(" ") || undefined;
+  const idCuenta = `${id}-cuenta`;
+  const valorTexto = campo.tipo === "lista" ? "" : texto(valores, campo.clave);
+  const hayCuenta = campo.tipo !== "lista" && cantidadCaracteres(valorTexto) >= campo.max_caracteres * UMBRAL_CUENTA;
+  const describe = [campo.ayuda ? idAyuda : null, hayCuenta ? idCuenta : null, error ? idError : null].filter(Boolean).join(" ") || undefined;
   const alFocar = () => onFoco(campo);
-  const comunes = { id, "aria-invalid": error ? ("true" as const) : undefined, "aria-describedby": describe, onFocus: alFocar };
+  const comunes = {
+    id,
+    "aria-invalid": error ? ("true" as const) : undefined,
+    "aria-describedby": describe,
+    "aria-required": campo.obligatorio ? ("true" as const) : undefined,
+    onFocus: alFocar,
+  };
 
   let control;
   if (campo.tipo === "lista") {
     control = (
-      <EditorLista campo={campo} lineas={lineas(valores, campo.clave)} error={error} onCambio={(l) => onValores(con(valores, campo.clave, l))} onFoco={alFocar} />
+      <EditorLista
+        campo={campo}
+        lineas={lineas(valores, campo.clave)}
+        error={error}
+        erroresLinea={erroresLinea}
+        onCambio={(l) => onValores(con(valores, campo.clave, l))}
+        onFoco={alFocar}
+      />
     );
   } else if (campo.tipo === "texto_largo") {
     control = <textarea {...comunes} rows={2} value={texto(valores, campo.clave)} onInput={(e) => onValores(con(valores, campo.clave, e.currentTarget.value))} />;
@@ -181,11 +232,19 @@ function Campo({ campo, documentos, valores, error, onValores, onFoco, onVer }: 
 
   return (
     <div class={cx("fmt-campo", campo.tipo !== "texto" && "ancho", error && "con-error")}>
-      {campo.tipo === "lista" ? <span id={`${id}-etq`} class="fmt-etiqueta">{campo.etiqueta}</span> : <label for={id}>{campo.etiqueta}</label>}
+      <div class="fmt-etq-fila">
+        {campo.tipo === "lista" ? <span id={`${id}-etq`} class="fmt-etiqueta">{campo.etiqueta}</span> : <label for={id}>{campo.etiqueta}</label>}
+        {campo.obligatorio && (
+          <span class="fmt-obligatorio" aria-hidden="true" title="Obligatorio">
+            *
+          </span>
+        )}
+      </div>
       {control}
       {campo.ayuda && (
         <small id={idAyuda}>{campo.ayuda}</small>
       )}
+      {hayCuenta && <Cuenta id={idCuenta} valor={valorTexto} maximo={campo.max_caracteres} />}
       {error && (
         <p id={idError} class="fmt-error">
           {error}
@@ -221,6 +280,7 @@ export function Formulario(props: PropsFormulario) {
                 documentos={props.documentos}
                 valores={props.valores}
                 error={props.errores.porCampo[c.clave]}
+                erroresLinea={props.errores.porLinea[c.clave] ?? {}}
                 onValores={props.onValores}
                 onFoco={props.onFoco}
                 onVer={props.onVer}

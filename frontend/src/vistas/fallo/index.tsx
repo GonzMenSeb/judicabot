@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { api, cancelable, ErrorApi, esAbortado, esCasoNoEncontrado } from "../../api";
 import type { CasoResumen, Vista } from "../../api/contrato";
 import { useTitulo } from "../../estado";
-import { Aviso, Boton, Cargando, CasoNoEncontrado, Migas, Pasos } from "../../ui";
+import { Aviso, Boton, Cargando, CasoNoEncontrado, LimiteError, Migas, Pasos } from "../../ui";
 import type { EtapaPaso } from "../../ui";
 import type { PropsVista } from "../tipos";
 import { Descargas } from "./Descargas";
@@ -13,16 +13,25 @@ import {
   citasDeEstado,
   citasDeVista,
   destinoSinFallo,
+  esVistaLegible,
+  faltasDeVista,
   rutaFallo,
 } from "./datos";
 import type { EstadoCaso, InfoCaso, SalidasRespuesta } from "./tipos";
 import "./estilos.css";
 
+interface SinVista {
+  motivo: string;
+  reintentable: boolean;
+}
+
 type Carga =
   | { fase: "cargando" }
   | { fase: "no_existe" }
   | { fase: "error"; mensaje: string }
-  | { fase: "listo"; vista: Vista | null; archivos: string[]; estado: EstadoCaso | null; info: InfoCaso | null };
+  | { fase: "listo"; vista: Vista | null; sinVista: SinVista | null; archivos: string[]; estado: EstadoCaso | null; info: InfoCaso | null };
+
+const VISTA_ILEGIBLE = "La vista previa del fallo tiene una forma que esta pantalla no puede dibujar.";
 
 type Resultado<T> = { ok: true; valor: T } | { ok: false; error: unknown };
 
@@ -65,15 +74,24 @@ function useFallo(caso: string) {
       setCarga({ fase: "no_existe" });
       return;
     }
-    if (!vista.ok && !esEstado(vista.error, 404)) {
+    const estadoCaso = estado.ok ? estado.valor : null;
+    const archivos = salidas.ok ? salidas.valor.archivos : (estadoCaso?.salidas ?? []);
+    if (!vista.ok && !esEstado(vista.error, 404) && rutaFallo(archivos) === null) {
       setCarga({ fase: "error", mensaje: mensajeDe(vista.error) });
       return;
     }
-    const estadoCaso = estado.ok ? estado.valor : null;
-    const archivos = salidas.ok ? salidas.valor.archivos : (estadoCaso?.salidas ?? []);
+    let sinVista: SinVista | null = null;
+    if (!vista.ok) {
+      sinVista = esEstado(vista.error, 404)
+        ? { motivo: mensajeDe(vista.error), reintentable: false }
+        : { motivo: `No se pudo cargar la vista previa: ${mensajeDe(vista.error)}`, reintentable: true };
+    } else if (!esVistaLegible(vista.valor)) {
+      sinVista = { motivo: VISTA_ILEGIBLE, reintentable: false };
+    }
     setCarga({
       fase: "listo",
-      vista: vista.ok ? vista.valor : null,
+      vista: vista.ok && !sinVista ? vista.valor : null,
+      sinVista,
       archivos,
       estado: estadoCaso,
       info: infoDe(resumen.ok ? resumen.valor : null, caso, estadoCaso),
@@ -112,6 +130,18 @@ function Cabeza({ caso, info, actual }: { caso: string; info: InfoCaso | null; a
   );
 }
 
+function SinVistaAviso({ sinVista, hayFallo, onReintentar }: { sinVista: SinVista; hayFallo: boolean; onReintentar: () => void }) {
+  return (
+    <Aviso
+      tipo="alerta"
+      titulo="El fallo no tiene vista previa"
+      acciones={sinVista.reintentable ? <Boton onClick={onReintentar}>Reintentar</Boton> : undefined}
+    >
+      {sinVista.motivo} {hayFallo && "El fallo se puede descargar: ábralo en Word y revíselo allí antes de firmar."}
+    </Aviso>
+  );
+}
+
 function FalloCaso({ caso }: { caso: string }) {
   const { carga, recargar } = useFallo(caso);
   const info = carga.fase === "listo" ? carga.info : null;
@@ -134,10 +164,10 @@ function FalloCaso({ caso }: { caso: string }) {
     );
   }
 
-  const { vista, archivos, estado } = carga;
+  const { vista, sinVista, archivos, estado } = carga;
   const principal = rutaFallo(archivos);
 
-  if (!vista && !principal) {
+  if (!vista && !principal && estado?.estado !== "terminado") {
     const { texto, destino } = destinoSinFallo(caso, estado);
     return (
       <div data-vista="fallo" class="fallo">
@@ -154,7 +184,7 @@ function FalloCaso({ caso }: { caso: string }) {
   }
 
   const citas = vista ? citasDeVista(vista) : estado?.resumen?.citas ? citasDeEstado(estado.resumen.citas) : null;
-  const avisos = calcularAvisos({ citas, alertas: estado?.resumen?.alertas, archivos });
+  const avisos = calcularAvisos({ citas, alertas: estado?.resumen?.alertas, archivos, faltas: vista ? faltasDeVista(vista) : null });
   const grupos = agruparSalidas(archivos, principal);
 
   return (
@@ -168,14 +198,14 @@ function FalloCaso({ caso }: { caso: string }) {
             </Aviso>
           )}
           {vista ? (
-            <Visor vista={vista} />
+            <LimiteError alFallar={() => <SinVistaAviso sinVista={{ motivo: VISTA_ILEGIBLE, reintentable: false }} hayFallo={Boolean(principal)} onReintentar={() => void recargar()} />}>
+              <Visor vista={vista} />
+            </LimiteError>
           ) : (
-            <Aviso tipo="alerta" titulo="El fallo no tiene vista previa">
-              El fallo existe y se puede descargar, pero se generó antes de que hubiera vista previa. Vuelva a generarlo para verlo aquí.
-            </Aviso>
+            <SinVistaAviso sinVista={sinVista ?? { motivo: "El fallo no tiene vista previa.", reintentable: false }} hayFallo={Boolean(principal)} onReintentar={() => void recargar()} />
           )}
         </div>
-        <Descargas caso={caso} principal={principal} grupos={grupos} avisos={avisos} estado={estado} />
+        <Descargas caso={caso} principal={principal} grupos={grupos} avisos={avisos} estado={estado} onActualizar={() => void recargar()} />
       </div>
     </div>
   );

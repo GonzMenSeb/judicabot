@@ -39,6 +39,7 @@
 .pie-f p { margin: 0; text-align: center; }
 a.cita { color: inherit; text-decoration: underline; text-decoration-color: var(--acento); text-decoration-thickness: 1px; text-underline-offset: 2px; }
 a.cita:hover { text-decoration-thickness: 2px; }
+mark.falta { padding: 0 0.15em; border-radius: 2px; background: #fff200; color: #23272a; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
 .cita.revisar { background: rgba(143, 90, 0, 0.14); text-decoration: underline dotted var(--alerta); text-underline-offset: 2px; }
 .cita.rechazada { background: rgba(168, 40, 31, 0.12); text-decoration: underline wavy var(--mal); text-underline-offset: 2px; }
 .nota-visor { max-width: 40rem; margin: 1rem auto 0; font-size: 0.85rem; }

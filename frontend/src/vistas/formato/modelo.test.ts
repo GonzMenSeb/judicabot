@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { CAMPOS_MOCK, VALORES_MOCK } from "./mock";
-import { agrupar, con, cuerpoParaGuardar, esSucio, leerErrores, lineas, texto } from "./modelo";
+import { agrupar, cantidadErrores, con, cuerpoParaGuardar, erroresDeLongitud, esSucio, leerErrores, lineas, SIN_ERRORES, sinErroresEditados, texto } from "./modelo";
 
 describe("modelo del formato", () => {
   it("agrupa los campos por grupo en el orden del catálogo", () => {
@@ -38,9 +38,56 @@ describe("modelo del formato", () => {
       { errores: [{ campo: "ciudad", mensaje: "debe ser texto." }, { campo: "pie_fallo.1", mensaje: "tiene un valor no válido." }, { campo: "", mensaje: "no es un JSON válido." }, { campo: "plantilla_gen", mensaje: "valor no válido." }] },
       CAMPOS_MOCK,
     );
-    expect(errores?.porCampo).toEqual({ ciudad: "Debe ser texto.", pie_fallo: "Tiene un valor no válido." });
+    expect(errores?.porCampo).toEqual({ ciudad: "Debe ser texto." });
+    expect(errores?.porLinea).toEqual({ pie_fallo: { 1: "Línea 2: tiene un valor no válido." } });
     expect(errores?.generales).toEqual(["No es un JSON válido.", "plantilla_gen: Valor no válido."]);
     expect(leerErrores("texto", CAMPOS_MOCK)).toBeNull();
     expect(leerErrores({}, CAMPOS_MOCK)).toBeNull();
+  });
+});
+
+describe("errores por línea de una lista", () => {
+  it("conserva el índice de la línea y su largo real en vez de marcar todo el campo", () => {
+    const errores = leerErrores(
+      { errores: [{ campo: "pie_fallo.1", mensaje: "debe tener como máximo 200 caracteres; tiene 201." }, { campo: "pie_fallo.2", mensaje: "debe tener como máximo 200 caracteres; tiene 300." }] },
+      CAMPOS_MOCK,
+    );
+    expect(errores?.porCampo).toEqual({});
+    expect(errores?.porLinea).toEqual({
+      pie_fallo: { 1: "Línea 2: debe tener como máximo 200 caracteres; tiene 201.", 2: "Línea 3: debe tener como máximo 200 caracteres; tiene 300." },
+    });
+    expect(cantidadErrores(errores ?? SIN_ERRORES)).toBe(2);
+  });
+
+  it("lleva el número de renglón del servidor (sin vacíos) al de la caja que ve el usuario", () => {
+    const valores = con(VALORES_MOCK, "pie_auto", ["", "larga", "  ", "otra larga"]);
+    const errores = leerErrores({ errores: [{ campo: "pie_auto.0", mensaje: "es larga." }, { campo: "pie_auto.1", mensaje: "es larga." }] }, CAMPOS_MOCK, valores);
+    expect(Object.keys(errores?.porLinea.pie_auto ?? {})).toEqual(["1", "3"]);
+    expect(errores?.porLinea.pie_auto?.[1]).toBe("Línea 2: es larga.");
+    expect(errores?.porLinea.pie_auto?.[3]).toBe("Línea 4: es larga.");
+  });
+
+  it("deja el error de la lista entera (demasiadas líneas) en el campo", () => {
+    const errores = leerErrores({ errores: [{ campo: "pie_fallo", mensaje: "debe tener como máximo 20 líneas; tiene 21." }] }, CAMPOS_MOCK);
+    expect(errores?.porCampo).toEqual({ pie_fallo: "Debe tener como máximo 20 líneas; tiene 21." });
+    expect(errores?.porLinea).toEqual({});
+  });
+
+  it("detecta por su cuenta las líneas y los textos que exceden el límite, ignorando los espacios sobrantes", () => {
+    const valores = con(con(con(VALORES_MOCK, "pie_fallo", ["ok", "b".repeat(250), "  " + "c".repeat(200) + "  "]), "juez", "j".repeat(501)), "pie_auto", Array.from({ length: 21 }, (_, i) => `l${i}`));
+    const errores = erroresDeLongitud(valores, CAMPOS_MOCK);
+    expect(errores?.porLinea).toEqual({ pie_fallo: { 1: "Línea 2: debe tener como máximo 200 caracteres; tiene 250." } });
+    expect(errores?.porCampo).toEqual({ juez: "Debe tener como máximo 500 caracteres; tiene 501.", pie_auto: "Debe tener como máximo 20 líneas; tiene 21." });
+    expect(erroresDeLongitud(VALORES_MOCK, CAMPOS_MOCK)).toBeNull();
+  });
+
+  it("al editar una línea solo se quita el error de esa línea; si cambia el número de líneas, se quitan todos", () => {
+    const antes = con(VALORES_MOCK, "pie_fallo", ["a".repeat(250), "ok", "b".repeat(300)]);
+    const errores = { porCampo: {}, generales: [], porLinea: { pie_fallo: { 0: "Línea 1: larga.", 2: "Línea 3: larga." } } };
+    const corregida = sinErroresEditados(errores, antes, con(antes, "pie_fallo", ["corta", "ok", "b".repeat(300)]));
+    expect(corregida.porLinea).toEqual({ pie_fallo: { 2: "Línea 3: larga." } });
+    expect(sinErroresEditados(errores, antes, con(antes, "pie_fallo", ["a".repeat(250), "ok"])).porLinea).toEqual({});
+    expect(sinErroresEditados(errores, antes, antes)).toBe(errores);
+    expect(sinErroresEditados(errores, antes, con(antes, "ciudad", "Cali"))).toBe(errores);
   });
 });

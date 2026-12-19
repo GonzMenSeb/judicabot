@@ -924,6 +924,49 @@ describe("Decisión: órdenes sin amparar", () => {
   });
 });
 
+describe("Decisión: plazo y conducta de las órdenes", () => {
+  it("explica cómo escribir la conducta y oculta el plazo para ADVERTIR y PREVENIR", async () => {
+    servidor();
+    await montar();
+    elegir("Revocar");
+    elegir("Amparar");
+    const orden = within(screen.getByRole("group", { name: "Orden 1" }));
+    const conducta = orden.getByLabelText("Qué debe hacer");
+    expect(conducta.getAttribute("placeholder")).toBe("autorice y entregue el medicamento prescrito sin dilaciones");
+    expect(orden.getByText(/subjuntivo y minúscula inicial/)).toBeTruthy();
+    expect((orden.getByLabelText("Mismo término de la orden anterior") as HTMLInputElement).disabled).toBe(true);
+    escribir("Plazo", "");
+    for (const verbo of ["ADVERTIR", "PREVENIR"]) {
+      fireEvent.change(orden.getByLabelText("Verbo"), { target: { value: verbo } });
+      expect(orden.queryByLabelText("Plazo")).toBeNull();
+      expect(orden.queryByLabelText("Unidad")).toBeNull();
+      expect(orden.getByText(new RegExp(`${verbo} no lleva plazo`))).toBeTruthy();
+    }
+  });
+
+  it("si se quita la orden que presta el plazo deja desmarcar «Mismo término»", async () => {
+    servidor();
+    await montar();
+    elegir("Revocar");
+    elegir("Amparar");
+    escribir("Por qué, en pocas líneas", "Se omitió la orden médica.");
+    fireEvent.click(screen.getByRole("button", { name: "Agregar orden" }));
+    const primera = within(screen.getByRole("group", { name: "Orden 1" }));
+    const segunda = within(screen.getByRole("group", { name: "Orden 2" }));
+    fireEvent.input(segunda.getByLabelText("Destinatario"), { target: { value: "la EPS" } });
+    fireEvent.input(segunda.getByLabelText("Qué debe hacer"), { target: { value: "informe" } });
+    const mismo = segunda.getByLabelText("Mismo término de la orden anterior") as HTMLInputElement;
+    expect(mismo.disabled).toBe(false);
+    fireEvent.click(mismo);
+    fireEvent.click(primera.getByRole("button", { name: "Quitar orden" }));
+    fireEvent.click(screen.getByRole("button", { name: "Enviar decisión y redactar" }));
+    await waitFor(() => expect(mismo.getAttribute("aria-invalid")).toBe("true"));
+    expect(mismo.disabled).toBe(false);
+    fireEvent.click(mismo);
+    await waitFor(() => expect(estadoBarra()).toContain("Listo para enviar."));
+  });
+});
+
 describe("Decisión: normalización del texto", () => {
   it("envía eje, notas, numerales libres y conductas sin ▎ ni saltos de línea", async () => {
     const llamadas = servidor();

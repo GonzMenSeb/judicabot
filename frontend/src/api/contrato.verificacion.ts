@@ -37,6 +37,8 @@ export type VerificacionContrato = [
   Despacho: Afirmar<Igual<C.Despacho, S["Despacho"]>>,
   FormatoRespuesta: Afirmar<Igual<C.FormatoRespuesta, S["FormatoRespuesta"]>>,
   FormatoCuerpo: Afirmar<Igual<C.FormatoCuerpo, S["FormatoCuerpo"]>>,
+  FormatoAplicado: Afirmar<Igual<C.FormatoAplicado, S["FormatoAplicado"]>>,
+  FormatoAplicadoPost: Afirmar<Igual<paths["/api/casos/{caso_id}/formato"]["post"]["responses"][200]["content"]["application/json"], C.FormatoAplicado>>,
   Evento: Afirmar<Igual<C.Evento, S["Evento"]>>,
   EventoSse: Afirmar<Igual<EventoSse, S["Evento"]>>,
   FinSse: Afirmar<Igual<Fin, C.FinJob>>,

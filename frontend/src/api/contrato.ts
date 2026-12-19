@@ -115,6 +115,9 @@ export interface CampoFormato {
   tipo: TipoCampo;
   grupo: string;
   documentos: string[];
+  obligatorio: boolean;
+  max_caracteres: number;
+  max_lineas?: number | null;
 }
 
 export interface Despacho {
@@ -147,6 +150,11 @@ export interface FormatoRespuesta {
 }
 
 export interface FormatoCuerpo {
+  valores: Despacho;
+  plantilla_gen: "A" | "B";
+}
+
+export interface FormatoAplicado {
   valores: Despacho;
   plantilla_gen: "A" | "B";
 }

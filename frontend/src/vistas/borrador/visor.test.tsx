@@ -584,7 +584,7 @@ describe("VisorEvidencia: errores y cierre", () => {
   it("usa un mensaje propio cuando el servidor no da detalle", async () => {
     red(() => new Response("boom", { status: 500 }));
     montar();
-    expect((await screen.findByRole("alert")).textContent).toContain("Error 500");
+    expect((await screen.findByRole("alert")).textContent).toContain("El servidor tuvo un problema (código 500). Intente de nuevo");
   });
 
   it("explica que no hay conexión", async () => {

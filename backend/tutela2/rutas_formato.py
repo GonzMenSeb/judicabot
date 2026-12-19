@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Awaitable, Callable, Literal
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
@@ -10,15 +10,19 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from tutela2 import formato_global
 from tutela2.config import Despacho
-from tutela2.formato_global import CampoFormato, DocumentoFormato
+from tutela2.formato_global import MAX_LINEA, MAX_LINEAS, MAX_TEXTO, CampoFormato, DocumentoFormato
 from tutela2.models import limpiar_control
-
-MAX_TEXTO = 500
-MAX_LINEAS = 20
-MAX_LINEA = 200
 
 Texto = Annotated[str, Field(max_length=MAX_TEXTO)]
 Lineas = Annotated[list[Annotated[str, Field(max_length=MAX_LINEA)]], Field(max_length=MAX_LINEAS)]
+
+
+def _recortar(v: Any) -> Any:
+    if isinstance(v, str):
+        return v.strip()
+    if isinstance(v, list):
+        return [x.strip() if isinstance(x, str) else x for x in v if not (isinstance(x, str) and not x.strip())]
+    return v
 
 
 class DespachoEntrada(BaseModel):
@@ -46,8 +50,15 @@ class DespachoEntrada(BaseModel):
 
     @field_validator("*", mode="before")
     @classmethod
-    def _sin_control(cls, v: Any) -> Any:
-        return limpiar_control(v)
+    def _normalizar(cls, v: Any) -> Any:
+        return _recortar(limpiar_control(v))
+
+    @field_validator(*sorted(formato_global.OBLIGATORIOS), mode="after")
+    @classmethod
+    def _no_vacio(cls, v: str) -> str:
+        if not v:
+            raise ValueError(formato_global.MENSAJE_OBLIGATORIO)
+        return v
 
 
 class FormatoCuerpo(BaseModel):
@@ -64,6 +75,11 @@ class FormatoRespuesta(BaseModel):
     documentos: list[DocumentoFormato]
 
 
+class FormatoAplicado(BaseModel):
+    valores: Despacho
+    plantilla_gen: Literal["A", "B"]
+
+
 class FormatoErrorCampo(BaseModel):
     campo: str
     mensaje: str
@@ -77,9 +93,21 @@ class FormatoErrores(BaseModel):
     detail: FormatoErroresDetalle
 
 
-def _errores(errores: Any) -> list[dict[str, str]]:
+def _mensaje(e: Any) -> str:
     from tutela2.server import _mensaje_config
 
+    ctx = e.get("ctx") or {}
+    entrada = e.get("input")
+    if e["type"] == "value_error" and ctx.get("error"):
+        return str(ctx["error"])
+    if e["type"] == "string_too_long" and isinstance(entrada, str) and ctx.get("max_length") is not None:
+        return f"debe tener como máximo {ctx['max_length']} caracteres; tiene {len(entrada)}."
+    if e["type"] == "too_long" and isinstance(entrada, list) and ctx.get("max_length") is not None:
+        return f"debe tener como máximo {ctx['max_length']} líneas; tiene {len(entrada)}."
+    return _mensaje_config(e)
+
+
+def _errores(errores: Any) -> list[dict[str, str]]:
     salida = []
     for e in errores:
         if e["type"] == "json_invalid":
@@ -90,7 +118,7 @@ def _errores(errores: Any) -> list[dict[str, str]]:
             loc = loc[1:]
         if len(loc) > 1 and loc[0] == "valores":
             loc = loc[1:]
-        salida.append({"campo": ".".join(loc), "mensaje": _mensaje_config(e)})
+        salida.append({"campo": ".".join(loc), "mensaje": _mensaje(e)})
     return salida
 
 
@@ -129,3 +157,41 @@ def obtener_formato() -> FormatoRespuesta:
 def guardar_formato(body: FormatoCuerpo) -> FormatoRespuesta:
     formato_global.guardar_formato(Despacho.model_validate(body.valores.model_dump()), body.plantilla_gen)
     return _respuesta()
+
+
+ESTADOS_CAMBIABLES = frozenset({"sin_iniciar", "revision", "incompleto"})
+
+
+@router.post(
+    "/api/casos/{caso_id}/formato",
+    response_model=FormatoAplicado,
+    responses={
+        404: {"description": "Caso no encontrado."},
+        409: {"description": "La redacción ya inició o hay una ejecución en curso: el caso conserva su formato."},
+    },
+)
+def aplicar_formato_al_caso(caso_id: str) -> FormatoAplicado:
+    from tutela2 import server
+
+    api = server._api()
+    with server._LOCK:
+        caso_dir = server._dir_caso(caso_id)
+        if any(j["caso"] == caso_id and j["estado"] == "corriendo" for j in server.JOBS.values()):
+            raise HTTPException(409, "Hay una ejecución en curso para este caso: espere a que termine.")
+        estado = api.estado(caso_dir)
+        if estado["estado"] not in ESTADOS_CAMBIABLES or estado.get("historial_perdido"):
+            raise HTTPException(
+                409,
+                "La redacción de este caso ya inició: conserva el formato que tenía. "
+                "El formato solo se puede cambiar antes de «Iniciar redacción».",
+            )
+        despacho, plantilla = formato_global.aplicar_vigente_a_caso(caso_dir)
+        if estado["estado"] != "sin_iniciar":
+            revision = api.revisar(caso_dir)
+            if not revision["ok"]:
+                raise HTTPException(
+                    500,
+                    "Se guardó el formato del caso, pero no se pudieron volver a generar los documentos previos. "
+                    "Intente aplicar el formato de nuevo; si vuelve a fallar, avise a quien administra la herramienta.",
+                )
+    return FormatoAplicado(valores=despacho, plantilla_gen=plantilla)
