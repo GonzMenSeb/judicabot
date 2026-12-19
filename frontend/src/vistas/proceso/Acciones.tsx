@@ -63,8 +63,8 @@ export function AccionFinal({ caso, estado, reglas }: { caso: string; estado: Es
 interface PropsError {
   caso: string;
   mensaje: string;
-  /** La última decisión del caso (`decidir` o `rehacer_*`): dice a dónde se vuelve y qué se explica. */
-  accion: string | null;
+  /** La última decisión del caso (`decidir` o `rehacer_*`): dice a dónde se vuelve y qué se explica. `undefined`: aún no se sabe el estado del caso, así que no se ofrece a dónde volver. */
+  accion: string | null | undefined;
   /** El servidor ya no tiene el trabajo que se seguía: se reinició y la ejecución quedó a medias. */
   perdida?: boolean;
   tope?: boolean;
@@ -115,7 +115,7 @@ export function BloqueError({ caso, mensaje, accion, perdida = false, tope = fal
     }
   };
 
-  const destino = destinoDe(accion);
+  const destino = accion === undefined ? null : destinoDe(accion);
   const correccionFallida = Boolean(accion?.startsWith("rehacer"));
   const descartar = async (punto: string) => {
     setCargando(true);
@@ -152,7 +152,7 @@ export function BloqueError({ caso, mensaje, accion, perdida = false, tope = fal
               </Boton>
             )}
             {/Inteligencia artificial/.test(mensaje) && <Boton href="#/configuracion/ia">Ir a Inteligencia artificial</Boton>}
-            <Boton href={`${baseCaso(caso)}/${destino.ruta}`}>{destino.texto}</Boton>
+            {destino && <Boton href={`${baseCaso(caso)}/${destino.ruta}`}>{destino.texto}</Boton>}
           </>
         }
       >

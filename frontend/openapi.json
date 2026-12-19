@@ -1904,6 +1904,18 @@
           },
           "valores": {
             "$ref": "#/components/schemas/DespachoEntrada"
+          },
+          "version_base": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`version` del formato que se leyó. Si ya no es la vigente se responde 409 (codigo: formato_cambiado) y no se guarda nada. Los clientes anteriores pueden omitirla (sin comprobación de versión).",
+            "title": "Version Base"
           }
         },
         "required": [
@@ -1985,13 +1997,18 @@
           },
           "valores": {
             "$ref": "#/components/schemas/Despacho"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
           }
         },
         "required": [
           "campos",
           "valores",
           "plantilla_gen",
-          "documentos"
+          "documentos",
+          "version"
         ],
         "title": "FormatoRespuesta",
         "type": "object"
@@ -4661,7 +4678,7 @@
             "description": "Successful Response"
           },
           "409": {
-            "description": "El borrador cambió (codigo: borrador_cambiado), hay una ejecución en curso, hay revisiones pendientes, o el caso ya tiene trabajo y falta `descartar`."
+            "description": "El borrador cambió (codigo: borrador_cambiado), el caso ya no admite la acción porque cambió de estado (codigo: caso_cambiado, con su estado actual), hay una ejecución en curso, hay revisiones pendientes, o el caso ya tiene trabajo y falta `descartar`."
           },
           "422": {
             "content": {
@@ -4853,6 +4870,54 @@
           }
         },
         "summary": "Fijar Termino"
+      }
+    },
+    "/api/casos/{caso_id}/vista/borrador/regenerar": {
+      "post": {
+        "operationId": "regenerar_vista_borrador_api_casos__caso_id__vista_borrador_regenerar_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "caso_id",
+            "required": true,
+            "schema": {
+              "title": "Caso Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Vista"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Caso no encontrado."
+          },
+          "409": {
+            "description": "Hay una ejecución en curso o el caso ya no espera su decisión."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "description": "No se pudo escribir la vista previa."
+          }
+        },
+        "summary": "Regenerar Vista Borrador"
       }
     },
     "/api/casos/{caso_id}/vista/{tipo}": {
@@ -5095,6 +5160,9 @@
               }
             },
             "description": "Successful Response"
+          },
+          "409": {
+            "description": "El formato cambió desde la versión que se leyó (codigo: formato_cambiado): no se guardó nada."
           },
           "422": {
             "content": {

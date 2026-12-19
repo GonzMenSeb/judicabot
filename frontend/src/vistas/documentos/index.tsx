@@ -7,6 +7,7 @@ import { cargarEstadoServidor, enumerar, estadoServidor, jobActual, casoActual, 
 import { navegar } from "../../rutas";
 import { Aviso, Boton, Cargando, CasoNoEncontrado, DialogoSalida, Migas, Vacio } from "../../ui";
 import type { PropsVista } from "../tipos";
+import { esCasoCambiado, pasoActual } from "../casoCambiado";
 import { useGuardiaSalida } from "../formato/guardia";
 import "./estilos.css";
 import { Barra } from "./Barra";
@@ -179,7 +180,8 @@ function VistaDocumentos({ caso }: { caso: string }) {
       } else {
         // El caso cambió desde otra pestaña, otro equipo o la línea de comandos: los roles y el auto ya no se pueden aplicar; el término sí.
         const sinGuardar = nRoles > 0 || nAuto > 0 ? " Lo que cambió en los roles y en los datos del auto no se guardó." : "";
-        setAviso({ tipo: "alerta", texto: `${prefijo}${error.message}${sinGuardar}` });
+        const paso = esCasoCambiado(error) ? pasoActual(caso, error.detalle.estado) : null;
+        setAviso({ tipo: "alerta", texto: `${prefijo}${error.message}${sinGuardar}`, ...(paso ? { enlace: { texto: paso.texto, href: paso.href } } : {}) });
         setCambios({});
         setEdicion({});
         setErroresServidor({});

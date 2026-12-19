@@ -54,6 +54,30 @@ export function agrupar(campos: readonly CampoFormato[]): Seccion[] {
 export const esSucio = (actual: EstadoFormato, guardado: EstadoFormato): boolean =>
   actual.plantilla !== guardado.plantilla || JSON.stringify(actual.valores) !== JSON.stringify(guardado.valores);
 
+export interface Combinacion {
+  estado: EstadoFormato;
+  /** Los datos que cambiaron los dos lados con valores distintos; se conservó el de quien edita. */
+  choques: string[];
+}
+
+/**
+ * Pone lo que quien edita cambió sobre el formato vigente. `base` es lo que leyó al abrir, `mio` lo que tiene en pantalla y
+ * `vigente` lo que hay guardado ahora: lo que no tocó se queda como lo guardó la otra persona y lo que tocó se conserva.
+ */
+export function combinarConElVigente(base: EstadoFormato, mio: EstadoFormato, vigente: EstadoFormato): Combinacion {
+  const distinto = (a: unknown, b: unknown) => JSON.stringify(a) !== JSON.stringify(b);
+  const valores = { ...registro(vigente.valores) };
+  const choques: string[] = [];
+  for (const [clave, valor] of Object.entries(registro(mio.valores))) {
+    if (!distinto(valor, registro(base.valores)[clave])) continue;
+    if (distinto(registro(vigente.valores)[clave], registro(base.valores)[clave]) && distinto(registro(vigente.valores)[clave], valor)) choques.push(clave);
+    valores[clave] = valor;
+  }
+  // La plantilla solo tiene dos valores: si se cambió aquí, es la que se quiere; si no, queda la vigente.
+  const plantilla = mio.plantilla !== base.plantilla ? mio.plantilla : vigente.plantilla;
+  return { estado: { valores: valores as unknown as Despacho, plantilla }, choques };
+}
+
 export function cuerpoParaGuardar(actual: EstadoFormato, campos: readonly CampoFormato[]): FormatoCuerpo {
   let valores = actual.valores;
   for (const campo of campos) {

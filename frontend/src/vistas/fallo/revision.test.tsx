@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/preact";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Vista } from "../../api/contrato";
-import { casoActual, estadoServidor, jobActual } from "../../estado";
+import { casoActual, estadoServidor, jobActual, toasts } from "../../estado";
 import { calcularAvisos } from "./datos";
 import Fallo from "./index";
 
@@ -23,6 +23,7 @@ interface Servidor {
   estado: Record<string, unknown>;
   runs: unknown[];
   runStatus: number;
+  runDetalle: unknown;
   claves: boolean;
 }
 
@@ -39,10 +40,11 @@ const estadoTerminado = (resumen: Record<string, unknown>) => ({
 });
 
 beforeEach(() => {
-  servidor = { estado: estadoTerminado({}), runs: [], runStatus: 200, claves: true };
+  servidor = { estado: estadoTerminado({}), runs: [], runStatus: 200, runDetalle: "Ya hay una ejecución en curso para este caso.", claves: true };
   estadoServidor.value = null;
   jobActual.value = null;
   casoActual.value = null;
+  toasts.value = [];
   location.hash = "#/segunda/c1/fallo";
   vi.stubGlobal(
     "fetch",
@@ -56,7 +58,7 @@ beforeEach(() => {
       }
       if (init?.method === "POST" && ruta === "/api/casos/c1/run") {
         servidor.runs.push(JSON.parse(String(init.body)));
-        return servidor.runStatus === 200 ? json({ job_id: "j9" }) : json({ detail: "Ya hay una ejecución en curso para este caso." }, servidor.runStatus);
+        return servidor.runStatus === 200 ? json({ job_id: "j9" }) : json({ detail: servidor.runDetalle }, servidor.runStatus);
       }
       return json({ detail: "no mockeado" }, 404);
     }),
@@ -105,6 +107,24 @@ describe("Fallo con reglas de calidad sin cumplir", () => {
     await waitFor(() => expect(location.hash).toBe("#/segunda/c1/proceso"));
     expect(jobActual.value).toBe("j9");
     expect(casoActual.value).toBe("c1");
+  });
+
+  it("si el caso ya cambió desde otra pestaña, dice el motivo del servidor y ofrece ir al paso actual, no «ejecución en curso»", async () => {
+    const mensaje = "El caso ya cambió: solo se puede rehacer el caso concreto de un fallo ya generado, y este caso ya no lo tiene.";
+    servidor.runStatus = 409;
+    servidor.runDetalle = { codigo: "caso_cambiado", estado: "esperando_decision", mensaje };
+    servidor.estado = estadoTerminado({ reglas_sin_cumplir: { caso_concreto: [BLOQUEO] } });
+    render(<Fallo caso="c1" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Rehacer el caso concreto" }));
+    const dialogo = await screen.findByRole("dialog", { name: "¿Rehacer el caso concreto?", hidden: true });
+    fireEvent.click(within(dialogo).getByRole("button", { name: "Rehacer el caso concreto" }));
+
+    await waitFor(() => expect(toasts.value.map((t) => t.texto)).toEqual([mensaje]));
+    expect(toasts.value[0]?.accion?.texto).toBe("Ver el borrador");
+    toasts.value[0]?.accion?.alHacer();
+    expect(location.hash).toBe("#/segunda/c1/borrador");
+    expect(location.hash).not.toBe("#/segunda/c1/proceso");
+    expect(jobActual.value).toBeNull();
   });
 
   it("sin la clave del proveedor no lanza nada y lo explica", async () => {

@@ -52,6 +52,8 @@ interface Servidor {
   claves: { api_key?: boolean; gemini_key?: boolean } | null;
   claveGuardada: unknown;
   jobStatus: number | null;
+  /** Mientras no se resuelva, la lectura del estado del caso no responde. */
+  esperaEstado: Promise<void> | null;
 }
 
 let servidor: Servidor;
@@ -65,7 +67,10 @@ function instalarFetch() {
       const metodo = init?.method ?? "GET";
       servidor.llamadas.push(ruta);
       if (/^\/api\/casos\/c1\/resumen$/.test(ruta)) return json(servidor.resumen);
-      if (/^\/api\/casos\/c1\/estado$/.test(ruta)) return json(servidor.estado, servidor.estadoStatus);
+      if (/^\/api\/casos\/c1\/estado$/.test(ruta)) {
+        await servidor.esperaEstado;
+        return json(servidor.estado, servidor.estadoStatus);
+      }
       if (ruta === "/api/estado-servidor" && servidor.claves) {
         return json({ proveedor: "anthropic", api_key: false, gemini_key: false, jev_key: false, jev_key_invalida: false, modelo: "claude-sonnet-5-5", modelos: [], modelos_gemini: [], festivos: [], ...servidor.claves });
       }
@@ -120,6 +125,7 @@ beforeEach(() => {
     claves: null,
     claveGuardada: null,
     jobStatus: null,
+    esperaEstado: null,
   };
   estadoServidor.value = null;
   jobActual.value = null;
@@ -269,6 +275,52 @@ describe("proceso en vivo", () => {
     const alerta = await screen.findByRole("alert");
     expect(within(alerta).getByText("La ejecución se detuvo antes de terminar.")).toBeTruthy();
     await waitFor(() => expect(within(alerta).getByRole("link", { name: "Volver a la decisión" }).getAttribute("href")).toBe("#/segunda/c1/decision"));
+  });
+
+  it("tras un fallo no ofrece a dónde volver hasta saber en qué estado quedó el caso", async () => {
+    servidor.jobs.j1 = { caso: "c1", cmd: "decidir" };
+    await montar();
+    let soltar: () => void = () => {};
+    servidor.esperaEstado = new Promise<void>((r) => (soltar = r));
+    servidor.estado = { ok: false, estado: "error", error: "Falló el fallo.", job_activo: null, resumen: { decision: { accion: "decidir" } } };
+    emitir("fin", { estado: "error", error: "Error del proveedor." });
+
+    expect(await screen.findByText("Comprobando el estado del caso…")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("link", { name: /^Volver a/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Continuar" })).toBeNull();
+
+    soltar();
+    const alerta = await screen.findByRole("alert");
+    expect(within(alerta).getByRole("link", { name: "Volver a la decisión" }).getAttribute("href")).toBe("#/segunda/c1/decision");
+    expect(within(alerta).queryByRole("link", { name: "Volver a documentos" })).toBeNull();
+    expect(screen.queryByText("Comprobando el estado del caso…")).toBeNull();
+  });
+
+  it("tras un segundo fallo sigue ofreciendo volver a la decisión, no a documentos", async () => {
+    servidor.jobs.j1 = { caso: "c1", cmd: "decidir" };
+    await montar();
+    servidor.estado = { ok: false, estado: "error", error: "Falló el fallo.", job_activo: null, resumen: { decision: { accion: "decidir" } } };
+    emitir("fin", { estado: "error", error: "Error del proveedor." });
+    const primera = await screen.findByRole("alert");
+    await waitFor(() => expect(within(primera).getByRole("link", { name: "Volver a la decisión" })).toBeTruthy());
+
+    fireEvent.click(within(primera).getByRole("button", { name: "Continuar" }));
+    await waitFor(() => expect(FuenteSimulada.instancias).toHaveLength(2));
+    emitir("fin", { estado: "error", error: "Error del proveedor otra vez." });
+    const segunda = await screen.findByRole("alert");
+    await waitFor(() => expect(within(segunda).getByRole("link", { name: "Volver a la decisión" }).getAttribute("href")).toBe("#/segunda/c1/decision"));
+    expect(within(segunda).queryByRole("link", { name: "Volver a documentos" })).toBeNull();
+  });
+
+  it("si no se puede leer el estado tras el fallo, muestra el error sin adivinar a dónde volver", async () => {
+    await montar();
+    servidor.estadoStatus = 500;
+    emitir("fin", { estado: "error", error: "No se pudo validar la respuesta del modelo." });
+    const alerta = await screen.findByRole("alert");
+    expect(within(alerta).getByText("No se pudo validar la respuesta del modelo.")).toBeTruthy();
+    expect(within(alerta).getByRole("button", { name: "Continuar" })).toBeTruthy();
+    expect(within(alerta).queryByRole("link", { name: /^Volver a/ })).toBeNull();
   });
 
   it("si falla una corrección, «Volver» lleva al borrador, que no cambió, y no a la decisión ni a documentos", async () => {

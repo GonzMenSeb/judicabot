@@ -596,8 +596,9 @@ def _aviso_sin_texto(caso_dir: Path, confirmados: list[str]) -> str | None:
 @app.post(
     "/api/casos/{caso_id}/run",
     response_model=JobInicio,
-    responses={409: {"description": "El borrador cambió (codigo: borrador_cambiado), hay una ejecución en curso, "
-        "hay revisiones pendientes, o el caso ya tiene trabajo y falta `descartar`."}},
+    responses={409: {"description": "El borrador cambió (codigo: borrador_cambiado), el caso ya no admite la acción porque cambió de "
+        "estado (codigo: caso_cambiado, con su estado actual), hay una ejecución en curso, hay revisiones pendientes, o el caso ya "
+        "tiene trabajo y falta `descartar`."}},
 )
 def ejecutar(caso_id: str, body: RunBody) -> dict[str, str]:
     caso_dir = _dir_caso(caso_id)
@@ -621,6 +622,8 @@ def ejecutar(caso_id: str, body: RunBody) -> dict[str, str]:
             raise HTTPException(404, "Caso no encontrado.")
         if any(j["caso"] == caso_id and j["estado"] == "corriendo" for j in JOBS.values()):
             raise HTTPException(409, "Ya hay una ejecución en curso para este caso.")
+        if body.cmd in ("iniciar", "decidir", "rehacer_caso") and (cambio := _api().cambio_del_caso(caso_dir, body.cmd)):
+            raise HTTPException(409, {"codigo": "caso_cambiado", **cambio})
         if not body.descartar and body.cmd in ("nuevo", "iniciar"):
             # En «iniciar» solo cuenta el trabajo sin un hilo que lo respalde: con un hilo sano api.iniciar responde «ya se inició».
             trabajo = descarte.trabajo_previo(caso_dir) if body.cmd == "nuevo" else descarte.trabajo_huerfano(caso_dir)

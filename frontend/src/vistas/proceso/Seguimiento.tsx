@@ -227,7 +227,7 @@ export function Seguimiento(props: PropsSeguimiento) {
         </Aviso>
       )}
 
-      {completo && errorFin && (
+      {completo && errorFin && (final || falloFinal) && (
         <BloqueError
           caso={completo.caso}
           mensaje={
@@ -237,7 +237,7 @@ export function Seguimiento(props: PropsSeguimiento) {
                 ? mensajeError(fin, eventos)
                 : (final?.error ?? mensajeError(fin, eventos))
           }
-          accion={final?.resumen?.decision?.accion ?? null}
+          accion={final ? (final.resumen?.decision?.accion ?? null) : undefined}
           tope={Boolean(final?.tope_intentos)}
           correccion={final?.correccion_descartable}
           proveedor={final?.proveedor_llm ?? null}
@@ -245,7 +245,7 @@ export function Seguimiento(props: PropsSeguimiento) {
           alReintentar={completo.alReintentar}
         />
       )}
-      {completo && fin && !errorFin && !final && !falloFinal && <Cargando texto="Comprobando el estado del caso…" />}
+      {completo && fin && !final && !falloFinal && <Cargando texto="Comprobando el estado del caso…" />}
       {fin && !errorFin && falloFinal && (
         <Aviso
           class="tz-aviso"

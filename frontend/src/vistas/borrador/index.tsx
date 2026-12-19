@@ -54,6 +54,8 @@ import { PopoverCita } from "./PopoverCita";
 import type { EstadoCaso, PedidoAjuste, PedidoVisor, Pestana, Seleccion } from "./tipos";
 import { useApoderados } from "./useApoderados";
 import { useEspia } from "./useEspia";
+import { sigueCorriendo, useEstadoVivo } from "./useEstadoVivo";
+import type { MotivoCambio } from "./useEstadoVivo";
 import type { PropsVisorEvidencia } from "./VisorEvidencia";
 
 type Fase = "cargando" | "listo" | "no_existe" | "error";
@@ -124,6 +126,8 @@ export default function Borrador({ caso }: PropsVista) {
   const [indiceAbierto, setIndiceAbierto] = useState(false);
   const [panelAbierto, setPanelAbierto] = useState(false);
   const [corrigiendo, setCorrigiendo] = useState(false);
+  const [regenerando, setRegenerando] = useState(false);
+  const [errorRegenerar, setErrorRegenerar] = useState<string | null>(null);
   const [pestana, setPestana] = useState<Pestana>("citas");
   const [visor, setVisor] = useState<PedidoVisor | null>(null);
   const [Visor, setVisorCargado] = useState<ComponentType<PropsVisorEvidencia> | null>(null);
@@ -143,9 +147,10 @@ export default function Borrador({ caso }: PropsVista) {
   const guardia = useGuardiaSalida(sucio);
   const recarga = useRef<AbortController | null>(null);
   // Vuelve a leer el borrador previo, las ediciones y el estado sin pasar por la pantalla de carga: tras guardar una
-  // edición, resolver un conflicto o identificar a los apoderados de un caso anterior (el previo sale con los nombres marcados).
-  const recargar = useCallback(async () => {
-    if (!caso) return;
+  // edición, resolver un conflicto, identificar a los apoderados de un caso anterior (el previo sale con los nombres marcados)
+  // o terminar una redacción. Dice si el estado del caso quedó al día.
+  const releer = useCallback(async (): Promise<boolean> => {
+    if (!caso) return false;
     const base = `/api/casos/${encodeURIComponent(caso)}`;
     recarga.current?.abort();
     const control = new AbortController();
@@ -156,14 +161,22 @@ export default function Borrador({ caso }: PropsVista) {
       api.get<EdicionesRespuesta>(`${base}/ediciones`, { signal }),
       api.get<EstadoCaso>(`${base}/estado`, { signal }),
     ]);
-    if (signal.aborted) return;
-    if (nueva.status === "fulfilled") setVista(nueva.value);
+    if (signal.aborted) return false;
+    if (nueva.status === "fulfilled") {
+      setVista(nueva.value);
+      setFase("listo");
+      setErrorVista(null);
+    }
     if (edicion.status === "fulfilled") setEdiciones(edicion.value);
     if (actual.status === "fulfilled") {
       setEstado(actual.value);
       setEstadoFallo(false);
     }
+    return actual.status === "fulfilled";
   }, [caso]);
+  const recargar = useCallback(async (): Promise<void> => {
+    await releer();
+  }, [releer]);
   const apoderados = useApoderados(caso, recargar);
   const abridorAjuste = useRef<HTMLElement | null>(null);
   const documentosVistos = useRef(new Map<string, DocumentoConocido>());
@@ -181,6 +194,8 @@ export default function Borrador({ caso }: PropsVista) {
     const base = `/api/casos/${encodeURIComponent(caso)}`;
     recarga.current?.abort();
     setFase("cargando");
+    setErrorVista(null);
+    setErrorRegenerar(null);
     setEstado(null);
     setEstadoFallo(false);
     setSinCaso(false);
@@ -204,6 +219,7 @@ export default function Borrador({ caso }: PropsVista) {
         if (esAbortado(e)) return;
         if (esCasoNoEncontrado(e)) setSinCaso(true);
         if (e instanceof ErrorApi && e.estado === 404) {
+          setErrorVista(e.message);
           setFase("no_existe");
           return;
         }
@@ -228,6 +244,22 @@ export default function Borrador({ caso }: PropsVista) {
       recarga.current?.abort();
     };
   }, [caso, intento]);
+
+  // Una redacción en curso (esta pestaña, otra o la línea de comandos) cambia el borrador al terminar: la pantalla lo vuelve a leer sola.
+  const alCambiarElCaso = useCallback(
+    (actual: EstadoCaso, motivo: MotivoCambio) => {
+      void releer().then((alDia) => {
+        if (!alDia) return;
+        if (motivo === "termino") {
+          if (actual.estado === "esperando_decision") mostrarToast("La redacción terminó: el borrador se actualizó.", { tipo: "ok" });
+        } else if (!sigueCorriendo(actual)) {
+          mostrarToast("El caso cambió mientras tenía esta pantalla abierta: se actualizó el borrador.", { tipo: "alerta" });
+        }
+      });
+    },
+    [releer],
+  );
+  useEstadoVivo(caso, estado, alCambiarElCaso, sucio);
 
   useEffect(() => () => window.clearTimeout(espera.current), []);
 
@@ -395,6 +427,26 @@ export default function Borrador({ caso }: PropsVista) {
   }, []);
 
   const cerrarVisor = useCallback(() => setVisor(null), []);
+
+  /** El borrador existe pero su vista previa falta: se vuelve a generar con lo guardado del caso, sin llamar al modelo. */
+  const regenerarVista = useCallback(async () => {
+    if (!caso) return;
+    setRegenerando(true);
+    setErrorRegenerar(null);
+    try {
+      const nueva = await api.post<Vista>(`/api/casos/${encodeURIComponent(caso)}/vista/borrador/regenerar`);
+      setVista(nueva);
+      setFase("listo");
+      setErrorVista(null);
+      mostrarToast("Se generó de nuevo la vista previa del borrador.", { tipo: "ok" });
+      await releer();
+    } catch (e) {
+      setErrorRegenerar(mensajeError(e, "No se pudo generar la vista previa del borrador."));
+      if (e instanceof ErrorApi && e.estado === 409) void releer();
+    } finally {
+      setRegenerando(false);
+    }
+  }, [caso, releer]);
 
   const corregir = useCallback((pedido: PedidoAjuste, desde: HTMLElement) => {
     abridorAjuste.current = desde;
@@ -603,10 +655,34 @@ export default function Borrador({ caso }: PropsVista) {
   if (fase === "no_existe" || fase === "error" || !vista) {
     const sinBorrador = fase === "no_existe";
     const sinIniciar = estado && !estado.job_activo && (estado.estado === "sin_iniciar" || estado.estado === "revision" || estado.estado === "incompleto");
+    // El caso espera la decisión pero la vista previa falta o está dañada: no es que el borrador no esté listo.
+    const sinVista = sinBorrador && estado?.estado === "esperando_decision" && !enCurso;
     return (
       <div data-vista="borrador" class="borrador">
         {cabecera}
-        {sinBorrador ? (
+        {sinVista ? (
+          <>
+            <Vacio
+              titulo="La vista previa del borrador no está disponible"
+              accion={
+                <>
+                  <Boton variante="primario" cargando={regenerando} onClick={() => void regenerarVista()}>
+                    Generar de nuevo la vista previa
+                  </Boton>
+                  <Boton href={enlaceEtapa(caso, "proceso")}>Ver el proceso</Boton>
+                </>
+              }
+            >
+              {errorVista ?? "El borrador existe, pero no tiene vista previa."} Puede generarla de nuevo con lo que ya está guardado del caso, sin llamar al modelo;
+              mientras tanto no se puede revisar el borrador aquí ni pedir correcciones.
+            </Vacio>
+            {errorRegenerar && (
+              <Aviso tipo="error" class="bor-aviso" titulo="No se pudo generar la vista previa">
+                {errorRegenerar}
+              </Aviso>
+            )}
+          </>
+        ) : sinBorrador ? (
           <Vacio
             titulo="El borrador aún no está listo"
             accion={
@@ -626,7 +702,9 @@ export default function Borrador({ caso }: PropsVista) {
           >
             {sinIniciar
               ? "Todavía no se ha iniciado la redacción. Primero revise los documentos y use «Iniciar redacción»: el borrador se genera cuando termina la redacción de las secciones I a V."
-              : "Se genera cuando termina la redacción de las secciones I a V."}
+              : enCurso
+                ? "Se genera cuando termina la redacción de las secciones I a V. Esta pantalla se actualiza sola cuando termine."
+                : "Se genera cuando termina la redacción de las secciones I a V."}
           </Vacio>
         ) : (
           <Aviso

@@ -465,6 +465,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/casos/{caso_id}/vista/borrador/regenerar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Regenerar Vista Borrador */
+        post: operations["regenerar_vista_borrador_api_casos__caso_id__vista_borrador_regenerar_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/casos/{caso_id}/vista/{tipo}": {
         parameters: {
             query?: never;
@@ -1451,6 +1468,11 @@ export interface components {
              */
             plantilla_gen: "A" | "B";
             valores: components["schemas"]["DespachoEntrada"];
+            /**
+             * Version Base
+             * @description `version` del formato que se leyó. Si ya no es la vigente se responde 409 (codigo: formato_cambiado) y no se guarda nada. Los clientes anteriores pueden omitirla (sin comprobación de versión).
+             */
+            version_base?: string | null;
         };
         /** FormatoErrorCampo */
         FormatoErrorCampo: {
@@ -1480,6 +1502,8 @@ export interface components {
              */
             plantilla_gen: "A" | "B";
             valores: components["schemas"]["Despacho"];
+            /** Version */
+            version: string;
         };
         /** Fuente */
         Fuente: {
@@ -3099,7 +3123,7 @@ export interface operations {
                     "application/json": components["schemas"]["JobInicio"];
                 };
             };
-            /** @description El borrador cambió (codigo: borrador_cambiado), hay una ejecución en curso, hay revisiones pendientes, o el caso ya tiene trabajo y falta `descartar`. */
+            /** @description El borrador cambió (codigo: borrador_cambiado), el caso ya no admite la acción porque cambió de estado (codigo: caso_cambiado, con su estado actual), hay una ejecución en curso, hay revisiones pendientes, o el caso ya tiene trabajo y falta `descartar`. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -3245,6 +3269,58 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+        };
+    };
+    regenerar_vista_borrador_api_casos__caso_id__vista_borrador_regenerar_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                caso_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Vista"];
+                };
+            };
+            /** @description Caso no encontrado. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Hay una ejecución en curso o el caso ya no espera su decisión. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description No se pudo escribir la vista previa. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -3491,6 +3567,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["FormatoRespuesta"];
                 };
+            };
+            /** @description El formato cambió desde la versión que se leyó (codigo: formato_cambiado): no se guardó nada. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Unprocessable Entity */
             422: {

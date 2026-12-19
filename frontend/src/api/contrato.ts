@@ -180,11 +180,26 @@ export interface FormatoRespuesta {
   valores: Despacho;
   plantilla_gen: "A" | "B";
   documentos: { id: string; nombre: string }[];
+  /** Identifica el contenido guardado: se devuelve como `version_base` al guardar para no reemplazar lo que otro guardó antes. */
+  version: string;
 }
 
 export interface FormatoCuerpo {
   valores: Despacho;
   plantilla_gen: "A" | "B";
+  version_base?: string | null;
+}
+
+/** `detail` del 409 de PUT /api/formato cuando el formato ya no es el que la pantalla leyó. */
+export interface DetalleFormatoCambiado {
+  codigo: "formato_cambiado";
+  mensaje: string;
+}
+
+export function esDetalleFormatoCambiado(detalle: unknown): detalle is DetalleFormatoCambiado {
+  if (typeof detalle !== "object" || detalle === null) return false;
+  const { codigo, mensaje } = detalle as Record<string, unknown>;
+  return codigo === "formato_cambiado" && typeof mensaje === "string";
 }
 
 export interface FormatoAplicado {
@@ -428,6 +443,21 @@ export function esDetalleDescarte(detalle: unknown): detalle is DetalleDescarte 
 
 export interface JobInicio {
   job_id: string;
+}
+
+/** `detail` del 409 de POST /run cuando el caso ya no está donde la acción pedida lo supone (otra pestaña, otra persona o la línea de comandos). */
+export interface DetalleCasoCambiado {
+  codigo: "caso_cambiado";
+  mensaje: string;
+  estado: EstadoCasoApi;
+}
+
+const ESTADOS_API: readonly string[] = ["sin_iniciar", "revision", "incompleto", "esperando_decision", "terminado", "error", "corriendo"];
+
+export function esDetalleCasoCambiado(detalle: unknown): detalle is DetalleCasoCambiado {
+  if (typeof detalle !== "object" || detalle === null) return false;
+  const { codigo, mensaje, estado } = detalle as Record<string, unknown>;
+  return codigo === "caso_cambiado" && typeof mensaje === "string" && typeof estado === "string" && ESTADOS_API.includes(estado);
 }
 
 export interface ErroresCampo {

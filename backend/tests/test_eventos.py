@@ -223,6 +223,7 @@ def api_fake(monkeypatch):
         return {"ok": True, "estado": "revision", "error": None}
 
     fake.nuevo = nuevo
+    fake.cambio_del_caso = lambda caso_dir, cmd: None
     fake.continuar = lambda caso_dir, forzar=False: (_ for _ in ()).throw(RuntimeError("fallo simulado"))
     fake.iniciar = lambda caso_dir: {"ok": False, "estado": "incompleto", "error": "Faltan documentos obligatorios: impugnacion."}
     monkeypatch.setitem(sys.modules, "tutela2.api", fake)

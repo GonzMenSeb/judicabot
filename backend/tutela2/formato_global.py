@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
 import tempfile
+import threading
 from pathlib import Path
 from typing import Literal
 
@@ -241,22 +243,45 @@ def vigente() -> tuple[Despacho, str]:
     return leer_formato() or (Despacho(), Config().plantilla_gen)
 
 
-def guardar_formato(despacho: Despacho, plantilla_gen: str) -> None:
+MENSAJE_CAMBIADO = (
+    "El formato cambió desde que abrió esta pantalla: otra pestaña u otra persona lo guardó. "
+    "Sus cambios no se guardaron para no reemplazar los de esa persona."
+)
+
+
+class FormatoCambiado(Exception):
+    """Quien guarda partió de una versión del formato que ya no es la vigente; el mensaje ya está en español."""
+
+
+def version_de(despacho: Despacho, plantilla_gen: str) -> str:
+    """Identifica el contenido del formato: dos lecturas con los mismos valores tienen la misma versión."""
+    canonico = json.dumps({"valores": despacho.model_dump(), "plantilla_gen": plantilla_gen}, ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256(canonico.encode("utf-8")).hexdigest()
+
+
+_CANDADO = threading.Lock()
+
+
+def guardar_formato(despacho: Despacho, plantilla_gen: str, version_base: str | None = None) -> None:
+    """Escribe el formato. Con ``version_base`` solo si sigue siendo la versión vigente: si no, ``FormatoCambiado``."""
     ruta = archivo_formato()
-    ruta.parent.mkdir(parents=True, exist_ok=True)
     contenido = json.dumps(
         {"valores": despacho.model_dump(), "plantilla_gen": plantilla_gen}, ensure_ascii=False, indent=2
     )
-    fd, temporal = tempfile.mkstemp(dir=ruta.parent, prefix=".formato-", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(contenido)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(temporal, ruta)
-    except BaseException:
-        Path(temporal).unlink(missing_ok=True)
-        raise
+    with _CANDADO:
+        if version_base is not None and version_base != version_de(*vigente()):
+            raise FormatoCambiado(MENSAJE_CAMBIADO)
+        ruta.parent.mkdir(parents=True, exist_ok=True)
+        fd, temporal = tempfile.mkstemp(dir=ruta.parent, prefix=".formato-", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(contenido)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(temporal, ruta)
+        except BaseException:
+            Path(temporal).unlink(missing_ok=True)
+            raise
 
 
 def copiar_a_caso(caso_dir: Path) -> None:
