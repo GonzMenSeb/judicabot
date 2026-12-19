@@ -34,6 +34,7 @@ def numerados(nombres: list[str | None]) -> list[str]:
 
 
 _FECHAS_DEL_AUTO = ("fecha", "fecha_reparto")
+CAMPOS_AUTO = DatosAuto.model_fields.keys() - {"accionada_revisada"}
 
 
 class AutoInvalido(ValueError):
@@ -92,10 +93,13 @@ def auto_con_cambios(caso_dir: Path, md: Metadatos, cambios: dict) -> DatosAuto:
     try:
         guardado = leer_auto(caso_dir) or DatosAuto()
     except AutoIlegible:
-        if not DatosAuto.model_fields.keys() <= cambios.keys():
+        if not CAMPOS_AUTO <= cambios.keys():
             raise
         guardado = DatosAuto()
-    pedido = {**guardado.model_dump(), **{k: v for k, v in cambios.items() if k in DatosAuto.model_fields}}
+    pedido = {**guardado.model_dump(), **{k: v for k, v in cambios.items() if k in CAMPOS_AUTO}}
+    if "accionada" in cambios:
+        valor = cambios["accionada"]
+        pedido["accionada_revisada"] = isinstance(valor, str) and "," in valor and ";" not in valor
     try:
         nuevo = DatosAuto.model_validate(pedido)
     except ValidationError as e:
@@ -114,11 +118,21 @@ def auto_con_cambios(caso_dir: Path, md: Metadatos, cambios: dict) -> DatosAuto:
     return nuevo
 
 
+def accionada_anterior(guardado: DatosAuto | None) -> str | None:
+    if guardado is not None and not guardado.accionada_revisada:
+        valor = (guardado.accionada or "").strip()
+        if "," in valor and ";" not in valor:
+            return valor
+    return None
+
+
 def metadatos_con_partes(md: Metadatos, guardado: DatosAuto | None) -> Metadatos:
     if guardado is None:
         return md
     accionante = (guardado.accionante or "").strip()
-    accionadas = [n.strip() for n in (guardado.accionada or "").split(";") if n.strip()]
+    accionadas = []
+    if not accionada_anterior(guardado):
+        accionadas = [n.strip() for n in (guardado.accionada or "").split(";") if n.strip()]
     return md.model_copy(update={"accionante": accionante or md.accionante, "accionadas": accionadas or md.accionadas})
 
 
@@ -128,7 +142,7 @@ def auto_efectivo(caso_dir: Path, md: Metadatos, guardado: DatosAuto | None = No
     base = doc_auto.auto_por_defecto(metadatos_con_partes(md, guardado))
     if guardado is None:
         return base
-    cambios = guardado.model_dump(exclude={"accionante", "accionada"}, exclude_none=True)
+    cambios = guardado.model_dump(exclude={"accionante", "accionada", "accionada_revisada"}, exclude_none=True)
     efectivo = base.model_copy(update=cambios)
     if guardado.fecha is None and guardado.fecha_reparto:
         reparto = _a_fecha(guardado.fecha_reparto)
@@ -168,7 +182,8 @@ def generar_previos(caso_dir: Path, ing: Ingesta, cfg: Config, auto: DatosAuto, 
             shutil.copyfile(origen, temporal / nombres[0])
         doc_auto.render_auto(ing.metadatos, auto, cfg, temporal / nombres[-1])
         if guardar_auto is not None:
-            almacenamiento.escribir_atomico(caso_dir / "auto.json", guardar_auto.model_dump_json(indent=2))
+            excluir = set() if guardar_auto.accionada_revisada else {"accionada_revisada"}
+            almacenamiento.escribir_atomico(caso_dir / "auto.json", guardar_auto.model_dump_json(indent=2, exclude=excluir))
     except Exception:
         shutil.rmtree(temporal, ignore_errors=True)
         raise

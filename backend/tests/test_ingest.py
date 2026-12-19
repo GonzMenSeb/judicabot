@@ -1585,6 +1585,14 @@ def test_partes_en_columnas_no_usa_el_rol_como_apellido(apellido, continuacion, 
     assert any("nombre del accionante" in a for a in alertas) is not bool(esperado)
 
 
+def test_partes_tabla_despues_del_numero_de_pagina():
+    alertas = []
+    assert ingest._partes_tabla("Página 1 de 1\n" + ACTA, alertas) == (
+        ["MARIA PRUEBA UNO"], ["ENTIDAD DE PRUEBA S.A. DE MEDELLIN", "OTRA EMPRESA DE PRUEBA"]
+    )
+    assert not alertas
+
+
 def test_etiquetas_exigen_forma_de_etiqueta_y_juntan_continuaciones():
     texto = (
         "Accionado: EMPRESA UNO S.A., EMPRESA\n      DOS S.A.\n\n"

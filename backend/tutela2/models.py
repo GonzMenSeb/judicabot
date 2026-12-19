@@ -528,6 +528,7 @@ class DatosAuto(_SinControl):
     accionada: Optional[str] = None
     firmante: Optional[str] = None
     cargo_firmante: Optional[str] = None
+    accionada_revisada: bool = False
 
     @field_validator("fecha", "fecha_reparto", mode="before")
     @classmethod

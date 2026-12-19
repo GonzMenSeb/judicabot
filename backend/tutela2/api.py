@@ -97,7 +97,7 @@ def _resumen_ingesta(caso_dir: Path, ing: Ingesta) -> dict:
         guardado = e.recuperado
         auto_ilegible = True
     md = expediente.metadatos_con_partes(ing.metadatos, guardado)
-    auto = expediente.auto_efectivo(caso_dir, md, guardado or DatosAuto()).model_dump(mode="json")
+    auto = expediente.auto_efectivo(caso_dir, md, guardado or DatosAuto()).model_dump(mode="json", exclude={"accionada_revisada"})
     auto["accionada"] = "; ".join(md.accionadas) or None
     return {
         "n_documentos": len(ing.documentos),
@@ -105,13 +105,24 @@ def _resumen_ingesta(caso_dir: Path, ing: Ingesta) -> dict:
         "faltantes": ing.faltantes,
         "obligatorios_sin_texto": [d.doc_id for d in ingest.obligatorios_sin_texto(ing)],
         "esperados_faltantes": ing.esperados_faltantes,
-        "alertas": ing.alertas,
+        "alertas": _alertas_de_partes(ing, guardado, md),
         "docs_ajenos": ing.docs_ajenos,
         "docs_revisar": [i for i in ing.docs_revisar if i not in ruidosos],
         "metadatos": md.model_dump(mode="json"),
         "auto": auto,
         "auto_ilegible": auto_ilegible,
     }
+
+
+def _alertas_de_partes(ing: Ingesta, guardado: DatosAuto | None, md: Metadatos) -> list[str]:
+    anterior = expediente.accionada_anterior(guardado)
+    if not anterior or anterior == ", ".join(md.accionadas):
+        return ing.alertas
+    aviso = (
+        f"El auto anterior guardó «{anterior}» separado por comas; no se puede distinguir qué comas son parte de un nombre. "
+        "Se conservan los datos de la lectura. Revise el campo Accionada en Documentos y guarde las correcciones; separe varias partes con punto y coma."
+    )
+    return [*ing.alertas, aviso]
 
 
 def _resumen(valores: dict) -> dict:
@@ -422,7 +433,7 @@ def _motivo_auto(cambios: Any) -> str | None:
     """Por qué `cambios` no puede ser un conjunto de campos del auto (no es un objeto o trae claves desconocidas), o None."""
     if not isinstance(cambios, dict):
         return "Los datos del auto deben ser un objeto con sus campos."
-    campos = list(DatosAuto.model_fields)
+    campos = [campo for campo in DatosAuto.model_fields if campo in expediente.CAMPOS_AUTO]
     desconocidos = sorted(k for k in cambios if k not in campos)
     if desconocidos:
         return f"Campos del auto desconocidos: {', '.join(desconocidos)}. Los válidos son: {', '.join(campos)}."
@@ -530,7 +541,8 @@ def iniciar(caso_dir: str | Path, descartar: bool = False, confirmar_sin_texto: 
             # Ya pasaron las comprobaciones previas a la IA: un fallo de ellas no destruye el trabajo.
             respaldo = _descartar_trabajo(caso_dir)
             _generar_previos(caso_dir, ing, cfg, efectivo)
-        ing = ing.model_copy(update={"metadatos": expediente.metadatos_con_partes(ing.metadatos, guardado)})
+        md = expediente.metadatos_con_partes(ing.metadatos, guardado)
+        ing = ing.model_copy(update={"metadatos": md, "alertas": _alertas_de_partes(ing, guardado, md)})
         with _grafo(caso_dir, cfg, cliente) as (g, hilo):
             g.invoke(graph.estado_inicial(caso_dir, cfg, ing), hilo, durability="sync")
             respuesta = _leer_estado(g, hilo, cfg, caso_dir, regenerar_previo=True)

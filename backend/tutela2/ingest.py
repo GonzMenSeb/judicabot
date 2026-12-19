@@ -988,7 +988,7 @@ def _partes_tabla(texto: str, avisos: list[str] | None = None) -> tuple[list[str
             if re.search(r" {2,}", cabecera.group()):
                 columnas = tuple(cabecera.start() + m.start() for m in re.finditer(r"\S+", cabecera.group()))
             continue
-        if _FIN_PARTES.match(linea):
+        if (en_tabla or fila) and _FIN_PARTES.match(linea):
             cerrar()
             break
         nuevo_id = bool(en_tabla and (_TIPO_ID.match(linea.strip()) or _ID.match(linea.strip())))
