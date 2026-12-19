@@ -2843,6 +2843,7 @@
                 "type": "null"
               }
             ],
+            "description": "Para decidir o pedir correcciones. Envíe previo_sha256 del borrador revisado y, al decidir desde /estado, punto_decision de ese mismo payload. Si no coinciden se devuelve 409. Los clientes anteriores pueden omitir ambos (sin comprobación de versión).",
             "title": "Decision"
           },
           "descartar": {
@@ -4291,6 +4292,7 @@
     },
     "/api/casos/{caso_id}/estado": {
       "get": {
+        "description": "Cuando el caso espera una decisión, payload incluye previo_sha256 del DOCX (null si falta) y punto_decision del estado presentado. Devuélvalos dentro de decision al enviar desde esa vista.",
         "operationId": "estado_caso_api_casos__caso_id__estado_get",
         "parameters": [
           {
@@ -4620,7 +4622,7 @@
             "description": "Successful Response"
           },
           "409": {
-            "description": "Ya hay una ejecución en curso, o el caso ya tiene trabajo y falta `descartar`."
+            "description": "El borrador cambió (codigo: borrador_cambiado), hay una ejecución en curso, hay revisiones pendientes, o el caso ya tiene trabajo y falta `descartar`."
           },
           "422": {
             "content": {

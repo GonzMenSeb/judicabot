@@ -263,6 +263,8 @@ def _leer_estado(g: Any, hilo: dict, cfg: Config, caso_dir: Path, regenerar_prev
     valores = dict(snap.values)
     if estado == "esperando_decision" and regenerar_previo:
         _sincronizar(caso_dir, cfg, valores, regenerar=True)
+    if estado == "esperando_decision":
+        payload = {**payload, "previo_sha256": _huella_previo(caso_dir), "punto_decision": correcciones.punto(snap)}
     tope = _mensaje_tope(snap, cfg, caso_dir) if estado == "error" else None
     respuesta = _respuesta(
         estado, caso_dir, ok=estado != "error", payload=payload, resumen=_resumen(valores), error=tope or error
@@ -611,6 +613,36 @@ def _decision_valida(decision: dict) -> bool:
         return False
 
 
+BORRADOR_CAMBIADO = (
+    "El borrador cambió desde que abrió esta pantalla o ya no está disponible. "
+    "Revise el borrador actual antes de volver a enviar."
+)
+
+
+def _huella_previo(caso_dir: Path) -> str | None:
+    return correcciones.huella(salidas.trabajo(caso_dir) / "previo.docx")
+
+
+def _exige_version(decision: dict) -> bool:
+    return decision.get("previo_sha256", "") != "" or "punto_decision" in decision
+
+
+def _version_coincide(decision: dict, snap: Any, huella: str | None) -> bool:
+    return bool(huella and decision.get("previo_sha256") == huella) and (
+        "punto_decision" not in decision or decision["punto_decision"] == correcciones.punto(snap)
+    )
+
+
+def previo_vigente(caso_dir: Path, decision: dict) -> bool:
+    if not _exige_version(decision):
+        return True
+    if not (caso_dir / "hilo.sqlite").is_file():
+        return False
+    with _grafo_de_lectura(caso_dir) as (g, hilo):
+        snap = g.get_state(hilo)
+        return _clasificar(snap)[0] == "esperando_decision" and _version_coincide(decision, snap, _huella_previo(caso_dir))
+
+
 @resumen_caso.tras_transicion
 def decidir(caso_dir: str | Path, decision: dict) -> dict:
     caso_dir = Path(caso_dir).resolve()
@@ -621,25 +653,38 @@ def decidir(caso_dir: str | Path, decision: dict) -> dict:
                 actual["estado"], caso_dir, ok=False, error="No hay una decisión pendiente: el caso no se ha iniciado."
             )
         cfg = cfgmod.cargar(caso_dir)
-        with _grafo(caso_dir, cfg, llm.cliente_para(cfg)) as (g, hilo):
+        with _grafo(caso_dir, cfg) as (g, hilo):
             antes = g.get_state(hilo)
-            actual, _, _ = _clasificar(antes)
-            if actual != "esperando_decision":
-                mensaje = f"No hay una decisión pendiente (estado: {actual})."
-                if actual == "error":
-                    mensaje += " Reanude la ejecución desde Proceso (o con `tutela2 continuar`), sin volver a enviar la decisión."
-                return _respuesta(actual, caso_dir, ok=False, error=mensaje)
-            if not isinstance(decision, dict) or not decision:
-                return _respuesta(actual, caso_dir, ok=False, error="Falta la decisión: debe ser un objeto con sus campos.")
-            valores = dict(antes.values)
-            capa, _ = _sincronizar(caso_dir, cfg, valores)
-            if capa["conflictos"]:
-                return _respuesta(
-                    actual,
-                    caso_dir,
-                    ok=False,
-                    error="Hay conflictos de edición sin resolver en el borrador: resuélvalos antes de continuar.",
-                )
+        actual, _, _ = _clasificar(antes)
+        if actual != "esperando_decision":
+            mensaje = f"No hay una decisión pendiente (estado: {actual})."
+            if actual == "error":
+                mensaje += " Reanude la ejecución desde Proceso (o con `tutela2 continuar`), sin volver a enviar la decisión."
+            return _respuesta(actual, caso_dir, ok=False, error=mensaje)
+        if not isinstance(decision, dict) or not decision:
+            return _respuesta(actual, caso_dir, ok=False, error="Falta la decisión: debe ser un objeto con sus campos.")
+        version_solicitada = _exige_version(decision)
+        huella_previo = _huella_previo(caso_dir)
+        if version_solicitada and not _version_coincide(decision, antes, huella_previo):
+            return _respuesta(actual, caso_dir, ok=False, error=BORRADOR_CAMBIADO)
+        valores = dict(antes.values)
+        capa, sincronizado = _sincronizar(caso_dir, cfg, valores)
+        if sincronizado:
+            huella_previo = _huella_previo(caso_dir)
+            if version_solicitada and not _version_coincide(decision, antes, huella_previo):
+                return _respuesta(actual, caso_dir, ok=False, error=BORRADOR_CAMBIADO)
+        if capa["conflictos"]:
+            return _respuesta(
+                actual,
+                caso_dir,
+                ok=False,
+                error="Hay conflictos de edición sin resolver en el borrador: resuélvalos antes de continuar.",
+            )
+        with _grafo(caso_dir, cfg, llm.cliente_para(cfg)) as (g, hilo):
+            if version_solicitada and (
+                correcciones.punto(g.get_state(hilo)) != correcciones.punto(antes) or _huella_previo(caso_dir) != huella_previo
+            ):
+                return _respuesta(actual, caso_dir, ok=False, error=BORRADOR_CAMBIADO)
             decision = normalizar_decision(decision)
             if isinstance(decision, dict) and decision.get("accion") == "decidir":
                 try:
@@ -650,9 +695,9 @@ def decidir(caso_dir: str | Path, decision: dict) -> dict:
                     return _respuesta(actual, caso_dir, ok=False, error=str(e))
                 if pendientes:
                     return _respuesta(actual, caso_dir, ok=False, error=estado_apoderados.mensaje_bloqueo(pendientes))
+            decision.pop("punto_decision", None)
+            decision.pop("previo_verificado", None)
             enviada = json.dumps(decision, ensure_ascii=False, indent=2).encode("utf-8")
-            previo = salidas.trabajo(caso_dir) / "previo.docx"
-            huella_previo = correcciones.huella(previo)
             if not decision.get("previo_sha256") and huella_previo:
                 decision = {**decision, "previo_sha256": huella_previo}
             n_antes = len(antes.values.get("decisiones") or [])
@@ -672,6 +717,7 @@ def decidir(caso_dir: str | Path, decision: dict) -> dict:
                 }
             if valida:
                 almacenamiento.escribir_atomico(caso_dir / "decision.json", enviada)
+            decision["previo_verificado"] = version_solicitada
             g.invoke(
                 Command(update=actualizacion, resume=decision) if actualizacion else Command(resume=decision),
                 hilo,

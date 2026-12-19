@@ -452,13 +452,13 @@ export function idDeCampo(f: Formulario, campo: string): string | null {
   return simples[campo] ?? null;
 }
 
-export function sanear(crudo: unknown, payload: PayloadDecision | null): Formulario | null {
+export function sanear(crudo: unknown, payload: PayloadDecision | null, reiniciarReparos = false): Formulario | null {
   if (typeof crudo !== "object" || crudo === null) return null;
   const f = crudo as Formulario;
   const listas = [f.reparos, f.derechos, f.ordenes, f.libres, f.orden];
   if (!listas.every(Array.isArray) || typeof f.eje !== "string" || typeof f.siguienteId !== "number") return null;
   const reparos = (payload?.reparos ?? []).map(
-    (r) => f.reparos.find((x) => x.id === r.id) ?? { id: r.id, disposicion: "ACOGE" as const, nota: "" },
+    (r) => (!reiniciarReparos ? f.reparos.find((x) => x.id === r.id) : undefined) ?? { id: r.id, disposicion: "ACOGE" as const, nota: "" },
   );
   const causal = CAUSALES.some(([c]) => c === f.causal) ? f.causal : "";
   return { ...f, causal, reparos, ...reconciliarDerechos(f, payload) };

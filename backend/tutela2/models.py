@@ -629,6 +629,7 @@ class Decision(_SinControl):
     numerales: NumeralesEstandar = NumeralesEstandar()
     decidido_por: str = ""
     previo_sha256: str = ""
+    previo_verificado: bool | None = None
     numerales_libres: list[str] = []
     orden_numerales: list[str] = []
     generar_formato: bool = False
