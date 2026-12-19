@@ -11,12 +11,13 @@ from typing import Any
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import ValidationError
 
-from tutela2 import ingest, papelera, resumen_caso, termino, vigencia
+from tutela2 import agregar, descarte, ingest, papelera, resumen_caso, termino, vigencia
 from tutela2.esquemas import (
     CasoCreado,
     CasoEliminado,
     CasoResumen,
     CasoRestaurado,
+    InsumosAgregados,
     RepetidosRespuesta,
     SubidaPrevia,
     Termino,
@@ -196,13 +197,9 @@ def _nombre_del_caso(nombre: str | None, raiz_comun: str | None) -> str:
     return escrito or (raiz_comun or "caso")[:MAX_NOMBRE_CASO].strip() or "caso"
 
 
-@router.post(
-    "/api/casos",
-    response_model=CasoCreado,
-    responses={400: {"description": "La subida no se puede guardar (sin documentos legibles, nombre demasiado largo, más de 1000 archivos o rutas repetidas); `detail` dice qué hacer."}},
-)
-def crear_caso(nombre: str | None = Form(None), files: list[UploadFile] = File(...)) -> dict[str, Any]:
-    from tutela2 import formato_global, server
+def _archivos_de_la_subida(files: list[UploadFile]) -> tuple[list[tuple[UploadFile, tuple[str, ...]]], str | None]:
+    """Cada archivo con su ruta ya saneada y sin la carpeta raíz común, y el nombre de esa carpeta (o None); rechaza con 400 lo que no se leería."""
+    from tutela2 import server
 
     try:
         rutas = [server.sanear_ruta(f.filename) for f in files]
@@ -218,12 +215,24 @@ def crear_caso(nombre: str | None = Form(None), files: list[UploadFile] = File(.
         raise HTTPException(400, f"Hay archivos con la misma ruta: {', '.join(repetidas)}.")
     raiz_comun = originales[0][0] if len(rutas_finales[0]) != len(originales[0]) else None
     _validar_subida(rutas_finales)
+    return [(f, ruta) for (f, _), ruta in zip(pares, rutas_finales)], raiz_comun
+
+
+@router.post(
+    "/api/casos",
+    response_model=CasoCreado,
+    responses={400: {"description": "La subida no se puede guardar (sin documentos legibles, nombre demasiado largo, más de 1000 archivos o rutas repetidas); `detail` dice qué hacer."}},
+)
+def crear_caso(nombre: str | None = Form(None), files: list[UploadFile] = File(...)) -> dict[str, Any]:
+    from tutela2 import formato_global, server
+
+    pares, raiz_comun = _archivos_de_la_subida(files)
     nombre = _nombre_del_caso(nombre, raiz_comun)
 
     caso_id, caso_dir = server._crear_dir_caso(nombre)
     insumos = (caso_dir / "insumos").resolve()
     try:
-        for (f, _), ruta in zip(pares, rutas_finales):
+        for f, ruta in pares:
             destino = insumos.joinpath(*ruta)
             try:
                 if not destino.resolve().is_relative_to(insumos):
@@ -256,6 +265,68 @@ def crear_caso(nombre: str | None = Form(None), files: list[UploadFile] = File(.
         log.warning("No se pudo escribir el resumen inicial de %s", caso_id, exc_info=True)
     log.info("Caso %s creado con %d archivos", caso_id, len(pares))
     return {"id": caso_id, "n_insumos": len(pares)}
+
+
+def _comprobar_que_acepta_documentos(caso_id: str, caso_dir: Path) -> None:
+    """Solo se agregan documentos con el caso quieto y antes de redactar: lo redactado dependió de los documentos que había."""
+    from tutela2 import server
+
+    raiz = server.casos_dir()
+    if any(j["estado"] == "corriendo" and (j["caso"] == caso_id or (raiz / j["caso"]).resolve() == caso_dir) for j in server.JOBS.values()):
+        raise HTTPException(409, "Hay una ejecución en curso para este caso. Espere a que termine para agregar documentos.")
+    if not caso_dir.is_dir():
+        raise HTTPException(404, "Caso no encontrado.")
+    trabajo = descarte.trabajo_previo(caso_dir)
+    if trabajo:
+        raise HTTPException(
+            409,
+            f"La redacción de este caso ya inició (tiene {descarte.enumerar(trabajo)}) y ya no se pueden agregar documentos: lo redactado se basó en los que había. "
+            "Para incluirlos, suba el expediente completo como un caso nuevo; este se puede eliminar desde la lista de casos y queda 30 días en la papelera.",
+        )
+
+
+@router.post(
+    "/api/casos/{caso_id}/insumos",
+    response_model=InsumosAgregados,
+    responses={
+        400: {"description": "La subida no se puede guardar: nada legible, rutas inválidas o repetidas, o un archivo distinto en la misma ruta; `detail` dice qué hacer."},
+        404: {"description": "Caso no encontrado."},
+        409: {"description": "Hay una ejecución en curso o la redacción del caso ya inició."},
+    },
+)
+def agregar_insumos(caso_id: str, files: list[UploadFile] = File(...)) -> dict[str, Any]:
+    """Agrega archivos a ``insumos/`` de un caso que aún no inició la redacción. No reemplaza archivos, no lee ni llama a ningún modelo."""
+    from tutela2 import server
+
+    caso_dir = server._dir_caso(caso_id)
+    if (server.casos_dir() / caso_id).is_symlink():
+        raise HTTPException(404, "Caso no encontrado.")
+    pares, _ = _archivos_de_la_subida(files)
+    _comprobar_que_acepta_documentos(caso_id, caso_dir)
+    paso = agregar.preparar(server.casos_dir())
+    try:
+        subidas = agregar.guardar(paso, [(ruta, f.file) for f, ruta in pares])
+        with server._LOCK:
+            _comprobar_que_acepta_documentos(caso_id, caso_dir)
+            try:
+                resultado = agregar.confirmar(caso_dir, subidas)
+            except agregar.ConflictoInsumos as exc:
+                raise HTTPException(400, str(exc)) from exc
+    finally:
+        agregar.descartar(paso)
+    if resultado.agregados:
+        try:
+            resumen_caso.actualizar(caso_dir)
+        except Exception:
+            log.warning("No se pudo actualizar el resumen de %s", caso_id, exc_info=True)
+    log.info("Caso %s: %d archivos agregados, %d ya estaban", caso_id, len(resultado.agregados), len(resultado.repetidos))
+    return {
+        "id": caso_id,
+        "agregados": len(resultado.agregados),
+        "repetidos": len(resultado.repetidos),
+        "n_insumos": server._contar_insumos(caso_dir),
+        "sin_leer": len(agregar.pendientes(caso_dir)),
+    }
 
 
 def _caso_dir(caso_id: str) -> Path:

@@ -338,6 +338,23 @@
         "title": "Bloque",
         "type": "object"
       },
+      "Body_agregar_insumos_api_casos__caso_id__insumos_post": {
+        "properties": {
+          "files": {
+            "items": {
+              "contentMediaType": "application/octet-stream",
+              "type": "string"
+            },
+            "title": "Files",
+            "type": "array"
+          }
+        },
+        "required": [
+          "files"
+        ],
+        "title": "Body_agregar_insumos_api_casos__caso_id__insumos_post",
+        "type": "object"
+      },
       "Body_crear_caso_api_casos_post": {
         "properties": {
           "files": {
@@ -2313,6 +2330,44 @@
         "title": "IAOrigen",
         "type": "object"
       },
+      "InsumosAgregados": {
+        "description": "POST /api/casos/{id}/insumos: ``agregados`` se guardaron, ``repetidos`` ya estaban con el mismo contenido y no se guardaron otra vez,\n``n_insumos`` son los archivos del caso ahora y ``sin_leer`` los que la lectura guardada no incluye (0 si el caso aún no se leyó).\nAgregar no lee ni llama a ningún modelo: leer es otro paso.",
+        "properties": {
+          "agregados": {
+            "minimum": 0.0,
+            "title": "Agregados",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "n_insumos": {
+            "minimum": 0.0,
+            "title": "N Insumos",
+            "type": "integer"
+          },
+          "repetidos": {
+            "minimum": 0.0,
+            "title": "Repetidos",
+            "type": "integer"
+          },
+          "sin_leer": {
+            "minimum": 0.0,
+            "title": "Sin Leer",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "agregados",
+          "repetidos",
+          "n_insumos",
+          "sin_leer"
+        ],
+        "title": "InsumosAgregados",
+        "type": "object"
+      },
       "JevPreferencias": {
         "additionalProperties": false,
         "properties": {
@@ -2895,6 +2950,12 @@
           "forzar": {
             "default": false,
             "title": "Forzar",
+            "type": "boolean"
+          },
+          "solo_agregados": {
+            "default": false,
+            "description": "Con nuevo: tras agregar documentos a un caso ya leído, no vuelve a consultar a Jev por los archivos que ya tenían su opinión; solo por los agregados. Todos los archivos se leen de nuevo en el servidor (el OCR queda en caché).",
+            "title": "Solo Agregados",
             "type": "boolean"
           }
         },
@@ -4534,6 +4595,65 @@
         "tags": [
           "formato"
         ]
+      }
+    },
+    "/api/casos/{caso_id}/insumos": {
+      "post": {
+        "description": "Agrega archivos a ``insumos/`` de un caso que aún no inició la redacción. No reemplaza archivos, no lee ni llama a ningún modelo.",
+        "operationId": "agregar_insumos_api_casos__caso_id__insumos_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "caso_id",
+            "required": true,
+            "schema": {
+              "title": "Caso Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_agregar_insumos_api_casos__caso_id__insumos_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InsumosAgregados"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "La subida no se puede guardar: nada legible, rutas inválidas o repetidas, o un archivo distinto en la misma ruta; `detail` dice qué hacer."
+          },
+          "404": {
+            "description": "Caso no encontrado."
+          },
+          "409": {
+            "description": "Hay una ejecución en curso o la redacción del caso ya inició."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Agregar Insumos"
       }
     },
     "/api/casos/{caso_id}/resumen": {

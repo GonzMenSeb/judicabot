@@ -9,6 +9,8 @@ export interface PropsBarra {
   resumenCambios: string | null;
   autoIlegible: boolean;
   autoEditable: boolean;
+  /** Hay archivos agregados que la lectura no incluye: no se inicia hasta leerlos. */
+  sinLeer?: boolean;
   modelo: string | null;
   guardando: boolean;
   iniciando: boolean;
@@ -20,7 +22,7 @@ export interface PropsBarra {
 
 const destino = (caso: string, etapa: string) => `#/segunda/${encodeURIComponent(caso)}/${etapa}`;
 
-export function Barra({ caso, estado, enCurso, resumenCambios, autoIlegible, autoEditable, modelo, guardando, iniciando, onGuardar, onIniciar, aviso }: PropsBarra) {
+export function Barra({ caso, estado, enCurso, resumenCambios, autoIlegible, autoEditable, sinLeer, modelo, guardando, iniciando, onGuardar, onIniciar, aviso }: PropsBarra) {
   let texto: string;
   let accion;
   if (enCurso) {
@@ -32,6 +34,13 @@ export function Barra({ caso, estado, enCurso, resumenCambios, autoIlegible, aut
     );
   } else if (estado === "revision" || estado === "incompleto") {
     texto = `Redactar apertura y consideraciones${modelo ? ` con ${modelo}` : ""} tarda unos minutos y se detiene antes de la decisión.`;
+    const impedimento = autoIlegible
+      ? "Guarde primero los datos recuperados del auto"
+      : sinLeer
+        ? "Lea primero los archivos agregados"
+        : estado === "incompleto"
+          ? "Faltan piezas obligatorias"
+          : undefined;
     accion = (
       <>
         {(resumenCambios || (autoIlegible && autoEditable)) && (
@@ -44,8 +53,8 @@ export function Barra({ caso, estado, enCurso, resumenCambios, autoIlegible, aut
           grande
           onClick={onIniciar}
           cargando={iniciando}
-          disabled={autoIlegible || estado === "incompleto" || guardando}
-          title={autoIlegible ? "Guarde primero los datos recuperados del auto" : estado === "incompleto" ? "Faltan piezas obligatorias" : undefined}
+          disabled={autoIlegible || estado === "incompleto" || guardando || sinLeer}
+          title={impedimento}
         >
           Iniciar redacción
         </Boton>

@@ -292,7 +292,7 @@ export function NuevoCaso() {
               >
                 Ya hay un caso con {MOTIVO_REPETIDO[repetidos[0]?.motivo ?? "archivos"]}:{" "}
                 {repetidos.map((r) => `«${r.nombre}»${r.motivo === repetidos[0]?.motivo ? "" : ` (${MOTIVO_REPETIDO[r.motivo]})`}`).join(", ")}. Si es el mismo
-                expediente, ábralo en lugar de crear otro: las correcciones y los borradores no se trasladan entre copias.
+                expediente, ábralo en lugar de crear otro: las correcciones y los borradores no se trasladan entre copias. Si solo quiere completarlo, ábralo y use «Agregar documentos».
               </Aviso>
             )}
             {error && <Aviso tipo="error">{error}</Aviso>}

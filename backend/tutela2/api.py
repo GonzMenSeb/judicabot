@@ -19,6 +19,7 @@ from pydantic import ValidationError
 from tutela2 import config as cfgmod
 from tutela2 import ediciones as ed
 from tutela2 import (
+    agregar,
     almacenamiento,
     citas,
     contexto_documentos,
@@ -117,6 +118,7 @@ def _resumen_ingesta(caso_dir: Path, ing: Ingesta) -> dict:
         "alertas_servidor": ing.alertas_servidor,
         "docs_ajenos": ing.docs_ajenos,
         "docs_revisar": [i for i in ing.docs_revisar if i not in ruidosos],
+        "sin_leer": agregar.pendientes(caso_dir),
         "metadatos": md.model_dump(mode="json"),
         "auto": auto,
         "auto_ilegible": auto_ilegible,
@@ -426,7 +428,8 @@ def _descartar_trabajo(caso_dir: Path) -> str | None:
 
 
 @resumen_caso.tras_transicion
-def nuevo(caso_dir: str | Path, descartar: bool = False) -> dict:
+def nuevo(caso_dir: str | Path, descartar: bool = False, solo_agregados: bool = False) -> dict:
+    """Lee el expediente. Con ``solo_agregados`` no se vuelve a consultar a Jev por los archivos que ya tenían su opinión."""
     caso_dir = Path(caso_dir).resolve()
     try:
         trabajo = descarte.trabajo_previo(caso_dir)
@@ -442,7 +445,7 @@ def nuevo(caso_dir: str | Path, descartar: bool = False) -> dict:
             previa, roles_perdidos = None, True
         if previa is not None:
             roles_usuario = {d.sha256: d.rol for d in previa.documentos if d.rol_origen == "usuario"}
-        ing = ingest.ingerir(caso_dir, cfg)
+        ing = ingest.ingerir(caso_dir, cfg, previa=previa) if solo_agregados and previa is not None else ingest.ingerir(caso_dir, cfg)
         if roles_perdidos:
             ing = ing.model_copy(update={"alertas": [ROLES_NO_CONSERVADOS, *ing.alertas]})
         if previa is not None and previa.llamadas_jev:
@@ -457,10 +460,12 @@ def nuevo(caso_dir: str | Path, descartar: bool = False) -> dict:
             if trabajo:
                 return _respuesta("error", caso_dir, ok=False, error=str(e))
             almacenamiento.escribir_atomico(caso_dir / "caso.json", ing.model_dump_json(indent=2))
+            agregar.limpiar(caso_dir)
             return _respuesta_revision(caso_dir, ing, cfg)
         # La ingesta ya salió bien: solo ahora se descarta, así que una ingesta fallida no destruye el trabajo.
         respaldo = _descartar_trabajo(caso_dir)
         almacenamiento.escribir_atomico(caso_dir / "caso.json", ing.model_dump_json(indent=2))
+        agregar.limpiar(caso_dir)
         _generar_previos(caso_dir, ing, cfg, efectivo)
         respuesta = _respuesta_revision(caso_dir, ing, cfg)
         if respaldo:
@@ -563,6 +568,8 @@ def iniciar(caso_dir: str | Path, descartar: bool = False, confirmar_sin_texto: 
                 resumen=_resumen_ingesta(caso_dir, ing),
                 error=f"Faltan documentos obligatorios: {', '.join(ing.faltantes)}.",
             )
+        if sin_leer := agregar.aviso(agregar.pendientes(caso_dir)):
+            return _respuesta("revision", caso_dir, ok=False, resumen=_resumen_ingesta(caso_dir, ing), error=sin_leer)
         if perdido and not descartar:
             return _rechazo_descarte(caso_dir, perdido, "iniciar")
         try:

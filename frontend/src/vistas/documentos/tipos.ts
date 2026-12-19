@@ -71,6 +71,8 @@ export interface ResumenIngesta {
   avisos_contexto?: string[];
   docs_ajenos: string[];
   docs_revisar: string[];
+  /** Archivos agregados al caso (rutas relativas a la carpeta de documentos) que esta lectura no incluye. */
+  sin_leer?: string[];
   auto: DatosAuto;
   auto_ilegible?: boolean;
 }
