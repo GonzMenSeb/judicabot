@@ -228,7 +228,7 @@ def leer_formato() -> tuple[Despacho, str] | None:
     if not ruta.is_file():
         return None
     try:
-        datos = json.loads(ruta.read_text(encoding="utf-8"))
+        datos = json.loads(ruta.read_text(encoding="utf-8-sig"))
         despacho = Despacho.model_validate(datos["valores"])
         plantilla = datos["plantilla_gen"]
         if plantilla not in ("A", "B"):

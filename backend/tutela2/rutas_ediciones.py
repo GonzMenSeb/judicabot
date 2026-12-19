@@ -6,7 +6,7 @@ from typing import Any, Callable
 
 from fastapi import APIRouter, HTTPException
 
-from tutela2 import ediciones
+from tutela2 import almacenamiento, ediciones
 from tutela2.esquemas import EdicionCuerpo, EdicionesRespuesta, ResolverCuerpo
 
 log = logging.getLogger("tutela2.rutas_ediciones")
@@ -53,7 +53,8 @@ def _correr(caso_id: str, fn: Callable[[Any], dict[str, Any]], fallo: str) -> di
             raise HTTPException(exc.estado, exc.mensaje) from exc
         except Exception as exc:
             log.exception("%s de %s", fallo, caso_id)
-            raise HTTPException(500, f"{fallo}: {exc}") from exc
+            codigo, mensaje = almacenamiento.respuesta_http(exc, server.casos_dir() / caso_id, fallo)
+            raise HTTPException(codigo, mensaje) from exc
 
 
 @router.get("/api/casos/{caso_id}/ediciones", response_model=EdicionesRespuesta, responses={404: _RESPUESTAS[404]})
@@ -68,7 +69,8 @@ def leer_ediciones(caso_id: str) -> dict[str, Any]:
             return dict(server._api().ediciones(caso_dir))
         except Exception as exc:
             log.exception("No se pudieron leer las ediciones de %s", caso_id)
-            raise HTTPException(500, f"No se pudieron leer las ediciones: {exc}") from exc
+            codigo, mensaje = almacenamiento.respuesta_http(exc, caso_dir, "No se pudieron leer las ediciones")
+            raise HTTPException(codigo, mensaje) from exc
 
 
 @router.put("/api/casos/{caso_id}/ediciones/{pieza}", response_model=EdicionesRespuesta, responses=_RESPUESTAS)

@@ -11,6 +11,12 @@ SIN_PERMISO = frozenset({errno.EACCES, errno.EPERM})
 SIN_ESPACIO = frozenset({errno.ENOSPC, errno.EDQUOT, errno.EFBIG})
 
 
+HILO_DANADO = (
+    "El historial de redacción de este caso (hilo.sqlite) está dañado y no se puede leer. Para recuperar el caso hay "
+    "que volver a procesar los documentos, lo que descarta el borrador, la decisión y el fallo generados."
+)
+
+
 class ErrorAlmacenamiento(OSError):
     """Una carpeta del servidor (casos o caché) no se puede usar; el mensaje ya está en español y dice qué revisar."""
 
@@ -56,20 +62,22 @@ def describir(e: BaseException, ruta: str | Path | None = None) -> str | None:
             return f"Error de lectura o escritura en el disco al usar el historial del caso{donde}. Revise el estado del disco y su espacio libre."
         if "readonly database" in mensaje:
             return f"El servidor no puede escribir el historial del caso{donde} ({usuario()}). Revise los permisos de la carpeta."
+        if "unable to open database file" in mensaje:
+            return f"El servidor no puede abrir el historial del caso{donde} ({usuario()}). Revise los permisos de la carpeta y del archivo hilo.sqlite."
         return None
     if not _es_del_disco(e):
         return None
-    donde = e.filename or ruta or "el disco"
+    donde = e.filename or ruta
     if e.errno in SIN_PERMISO:
-        return f"El servidor no tiene permiso de acceso a {donde} ({usuario()}). Revise los permisos de la carpeta o del volumen."
+        return f"El servidor no tiene permiso de acceso a {donde or 'el disco'} ({usuario()}). Revise los permisos de la carpeta o del volumen."
     if e.errno == errno.EROFS:
-        return f"{donde} está en un disco de solo lectura. Monte el volumen con permiso de escritura."
+        return (f"{donde} está en un disco de solo lectura" if donde else "El disco es de solo lectura") + ". Monte el volumen con permiso de escritura."
     if e.errno == errno.ENOSPC:
-        return f"No hay espacio libre en el disco para escribir en {donde}. Libere espacio e intente de nuevo."
+        return f"No hay espacio libre en el disco{f' para escribir en {donde}' if donde else ''}. Libere espacio e intente de nuevo."
     if e.errno == errno.EDQUOT:
-        return f"Se agotó la cuota de disco al escribir en {donde}. Libere espacio e intente de nuevo."
+        return f"Se agotó la cuota de disco{f' al escribir en {donde}' if donde else ''}. Libere espacio e intente de nuevo."
     if e.errno == errno.EFBIG:
-        return f"El archivo que se escribía en {donde} excede el tamaño máximo que permite el sistema."
+        return f"El archivo que se escribía{f' en {donde}' if donde else ''} excede el tamaño máximo que permite el sistema."
     return None
 
 
@@ -77,9 +85,29 @@ def codigo_http(e: BaseException) -> int | None:
     """503 si el servidor no puede escribir por permisos o configuración; 507 si no hay espacio; ``None`` si no aplica."""
     if isinstance(e, ErrorAlmacenamiento):
         return 503
+    if isinstance(e, sqlite3.OperationalError) and describir(e) is not None:
+        return 507 if "database or disk is full" in str(e).lower() else 503
     if _es_del_disco(e):
         return 507 if e.errno in SIN_ESPACIO else 503
     return None
+
+
+def hilo_ilegible(e: BaseException) -> bool:
+    """Archivo que no es una base o está corrupta; «database is locked» y «no such table» son transitorios o de esquema."""
+    return isinstance(e, sqlite3.DatabaseError) and not isinstance(e, sqlite3.OperationalError)
+
+
+def traducir(e: BaseException, ruta: str | Path | None = None) -> tuple[int, str] | None:
+    """Código HTTP y texto en español de un fallo del disco o del historial que quien administra puede corregir; ``None`` si es otra cosa."""
+    if hilo_ilegible(e):
+        return 409, HILO_DANADO
+    texto = describir(e, ruta)
+    return None if texto is None else (codigo_http(e) or 503, texto)
+
+
+def respuesta_http(e: BaseException, ruta: str | Path | None, fallo: str) -> tuple[int, str]:
+    """``traducir`` y, si no es del disco, un 500 con ``fallo`` en español y sin el texto crudo de la excepción (ese va al registro)."""
+    return traducir(e, ruta) or (500, f"{fallo}. Intente de nuevo; si persiste, avise a quien administra la herramienta.")
 
 
 def escribir_atomico(ruta: Path, datos: str | bytes) -> None:

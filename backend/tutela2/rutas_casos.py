@@ -11,7 +11,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import ValidationError
 
-from tutela2 import agregar, descarte, ingest, papelera, resumen_caso, termino, vigencia
+from tutela2 import agregar, almacenamiento, descarte, ingest, papelera, resumen_caso, termino, vigencia
 from tutela2.esquemas import (
     CasoCreado,
     CasoEliminado,
@@ -350,7 +350,8 @@ def fijar_termino(cuerpo: Termino, caso_dir: Path = Depends(_caso_dir)) -> dict[
         termino.guardar_termino(caso_dir, cuerpo)
     except OSError as exc:
         log.exception("No se pudo guardar el término de %s", caso_dir.name)
-        raise HTTPException(500, f"No se pudo guardar el término: {exc}") from exc
+        codigo, mensaje = almacenamiento.respuesta_http(exc, caso_dir, "No se pudo guardar el término")
+        raise HTTPException(codigo, mensaje) from exc
     try:
         resumen_caso.actualizar(caso_dir)
     except Exception:
