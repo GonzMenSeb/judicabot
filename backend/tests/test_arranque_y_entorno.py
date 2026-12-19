@@ -93,6 +93,7 @@ def _subida(nombre: str = "expediente") -> dict:
 @pytest.fixture
 def arranque(monkeypatch, casos):
     llamadas: list[dict] = []
+    monkeypatch.delenv("FORWARDED_ALLOW_IPS", raising=False)
     monkeypatch.setattr(server.uvicorn, "run", lambda app, **kwargs: llamadas.append(kwargs))
     return llamadas
 
@@ -113,7 +114,7 @@ def test_el_puerto_vacio_o_ausente_usa_el_de_siempre(monkeypatch, arranque, valo
     if valor is not None:
         monkeypatch.setenv("PORT", valor)
     server.main()
-    assert arranque == [{"host": "127.0.0.1", "port": esperado}]
+    assert arranque == [{"host": "127.0.0.1", "port": esperado, "proxy_headers": False, "forwarded_allow_ips": []}]
 
 
 def test_un_host_vacio_cuenta_como_no_definido_y_no_abre_todas_las_interfaces(monkeypatch, arranque):
