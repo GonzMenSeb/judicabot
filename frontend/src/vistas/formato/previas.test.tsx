@@ -59,3 +59,26 @@ describe("vistas previas frente al catálogo", () => {
     expect(container.querySelector('[data-c="firma_correo"]')?.innerHTML).toBe("Línea uno<br>Línea dos");
   });
 });
+
+describe("logo de la Rama Judicial en la vista previa del fallo", () => {
+  const logos = (id: string, plantilla: Plantilla) => {
+    const { container } = render(
+      <ProveedorPrevia value={{ valores: VALORES_MOCK, plantilla, foco: null, campos: CAMPOS_MOCK }}>
+        <PreviaDocumento id={id} />
+      </ProveedorPrevia>,
+    );
+    return container.querySelectorAll(".fmt-logo").length;
+  };
+
+  it("el fallo con la plantilla A no lo muestra, porque el fallo A generado no lo lleva; con la B sí", () => {
+    expect(logos("fallo", "A")).toBe(0);
+    expect(logos("fallo", "B")).toBe(1);
+  });
+
+  it("el auto y el oficio lo llevan con cualquier plantilla, como los documentos generados", () => {
+    for (const plantilla of ["A", "B"] as const) {
+      expect(logos("auto", plantilla)).toBe(1);
+      expect(logos("oficio", plantilla)).toBe(1);
+    }
+  });
+});

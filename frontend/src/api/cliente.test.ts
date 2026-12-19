@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { api, ErrorApi, esCasoNoEncontrado, MENSAJE_RED } from "./cliente";
+import { api, descargarArchivo, ErrorApi, esCasoNoEncontrado, MENSAJE_RED, MENSAJE_RESPUESTA, MENSAJE_SESION, mensajeServidor } from "./cliente";
 import { esDetalleDescarte } from "./contrato";
 
 afterEach(() => {
@@ -86,4 +86,104 @@ describe("esDetalleDescarte", () => {
       expect(esDetalleDescarte(valor)).toBe(false);
     },
   );
+});
+
+describe("peticion: mensajes que dicen qué hacer", () => {
+  it.each([500, 502, 503, 504])("un %i sin cuerpo JSON explica el problema y qué hacer, sin «Error»", async (estado) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("Internal Server Error", { status: estado })));
+    const error = await api.put("/api/formato", {}).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ErrorApi);
+    expect(error).toMatchObject({ estado, detalle: null, message: mensajeServidor(estado) });
+    expect((error as ErrorApi).message).toMatch(/avise a quien administra/);
+    expect((error as ErrorApi).message).not.toMatch(/^Error/);
+  });
+
+  it("un 5xx con un detail de texto conserva el texto del servidor", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(respuesta({ detail: "El servidor no tiene permiso de acceso a la carpeta." }, 503)));
+    const error = await api.put("/api/formato", {}).catch((e: unknown) => e);
+    expect(error).toMatchObject({ estado: 503, message: "El servidor no tiene permiso de acceso a la carpeta." });
+  });
+
+  it("un 5xx con un detail que no es texto usa el mensaje del servidor", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(respuesta({ detail: [{ msg: "x" }] }, 500)));
+    expect(await api.get("/api/x").catch((e: unknown) => e)).toMatchObject({ estado: 500, message: mensajeServidor(500) });
+  });
+
+  it("un 401 dice que la sesión venció y qué hacer, aunque el servidor diga «No autenticado»", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(respuesta({ detail: "No autenticado" }, 401)));
+    const error = await api.get("/api/casos").catch((e: unknown) => e);
+    expect(error).toMatchObject({ estado: 401, message: MENSAJE_SESION });
+    expect(MENSAJE_SESION).toMatch(/Recargue la página/);
+  });
+
+  it("un 4xx sin detalle sigue siendo «Error N»", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("", { status: 418 })));
+    expect(await api.get("/api/x").catch((e: unknown) => e)).toMatchObject({ estado: 418, message: "Error 418" });
+  });
+
+  it("una respuesta correcta que no es JSON (un portal o un proxy) no filtra el texto técnico del navegador", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("<html>proxy</html>", { status: 200, headers: { "Content-Type": "text/html" } })));
+    const error = await api.get("/api/formato").catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ErrorApi);
+    expect(error).toMatchObject({ estado: 200, detalle: null, message: MENSAJE_RESPUESTA });
+    expect((error as ErrorApi).message).not.toMatch(/JSON|token|<html/i);
+  });
+
+  it("un 204 sigue devolviendo undefined", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 204 })));
+    await expect(api.delete("/api/casos/x")).resolves.toBeUndefined();
+  });
+});
+
+describe("descargarArchivo", () => {
+  const preparar = () => {
+    const crear = vi.fn(() => "blob:archivo");
+    const revocar = vi.fn();
+    Object.assign(URL, { createObjectURL: crear, revokeObjectURL: revocar });
+    const clic = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+    return { crear, revocar, clic };
+  };
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    Reflect.deleteProperty(URL, "createObjectURL");
+    Reflect.deleteProperty(URL, "revokeObjectURL");
+  });
+
+  it("baja el archivo y lo entrega con su nombre", async () => {
+    const { crear, clic } = preparar();
+    const fetchSimulado = vi.fn().mockResolvedValue(new Response("PK", { status: 200 }));
+    vi.stubGlobal("fetch", fetchSimulado);
+    let enlace: HTMLAnchorElement | undefined;
+    clic.mockImplementation(function (this: HTMLAnchorElement) {
+      enlace = this;
+    });
+    await descargarArchivo("/api/casos/c/salidas/a.docx", "a.docx");
+    expect(fetchSimulado).toHaveBeenCalledWith("/api/casos/c/salidas/a.docx", {});
+    expect(crear).toHaveBeenCalledOnce();
+    expect(enlace?.download).toBe("a.docx");
+    expect(enlace?.getAttribute("href")).toBe("blob:archivo");
+    expect(document.querySelector("a[download]")).toBeNull();
+  });
+
+  it.each([
+    [401, { detail: "No autenticado" }, MENSAJE_SESION],
+    [404, { detail: "Archivo no encontrado." }, "Archivo no encontrado."],
+    [404, { detail: "Este caso aún no tiene archivos generados para descargar." }, "Este caso aún no tiene archivos generados para descargar."],
+  ])("un %i no descarga nada y lanza el mensaje del servidor", async (estado, cuerpo, mensaje) => {
+    const { crear, clic } = preparar();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(respuesta(cuerpo, estado)));
+    const error = await descargarArchivo("/api/x", "x.docx").catch((e: unknown) => e);
+    expect(error).toMatchObject({ estado, message: mensaje });
+    expect(crear).not.toHaveBeenCalled();
+    expect(clic).not.toHaveBeenCalled();
+  });
+
+  it("un 5xx sin cuerpo y un corte de red también llegan como errores en español", async () => {
+    preparar();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("boom", { status: 502 })));
+    expect(await descargarArchivo("/api/x", "x").catch((e: unknown) => e)).toMatchObject({ estado: 502, message: mensajeServidor(502) });
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+    expect(await descargarArchivo("/api/x", "x").catch((e: unknown) => e)).toMatchObject({ estado: 0, message: MENSAJE_RED });
+  });
 });

@@ -20,14 +20,34 @@ export interface Opciones {
 export const esAbortado = (error: unknown): boolean => error instanceof DOMException && error.name === "AbortError";
 
 export const MENSAJE_RED = "No se pudo conectar con el servidor. Revise su conexión e intente de nuevo.";
+export const MENSAJE_SESION = "Su sesión venció o fue revocada. Recargue la página para volver a entrar con la contraseña.";
+export const MENSAJE_RESPUESTA = "El servidor respondió algo que la aplicación no entiende. Intente de nuevo; si persiste, avise a quien administra la herramienta.";
+export const mensajeServidor = (estado: number) =>
+  `El servidor tuvo un problema (código ${estado}). Intente de nuevo en un momento; si persiste, avise a quien administra la herramienta.`;
 
 export const esCasoNoEncontrado = (error: unknown): boolean =>
   error instanceof ErrorApi && error.estado === 404 && typeof error.detalle === "string" && /^Caso no encontrado/i.test(error.detalle);
 
 function mensajeDe(detalle: unknown, estado: number): string {
-  if (typeof detalle === "string") return detalle;
+  if (estado === 401) return MENSAJE_SESION;
+  if (typeof detalle === "string" && detalle.trim() !== "") return detalle;
   if (typeof detalle === "object" && detalle !== null && "mensaje" in detalle && typeof detalle.mensaje === "string" && detalle.mensaje.trim() !== "") return detalle.mensaje;
-  return `Error ${estado}`;
+  return estado >= 500 ? mensajeServidor(estado) : `Error ${estado}`;
+}
+
+async function errorDeRespuesta(respuesta: Response): Promise<ErrorApi> {
+  const cuerpo: unknown = await respuesta.json().catch(() => null);
+  const detalle = typeof cuerpo === "object" && cuerpo !== null && "detail" in cuerpo ? cuerpo.detail : null;
+  return new ErrorApi(respuesta.status, detalle, mensajeDe(detalle, respuesta.status));
+}
+
+async function pedir(ruta: string, init: RequestInit): Promise<Response> {
+  try {
+    return await fetch(ruta, init);
+  } catch (error) {
+    if (!esAbortado(error) && error instanceof TypeError) throw new ErrorApi(0, null, MENSAJE_RED);
+    throw error;
+  }
 }
 
 export async function peticion<T>(metodo: Metodo, ruta: string, opciones: Opciones = {}): Promise<T> {
@@ -47,20 +67,29 @@ export async function peticion<T>(metodo: Metodo, ruta: string, opciones: Opcion
     init.body = JSON.stringify(opciones.cuerpo);
   }
 
-  let respuesta: Response;
-  try {
-    respuesta = await fetch(ruta, init);
-  } catch (error) {
-    if (!esAbortado(error) && error instanceof TypeError) throw new ErrorApi(0, null, MENSAJE_RED);
-    throw error;
-  }
-  if (!respuesta.ok) {
-    const cuerpo: unknown = await respuesta.json().catch(() => null);
-    const detalle = typeof cuerpo === "object" && cuerpo !== null && "detail" in cuerpo ? cuerpo.detail : null;
-    throw new ErrorApi(respuesta.status, detalle, mensajeDe(detalle, respuesta.status));
-  }
+  const respuesta = await pedir(ruta, init);
+  if (!respuesta.ok) throw await errorDeRespuesta(respuesta);
   if (respuesta.status === 204) return undefined as T;
-  return (await respuesta.json()) as T;
+  try {
+    return (await respuesta.json()) as T;
+  } catch (error) {
+    if (esAbortado(error)) throw error;
+    throw new ErrorApi(respuesta.status, null, MENSAJE_RESPUESTA);
+  }
+}
+
+/** Baja un archivo con `fetch` para que un error del servidor llegue a la página en vez de cancelar la descarga sin avisar. */
+export async function descargarArchivo(ruta: string, nombre: string): Promise<void> {
+  const respuesta = await pedir(ruta, {});
+  if (!respuesta.ok) throw await errorDeRespuesta(respuesta);
+  const url = URL.createObjectURL(await respuesta.blob());
+  const enlace = document.createElement("a");
+  enlace.href = url;
+  enlace.download = nombre;
+  document.body.append(enlace);
+  enlace.click();
+  enlace.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
 export const api = {

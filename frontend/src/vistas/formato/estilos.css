@@ -11,8 +11,12 @@
 [data-vista="formato"] .fmt-campo { display: grid; gap: 0.3rem; align-content: start; min-width: 0; padding: 0.6rem 0.7rem 0.7rem; margin: -0.6rem -0.7rem -0.7rem; border-radius: 8px; transition: background 0.12s; }
 [data-vista="formato"] .fmt-campo.ancho { grid-column: 1 / -1; }
 [data-vista="formato"] .fmt-campo:focus-within { background: #fff; box-shadow: 0 0 0 1px var(--linea); }
-[data-vista="formato"] .fmt-campo > label,
+[data-vista="formato"] .fmt-etq-fila { display: flex; align-items: baseline; gap: 0.25rem; }
+[data-vista="formato"] .fmt-etq-fila > label,
 [data-vista="formato"] .fmt-etiqueta { font-size: 0.88rem; font-weight: 500; }
+[data-vista="formato"] .fmt-obligatorio { color: var(--mal); font-weight: 600; }
+[data-vista="formato"] .fmt-cuenta { color: var(--suave); font-size: 0.8rem; }
+[data-vista="formato"] .fmt-cuenta[data-excede] { color: var(--mal); font-weight: 500; }
 [data-vista="formato"] .fmt-campo small { color: var(--suave); font-size: 0.83rem; }
 [data-vista="formato"] .fmt-campo textarea { min-height: 3.4rem; field-sizing: content; }
 [data-vista="formato"] .fmt-campo [aria-invalid="true"] { border-color: var(--mal); }
@@ -23,7 +27,8 @@
 [data-vista="formato"] .fmt-aparece button:hover { border-color: var(--acento); color: var(--acento); }
 
 [data-vista="formato"] .fmt-lista { display: grid; gap: 0.4rem; }
-[data-vista="formato"] .fmt-linea { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.4rem; align-items: center; }
+[data-vista="formato"] .fmt-linea { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.4rem; align-items: start; }
+[data-vista="formato"] .fmt-linea-caja { display: grid; gap: 0.2rem; min-width: 0; }
 [data-vista="formato"] .fmt-linea-acciones { display: flex; gap: 0.2rem; }
 [data-vista="formato"] .fmt-icono { display: grid; place-items: center; width: 2.1rem; height: 2.1rem; padding: 0; border: 1px solid var(--linea); border-radius: 6px; background: #fff; color: var(--suave); }
 [data-vista="formato"] .fmt-icono:hover:not(:disabled) { border-color: var(--acento); color: var(--acento); }

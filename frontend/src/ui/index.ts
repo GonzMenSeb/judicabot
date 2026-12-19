@@ -11,6 +11,8 @@ export { Desplegable } from "./Desplegable";
 export type { PropsDesplegable } from "./Desplegable";
 export { Cargando, CasoNoEncontrado, Vacio } from "./Estados";
 export type { PropsCargando, PropsCasoNoEncontrado, PropsVacio } from "./Estados";
+export { LimiteError } from "./LimiteError";
+export type { PropsLimiteError } from "./LimiteError";
 export { Hoja } from "./Hoja";
 export type { PropsHoja } from "./Hoja";
 export { Migas } from "./Migas";

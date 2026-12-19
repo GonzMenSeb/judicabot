@@ -4,6 +4,7 @@ import type { FormatoCuerpo, FormatoRespuesta } from "../../api/contrato";
 import { toasts } from "../../estado";
 import { coincidir, navegar, ruta } from "../../rutas";
 import Formato from "./index";
+import { mensajeServidor } from "../../api/cliente";
 import { CAMPOS_MOCK, DOCUMENTOS_MOCK, VALORES_MOCK } from "./mock";
 
 interface Llamada {
@@ -80,7 +81,7 @@ describe("Formato de documentos", () => {
     const lista = screen.getByRole("group", { name: "Líneas del juzgado en la firma de los correos" });
     expect(within(lista).getAllByRole("textbox")).toHaveLength(2);
     expect((screen.getByRole("radio", { name: /Generación B/ }) as HTMLInputElement).checked).toBe(true);
-    expect(screen.getByText(/Los cambios aplican solo a casos nuevos/)).toBeTruthy();
+    expect(screen.getByText(/Los casos nuevos usan el formato guardado automáticamente/)).toBeTruthy();
     expect(barra()).toBeNull();
     const pestanas = within(screen.getByRole("group", { name: "Documento de la vista previa" })).getAllByRole("button");
     expect(pestanas.map((b) => b.textContent)).toEqual(["Fallo", "Auto", "Oficio", "Correos", "Formato de calidad"]);
@@ -150,7 +151,9 @@ describe("Formato de documentos", () => {
     expect(put?.cuerpo?.plantilla_gen).toBe("A");
     expect(put?.cuerpo?.valores.ciudad).toBe("Bogotá");
     expect(Object.keys(put?.cuerpo?.valores ?? {}).sort()).toEqual(Object.keys(VALORES_MOCK).sort());
-    expect(toasts.value.map((t) => t.texto)).toContain("Formato guardado");
+    const toast = toasts.value.find((t) => t.texto.startsWith("Formato guardado"));
+    expect(toast?.texto).toMatch(/paso «Documentos», antes de «Iniciar redacción»/);
+    expect(toast?.tipo).toBe("ok");
     expect((screen.getByLabelText("Ciudad") as HTMLInputElement).value).toBe("Bogotá");
   });
 
@@ -168,7 +171,7 @@ describe("Formato de documentos", () => {
     await waitFor(() => expect(ciudad.getAttribute("aria-invalid")).toBe("true"));
     expect(screen.getByText("Debe ser texto.").id).toBe("f-ciudad-error");
     expect(ciudad.getAttribute("aria-describedby")).toContain("f-ciudad-error");
-    expect(screen.getByText("Tiene un valor no válido.")).toBeTruthy();
+    expect(screen.getByText("Línea 2: tiene un valor no válido.").id).toBe("f-pie_fallo-error-1");
     expect(screen.getByRole("alert").textContent).toContain("No es un JSON válido.");
     await waitFor(() => expect(document.activeElement).toBe(ciudad));
     expect(barra()).not.toBeNull();
@@ -326,5 +329,183 @@ describe("guardia de salida", () => {
     const despues = new Event("beforeunload", { cancelable: true });
     window.dispatchEvent(despues);
     expect(despues.defaultPrevented).toBe(false);
+  });
+});
+
+
+describe("campos obligatorios, líneas largas y avisos de guardado", () => {
+  const caja = (etiqueta: string) => screen.getByLabelText(etiqueta) as HTMLInputElement;
+  const lineasDe = (etiqueta: string) => within(screen.getByRole("group", { name: etiqueta })).getAllByRole("textbox") as HTMLInputElement[];
+
+  it("marca los datos obligatorios, no los opcionales, y lo explica", async () => {
+    await montar();
+    for (const etiqueta of ["Ciudad", "Nombre del juez", "Nombre del escribiente", "Nombre del despacho (encabezado del fallo)"]) {
+      expect(caja(etiqueta).getAttribute("aria-required")).toBe("true");
+    }
+    for (const etiqueta of ["Correo electrónico del despacho", "Pie de página del fallo (plantilla A)", "Teléfono en la firma de los correos"]) {
+      expect(caja(etiqueta).getAttribute("aria-required")).toBeNull();
+    }
+    expect(screen.getByLabelText("Ciudad").closest(".fmt-campo")?.querySelector(".fmt-obligatorio")?.textContent).toBe("*");
+    expect(screen.getByLabelText("Correo electrónico del despacho").closest(".fmt-campo")?.querySelector(".fmt-obligatorio")).toBeNull();
+    expect(screen.getByText(/son obligatorios: sin ellos los documentos saldrían con un hueco/)).toBeTruthy();
+  });
+
+  it("muestra el motivo de un dato obligatorio vacío que rechaza el servidor y enfoca ese campo", async () => {
+    simular((l) =>
+      l.metodo === "PUT"
+        ? json({ detail: { errores: [{ campo: "ciudad", mensaje: "no puede quedar vacío: sin este dato, los documentos donde aparece saldrían con un hueco." }] } }, 422)
+        : json(respuestaBase()),
+    );
+    await montar();
+    escribir("Ciudad", "   ");
+    fireEvent.click(screen.getByRole("button", { name: "Guardar formato" }));
+    expect(await screen.findByText(/^No puede quedar vacío: sin este dato/)).toBeTruthy();
+    await waitFor(() => expect(document.activeElement).toBe(caja("Ciudad")));
+    expect(screen.getByRole("alert").textContent).toContain("cada uno dice qué corregir");
+  });
+
+  it("marca solo la línea larga, dice cuál es y cuánto tiene, y la enfoca", async () => {
+    simular((l) =>
+      l.metodo === "PUT"
+        ? json({ detail: { errores: [{ campo: "pie_fallo.1", mensaje: "debe tener como máximo 200 caracteres; tiene 201." }, { campo: "pie_fallo.2", mensaje: "debe tener como máximo 200 caracteres; tiene 300." }] } }, 422)
+        : json(respuestaBase()),
+    );
+    await montar();
+    escribir("Nombre del juez", "Ana");
+    fireEvent.click(screen.getByRole("button", { name: "Guardar formato" }));
+    const mensaje = await screen.findByText("Línea 2: debe tener como máximo 200 caracteres; tiene 201.");
+    expect(screen.getAllByText(/debe tener como máximo 200 caracteres/)).toHaveLength(2);
+    const lineas = lineasDe("Pie de página del fallo (plantilla B)");
+    expect(lineas.map((i) => i.getAttribute("aria-invalid"))).toEqual([null, "true", "true"]);
+    expect(lineas[1]?.getAttribute("aria-describedby")).toBe(mensaje.id);
+    await waitFor(() => expect(document.activeElement).toBe(lineas[1]));
+    escribir(/línea 2 de 3/, "corta");
+    expect(screen.queryByText(/Línea 2: debe tener/)).toBeNull();
+    expect(lineasDe("Pie de página del fallo (plantilla B)").map((i) => i.getAttribute("aria-invalid"))).toEqual([null, null, "true"]);
+  });
+
+  it("detecta una línea larga antes de enviar: no hay petición, solo esa línea queda marcada y hay un contador", async () => {
+    await montar();
+    const lista = within(screen.getByRole("group", { name: "Pie de página del auto" }));
+    fireEvent.click(lista.getByRole("button", { name: "Agregar línea" }));
+    const [primera, segunda, vacia] = lineasDe("Pie de página del auto");
+    fireEvent.input(primera as HTMLElement, { target: { value: "x".repeat(250) } });
+    fireEvent.input(segunda as HTMLElement, { target: { value: "ok corta" } });
+    expect(vacia?.value).toBe("");
+    expect(screen.getByText("250 de 200 caracteres: acórtelo")).toBeTruthy();
+    expect(screen.queryByText(/\d+ de 200 caracteres/, { selector: "[id$=cuenta-1]" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Guardar formato" }));
+    expect(await screen.findByText("Línea 1: debe tener como máximo 200 caracteres; tiene 250.")).toBeTruthy();
+    expect(llamadas.some((l) => l.metodo === "PUT")).toBe(false);
+    expect(lineasDe("Pie de página del auto").map((i) => i.getAttribute("aria-invalid"))).toEqual(["true", null, null]);
+    await waitFor(() => expect(document.activeElement).toBe(lineasDe("Pie de página del auto")[0]));
+  });
+
+  it("detecta un texto largo en un campo de una línea sin enviar nada", async () => {
+    await montar();
+    escribir("Nombre del juez", "j".repeat(501));
+    expect(screen.getByText("501 de 500 caracteres: acórtelo")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Guardar formato" }));
+    expect(await screen.findByText("Debe tener como máximo 500 caracteres; tiene 501.")).toBeTruthy();
+    expect(llamadas.some((l) => l.metodo === "PUT")).toBe(false);
+  });
+
+  it("asigna el error al renglón correcto aunque haya una línea vacía antes", async () => {
+    simular((l) =>
+      l.metodo === "PUT" ? json({ detail: { errores: [{ campo: "pie_auto.0", mensaje: "es una prueba." }] } }, 422) : json(respuestaBase()),
+    );
+    await montar();
+    const lista = within(screen.getByRole("group", { name: "Pie de página del auto" }));
+    fireEvent.click(lista.getByRole("button", { name: "Agregar línea" }));
+    const cajas = lineasDe("Pie de página del auto");
+    fireEvent.input(cajas[0] as HTMLElement, { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Guardar formato" }));
+    expect(await screen.findByText("Línea 2: es una prueba.")).toBeTruthy();
+    expect(lineasDe("Pie de página del auto").map((i) => i.getAttribute("aria-invalid"))).toEqual([null, "true", null]);
+  });
+
+  it("conserva lo que se escribe mientras se guarda y lo dice", async () => {
+    let soltar: () => void = () => undefined;
+    const espera = new Promise<void>((ok) => {
+      soltar = ok;
+    });
+    simular(async (l) => {
+      if (l.metodo === "PUT" && l.cuerpo) {
+        await espera;
+        return json({ ...respuestaBase(), valores: l.cuerpo.valores, plantilla_gen: l.cuerpo.plantilla_gen });
+      }
+      return json(respuestaBase());
+    });
+    await montar();
+    escribir("Ciudad", "Pereira");
+    fireEvent.click(screen.getByRole("button", { name: "Guardar formato" }));
+    await waitFor(() => expect(llamadas.some((l) => l.metodo === "PUT")).toBe(true));
+    escribir("Nombre del juez", "JUEZ ESCRITO MIENTRAS GUARDA");
+
+    soltar();
+    await waitFor(() => expect(toasts.value.length).toBeGreaterThan(0));
+    expect(caja("Nombre del juez").value).toBe("JUEZ ESCRITO MIENTRAS GUARDA");
+    expect(caja("Ciudad").value).toBe("Pereira");
+    expect(barra()).not.toBeNull();
+    const toast = toasts.value[0];
+    expect(toast?.texto).toMatch(/mientras se guardaba/);
+    expect(toast?.tipo).toBe("alerta");
+    expect(llamadas.find((l) => l.metodo === "PUT")?.cuerpo?.valores.juez).toBe(VALORES_MOCK.juez);
+
+    fireEvent.click(screen.getByRole("button", { name: "Guardar formato" }));
+    await waitFor(() => expect(barra()).toBeNull());
+    expect(llamadas.filter((l) => l.metodo === "PUT").at(-1)?.cuerpo?.valores.juez).toBe("JUEZ ESCRITO MIENTRAS GUARDA");
+  });
+
+  it("sin cambios durante el guardado, el formulario toma lo que devuelve el servidor (ya recortado)", async () => {
+    simular((l) =>
+      l.metodo === "PUT" && l.cuerpo
+        ? json({ ...respuestaBase(), valores: { ...l.cuerpo.valores, ciudad: l.cuerpo.valores.ciudad.trim() }, plantilla_gen: l.cuerpo.plantilla_gen })
+        : json(respuestaBase()),
+    );
+    await montar();
+    escribir("Ciudad", "Bogotá ");
+    fireEvent.click(screen.getByRole("button", { name: "Guardar formato" }));
+    await waitFor(() => expect(barra()).toBeNull());
+    expect(caja("Ciudad").value).toBe("Bogotá");
+  });
+
+  it("muestra el motivo del servidor cuando el disco falla, con el consejo, y deja los cambios", async () => {
+    const motivo = "El servidor no tiene permiso de acceso a /casos/.formato.tmp (uid=1001). Revise los permisos de la carpeta o del volumen.";
+    simular((l) => (l.metodo === "PUT" ? json({ detail: motivo }, 503) : json(respuestaBase())));
+    await montar();
+    escribir("Ciudad", "Cali");
+    fireEvent.click(screen.getByRole("button", { name: "Guardar formato" }));
+    const alerta = await screen.findByRole("alert");
+    expect(alerta.textContent).toContain("No se pudo guardar el formato");
+    expect(alerta.textContent).toContain(motivo);
+    expect(caja("Ciudad").value).toBe("Cali");
+    expect(barra()).not.toBeNull();
+  });
+
+  it("un 5xx sin cuerpo explica qué hacer en vez de «Error 500»", async () => {
+    simular((l) => (l.metodo === "PUT" ? new Response("Internal Server Error", { status: 500 }) : json(respuestaBase())));
+    await montar();
+    escribir("Ciudad", "Cali");
+    fireEvent.click(screen.getByRole("button", { name: "Guardar formato" }));
+    const alerta = await screen.findByRole("alert");
+    expect(alerta.textContent).toContain(mensajeServidor(500));
+    expect(alerta.textContent).not.toContain("Error 500");
+  });
+
+  it("al cargar, un 502 o una respuesta que no es JSON no filtran texto técnico", async () => {
+    simular(() => new Response("<html>proxy</html>", { status: 200, headers: { "Content-Type": "text/html" } }));
+    render(<Formato />);
+    const alerta = await screen.findByRole("alert");
+    expect(alerta.textContent).toContain("No se pudo cargar el formato de los documentos");
+    expect(alerta.textContent).not.toMatch(/JSON|token|<html/i);
+    expect(alerta.textContent).toMatch(/avise a quien administra/);
+  });
+
+  it("dice en el aviso fijo qué hacer para que un caso ya creado use el formato", async () => {
+    await montar();
+    expect(screen.getByText(/Los casos ya iniciados conservan su formato/)).toBeTruthy();
+    expect(screen.getByText(/abra «Documentos» y pulse «Usar el formato actual» antes de «Iniciar redacción»/)).toBeTruthy();
   });
 });

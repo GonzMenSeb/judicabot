@@ -710,9 +710,11 @@ def descargar_salida(caso_id: str, archivo: str) -> FileResponse:
     return FileResponse(ruta, filename=ruta.name, media_type=DOCX if ruta.suffix == ".docx" else None)
 
 
-@app.get("/api/casos/{caso_id}/zip")
+@app.get("/api/casos/{caso_id}/zip", responses={404: {"description": "Caso no encontrado o sin archivos generados."}})
 def descargar_zip(caso_id: str) -> Response:
     caso_dir = _dir_caso(caso_id)
+    if not _salidas().listar(caso_dir):
+        raise HTTPException(404, "Este caso aún no tiene archivos generados para descargar.")
     contenido = _salidas().zip_bytes(caso_dir)
     return Response(
         contenido,

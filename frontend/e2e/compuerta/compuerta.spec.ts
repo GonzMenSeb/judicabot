@@ -1,4 +1,4 @@
-import { capturar, crearCaso, espiarEventos, expect, iniciarRedaccion, leerEventos, test } from "../apoyo";
+import { capturar, correr, crearCaso, decisionSintetica, espiarEventos, expect, idDeCaso, iniciarRedaccion, leerEventos, test } from "../apoyo";
 
 const CLAVE = process.env.E2E_CLAVE ?? "";
 
@@ -59,4 +59,24 @@ test("con sesión: la interfaz y el SSE funcionan detrás de la compuerta", asyn
   const sinSesion = await (await import("@playwright/test")).request.newContext({ baseURL: page.url().split("#")[0] ?? "" });
   expect((await sinSesion.get("/api/casos")).status()).toBe(401);
   await sinSesion.dispose();
+});
+
+test("si vence la sesión antes de descargar, el Fallo avisa y permite volver a entrar", async ({ page, context, vigilante }) => {
+  await page.goto("/login");
+  await page.getByPlaceholder("Contraseña").fill(CLAVE);
+  await page.getByRole("button", { name: "Entrar" }).click();
+  await expect(page).toHaveURL(/\/$/);
+  const id = await idDeCaso(context.request, "Caso protegido");
+  await correr(context.request, id, { cmd: "decidir", decision: decisionSintetica() });
+  await page.goto(`/#/segunda/${id}/fallo`);
+  const enlace = page.getByRole("link", { name: "Descargar fallo" });
+  await expect(enlace).toBeVisible();
+  await context.clearCookies();
+  vigilante.permitir(401, /\/salidas\/.*FalloSegunda.*\.docx$/);
+  await enlace.click();
+  await expect(page.getByText(/Su sesión venció o fue revocada/)).toBeVisible();
+  await expect(page).toHaveURL(/\/fallo$/);
+  await page.getByRole("button", { name: "Volver a entrar" }).click();
+  await expect(page).toHaveURL(/\/login(?:#|$)/);
+  await expect(page.getByPlaceholder("Contraseña")).toBeVisible();
 });

@@ -11,6 +11,7 @@ from tutela2.llm import esquema_gemini
 from tutela2.models import (
     MSG_DERECHOS_AMPARAR,
     MSG_DERECHOS_NEGAR_AMPARA,
+    MSG_MISMO_TERMINO,
     AbogadoLLM,
     Apoderado,
     ApoderadosLLM,
@@ -406,6 +407,37 @@ def test_errores_rechaza_plazo_fuera_de_rango(n, esperado):
 
 def test_errores_numera_la_orden_con_plazo_malo():
     assert _con_ordenes(_orden(48), _orden(0)).errores() == ["El plazo de la orden 2 debe ser mayor que cero."]
+
+
+def test_errores_exige_a_que_referirse_cuando_la_orden_dice_mismo_termino():
+    unica = _con_ordenes(_orden(0, mismo_termino=True))
+    assert unica.errores() == [MSG_MISMO_TERMINO.format(n=1)]
+    assert "no hay una orden anterior con plazo" in unica.errores()[0] and "Desmárquelo" in unica.errores()[0]
+    previa_sin_plazo = _con_ordenes(Orden(verbo="PREVENIR", destinatario="la EPS X", conducta="cumpla"), _orden(0, mismo_termino=True))
+    assert previa_sin_plazo.errores() == [MSG_MISMO_TERMINO.format(n=2)]
+    cadena_rota = _con_ordenes(Orden(verbo="ADVERTIR", destinatario="la EPS X", conducta="cumpla"), _orden(0, mismo_termino=True), _orden(0, mismo_termino=True))
+    assert cadena_rota.errores() == [MSG_MISMO_TERMINO.format(n=2), MSG_MISMO_TERMINO.format(n=3)]
+
+
+def test_errores_acepta_mismo_termino_encadenado_a_una_orden_con_plazo():
+    assert _con_ordenes(_orden(48), _orden(0, mismo_termino=True), _orden(0, mismo_termino=True)).errores() == []
+
+
+def test_errores_ignora_mismo_termino_en_prevenir_y_advertir():
+    ordenes = [Orden(verbo=v, destinatario="la EPS X", conducta="cumpla", mismo_termino=True) for v in ("PREVENIR", "ADVERTIR")]
+    assert _con_ordenes(*ordenes).errores() == []
+
+
+def test_mismo_termino_sigue_el_orden_del_resuelve():
+    decision = _con_ordenes(_orden(48), _orden(0, mismo_termino=True))
+    decision.orden_numerales = ["orden:1", "orden:0"]
+    assert decision.errores() == [MSG_MISMO_TERMINO.format(n=2)]
+
+
+def test_mismo_termino_no_hereda_un_plazo_invalido():
+    assert _con_ordenes(_orden(0), _orden(0, mismo_termino=True)).errores() == [
+        "El plazo de la orden 1 debe ser mayor que cero.", MSG_MISMO_TERMINO.format(n=2)
+    ]
 
 
 @pytest.mark.parametrize(

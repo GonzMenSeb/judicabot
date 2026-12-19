@@ -1,10 +1,37 @@
+import type { ComponentChildren } from "preact";
 import { signal } from "@preact/signals";
 import { useEffect, useRef } from "preact/hooks";
+import { Aviso } from "../ui/Aviso";
+import { Boton } from "../ui/Boton";
 import { Cargando } from "../ui/Estados";
+import { LimiteError } from "../ui/LimiteError";
 import { cargadas, claveDe, fallida, precargar, ruta } from "./router";
 import type { Ruta } from "./router";
 
 export const mostrada = signal<Ruta | null>(null);
+
+function PantallaCaida() {
+  return (
+    <Aviso
+      tipo="error"
+      titulo="Esta pantalla no se pudo mostrar"
+      acciones={
+        <>
+          <Boton onClick={() => location.reload()}>Recargar</Boton>
+          <Boton href="#/">Ir al inicio</Boton>
+        </>
+      }
+    >
+      Ocurrió un error al dibujarla; su trabajo en el servidor no se perdió. Recargue la página; si vuelve a pasar, avise a quien administra la herramienta.
+    </Aviso>
+  );
+}
+
+const conLimite = (ruta: Ruta, vista: ComponentChildren) => (
+  <LimiteError key={claveDe(ruta)} alFallar={() => <PantallaCaida />}>
+    {vista}
+  </LimiteError>
+);
 
 export function Rutas() {
   const actual = ruta.value;
@@ -30,10 +57,10 @@ export function Rutas() {
   }
   if (Vista) {
     previa.current = actual;
-    return <Vista key={claveDe(actual)} {...actual.params} />;
+    return conLimite(actual, <Vista {...actual.params} />);
   }
   const anterior = previa.current;
   const VistaAnterior = anterior ? cargadas.value[anterior.vista] : undefined;
-  if (anterior && VistaAnterior) return <VistaAnterior key={claveDe(anterior)} {...anterior.params} />;
+  if (anterior && VistaAnterior) return conLimite(anterior, <VistaAnterior {...anterior.params} />);
   return <Cargando />;
 }

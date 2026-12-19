@@ -16,6 +16,7 @@ import { DialogoReleer } from "./DialogoReleer";
 import { DialogoRevisar } from "./DialogoRevisar";
 import { FilaDoc } from "./FilaDoc";
 import { FormAuto } from "./FormAuto";
+import { FormatoDelCaso } from "./FormatoDelCaso";
 import { Generados } from "./Generados";
 import { Progreso } from "./Progreso";
 import { conRepartoEditado, cuerpoTermino, errorTermino, motivoDelServidor, terminoEditado, valoresTermino } from "./termino";
@@ -514,6 +515,7 @@ function VistaDocumentos({ caso }: { caso: string }) {
             <Boton variante="primario" grande cargando={procesando} onClick={() => void procesar()}>
               Procesar los documentos
             </Boton>
+            <FormatoDelCaso caso={caso} editable={estado.estado === "sin_iniciar" && !estado.historial_perdido} sinIniciar onAplicado={() => void cargar()} />
           </section>
         )}
       </>,
@@ -656,6 +658,7 @@ function VistaDocumentos({ caso }: { caso: string }) {
         onGuardarTermino={() => void guardarSoloTermino()}
         guardandoTermino={guardandoTermino}
       />
+      <FormatoDelCaso caso={caso} editable={editable && !procesando && !guardando && !iniciando && !guardandoTermino} enCurso={Boolean(trabajo) || procesando || guardando || iniciando || guardandoTermino} onAplicado={() => void cargar()} />
       <Generados caso={caso} salidas={previas} />
       <Barra
         caso={caso}

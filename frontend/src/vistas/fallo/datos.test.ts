@@ -6,7 +6,10 @@ import {
   citasDeEstado,
   citasDeVista,
   destinoSinFallo,
+  esVistaLegible,
+  faltasDeVista,
   nombreLegible,
+  partirFaltas,
   rutaFallo,
   urlSalida,
 } from "./datos";
@@ -37,6 +40,7 @@ describe("salidas", () => {
     expect(nombreLegible("trabajo/declaracion_ia.docx")).toBe("Declaración de uso de IA");
     expect(nombreLegible(`${P}/004FormatoCalificacion202600412.docx`)).toBe("Formato Factor Calidad");
     expect(nombreLegible("otra/rara.docx")).toBe("rara");
+    expect(nombreLegible("trabajo/informe_verificacion.docx")).toBe("Informe de verificación y pendientes");
   });
 
   it("agrupa por carpeta, oculta las vistas JSON y excluye el fallo principal", () => {
@@ -146,5 +150,55 @@ describe("destino cuando no hay fallo", () => {
     const propio = "El proceso quedó a medias en la apertura. Intente de nuevo en unos minutos con «Continuar».";
     expect(destinoSinFallo("c", estado({ estado: "error", error: propio })).texto).toBe(propio);
     expect(destinoSinFallo("c", estado({ estado: "error", error: "Falló" })).texto).toBe("El proceso quedó a medias: Falló");
+  });
+});
+
+
+describe("datos por completar", () => {
+  const una = (texto: string): Vista => ({
+    tipo: "fallo",
+    sha256: "x",
+    paginas: [{ bloques: [{ id: "b", tipo: "parrafo", origen: "modelo", seccion: null, segmentos: [{ texto }, { texto: "⟦FALTA: fecha⟧", negrita: true }] }] }],
+    citas: [],
+    indice: [],
+  });
+
+  it("parte el texto en trozos normales y marcadores completos", () => {
+    expect(partirFaltas("sin marcas")).toEqual([{ texto: "sin marcas", falta: false }]);
+    expect(partirFaltas("a ⟦FALTA: x⟧ b⟦FALTA: y⟧")).toEqual([
+      { texto: "a ", falta: false },
+      { texto: "⟦FALTA: x⟧", falta: true },
+      { texto: " b", falta: false },
+      { texto: "⟦FALTA: y⟧", falta: true },
+    ]);
+    expect(partirFaltas("⟦FALTA: solo⟧")).toEqual([{ texto: "⟦FALTA: solo⟧", falta: true }]);
+    expect(partirFaltas("abre ⟦ y no cierra")).toEqual([{ texto: "abre ⟦ y no cierra", falta: false }]);
+  });
+
+  it("junta los marcadores de toda la vista, también los pegados a texto corriente", () => {
+    expect(faltasDeVista(una("El impugnante ⟦FALTA: impugnante⟧ dijo"))).toEqual(["⟦FALTA: impugnante⟧", "⟦FALTA: fecha⟧"]);
+    expect(faltasDeVista(una("nada"))).toEqual(["⟦FALTA: fecha⟧"]);
+  });
+
+  it("calcula el aviso con el conteo y la lista sin repetidos; sin marcadores no hay aviso", () => {
+    const con = calcularAvisos({ citas: [], alertas: null, archivos: [], faltas: ["⟦FALTA: a⟧", "⟦FALTA: b⟧", "⟦FALTA: a⟧"] });
+    const aviso = con.revise.find((a) => a.clave === "faltas");
+    expect(aviso?.texto).toMatch(/^El fallo tiene 3 datos por completar\./);
+    expect(aviso?.detalle).toEqual(["⟦FALTA: a⟧ (2 veces)", "⟦FALTA: b⟧"]);
+    expect(con.revise[0]?.clave).toBe("faltas");
+    expect(calcularAvisos({ citas: [], alertas: null, archivos: [], faltas: [] }).revise).toEqual([]);
+    expect(calcularAvisos({ citas: [], alertas: null, archivos: [] }).revise).toEqual([]);
+    expect(calcularAvisos({ citas: [], alertas: null, archivos: [] }).recuerde).toEqual([]);
+    expect(calcularAvisos({ citas: null, alertas: null, archivos: [], faltas: null }).recuerde.map((a) => a.clave)).toEqual(["faltas"]);
+  });
+
+  it("reconoce una vista legible y rechaza las que no tienen la forma que el visor necesita", () => {
+    expect(esVistaLegible(una("x"))).toBe(true);
+    expect(esVistaLegible({ ...una("x"), citas: undefined })).toBe(false);
+    expect(esVistaLegible({ ...una("x"), paginas: [{}] })).toBe(false);
+    expect(esVistaLegible({ ...una("x"), paginas: [{ bloques: [{ id: "a" }] }] })).toBe(false);
+    expect(esVistaLegible(null)).toBe(false);
+    expect(esVistaLegible([])).toBe(false);
+    expect(esVistaLegible("texto")).toBe(false);
   });
 });
