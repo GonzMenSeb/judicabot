@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import functools
 import importlib
+import ipaddress
 import json
 import logging
 import os
@@ -24,10 +25,9 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.gzip import GZipMiddleware
-from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import Receive, Scope, Send
 
-from tutela2 import acceso, almacenamiento
+from tutela2 import acceso, almacenamiento, hosts
 from tutela2 import config as cfgmod
 from tutela2 import fallos, festivos, termino, validacion
 from tutela2.config import Config
@@ -77,11 +77,11 @@ async def _ciclo_de_vida(aplicacion: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(title="Tutela 2ª instancia", lifespan=_ciclo_de_vida)
 HOSTS_LOCALES = ("127.0.0.1", "localhost", "::1")
-ALLOWED_HOSTS = [h.strip() for h in os.environ.get("ALLOWED_HOSTS", "127.0.0.1,localhost,[::1]").split(",") if h.strip()]
-app.add_middleware(TrustedHostMiddleware, allowed_hosts=ALLOWED_HOSTS)
+ALLOWED_HOSTS, ALLOWED_HOSTS_DESCARTADOS = hosts.leer_entorno(os.environ.get("ALLOWED_HOSTS"))
 app.add_middleware(GZipMiddleware, minimum_size=500, exclude_content_types=SIN_GZIP)
 app.middleware("http")(acceso.compuerta)
 app.add_middleware(CabecerasEstaticas)
+app.add_middleware(hosts.HostsPermitidos, permitidos=ALLOWED_HOSTS)
 
 
 class RunBody(BaseModel):
@@ -853,12 +853,52 @@ def _puerto(crudo: str) -> int:
     return int(texto)
 
 
+def _proxies_de_confianza(crudo: str) -> list[str]:
+    proxies = []
+    for texto in filter(None, (valor.strip() for valor in crudo.split(","))):
+        try:
+            red = ipaddress.ip_network(texto)
+            if not red.prefixlen or "%" in texto:
+                raise ValueError
+        except ValueError:
+            _salir("FORWARDED_ALLOW_IPS debe contener solo IP o redes CIDR de proxies de confianza, sin comodines ni redes /0.")
+        proxies.append(str(red))
+    return proxies
+
+
+def _registrar_acceso(host: str, proxies: list[str]) -> None:
+    """Deja en el registro con qué nombres se puede abrir judicabot y de qué proxies se fía; un nombre mal escrito en
+    `ALLOWED_HOSTS` se ignora (nunca se abre de más) y se avisa aquí en lugar de dejar a todos con un 400 sin explicación."""
+    for descartado in ALLOWED_HOSTS_DESCARTADOS:
+        log.warning(
+            "ALLOWED_HOSTS: se ignora %r, debe ser un nombre de host (por ejemplo judicabot.example.com o *.example.com) "
+            "sin esquema, puerto ni ruta.",
+            descartado[:100],
+        )
+    crudo = os.environ.get("ALLOWED_HOSTS")
+    if crudo is not None and len(ALLOWED_HOSTS_DESCARTADOS) == len([p for p in crudo.split(",") if p.strip()]):
+        log.warning("ALLOWED_HOSTS no tiene ningún nombre válido (está vacía o se ignoraron todos): se usan los nombres locales.")
+    log.info("Nombres permitidos (ALLOWED_HOSTS): %s. /healthz responde con cualquier nombre.", ", ".join(ALLOWED_HOSTS))
+    if host not in HOSTS_LOCALES and hosts.es_local(ALLOWED_HOSTS):
+        log.warning(
+            "HOST=%s atiende a otras máquinas, pero ALLOWED_HOSTS solo permite nombres locales: quien abra judicabot "
+            "con otro nombre recibirá un 400. Agregue el nombre con el que se abre a ALLOWED_HOSTS.",
+            host,
+        )
+    if proxies:
+        log.info("Se aceptan cabeceras de reenvío solo de los proxies de FORWARDED_ALLOW_IPS: %s.", ", ".join(proxies))
+    else:
+        log.info("FORWARDED_ALLOW_IPS no configurada: no se confía en cabeceras de reenvío.")
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     host = os.environ.get("HOST", "").strip() or "127.0.0.1"
     puerto = _puerto(os.environ.get("PORT", ""))
     if host not in HOSTS_LOCALES and not acceso.password():
         _salir(f"JUDICABOT_PASSWORD es obligatoria cuando HOST no es local (HOST={host}).")
+    proxies = _proxies_de_confianza(os.environ.get("FORWARDED_ALLOW_IPS", ""))
+    _registrar_acceso(host, proxies)
     try:
         almacenamiento.preparar_carpeta(casos_dir(), "CASOS_DIR")
     except almacenamiento.ErrorAlmacenamiento as e:
@@ -868,7 +908,7 @@ def main() -> None:
         almacenamiento.preparar_carpeta(cache, cfgmod.VARIABLE_CACHE if os.environ.get(cfgmod.VARIABLE_CACHE, "").strip() else "cache_dir")
     except almacenamiento.ErrorAlmacenamiento as e:
         log.warning("%s Se sigue sin caché: el OCR se repetirá en cada lectura y no se podrá guardar el dataset de sentencias.", e)
-    uvicorn.run(app, host=host, port=puerto)
+    uvicorn.run(app, host=host, port=puerto, proxy_headers=bool(proxies), forwarded_allow_ips=proxies)
 
 
 if __name__ == "__main__":
