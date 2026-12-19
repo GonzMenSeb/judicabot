@@ -1,5 +1,6 @@
 export { Aviso } from "./Aviso";
 export type { PropsAviso, TipoAviso } from "./Aviso";
+export { useBarraFija } from "./barraFija";
 export { Boton } from "./Boton";
 export type { PropsBoton, VarianteBoton } from "./Boton";
 export { Chip } from "./Chip";

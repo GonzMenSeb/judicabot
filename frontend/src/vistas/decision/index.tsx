@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api, ErrorApi, mensajeDeError } from "../../api";
 import type { ApoderadosRespuesta, CasoResumen, DetalleCasoCambiado, JobInicio, ProveedorCaso } from "../../api/contrato";
 import { interrupcionDe, limiteCaso } from "../avanceCaso";
 import { DATOS_PROVEEDOR, estadoServidor, jobActual, proveedorSinClave, useTitulo } from "../../estado";
 import { consulta, navegar } from "../../rutas";
-import { Aviso, Boton, Cargando, CasoNoEncontrado, Dialogo, Migas, Pasos, Vacio } from "../../ui";
+import { Aviso, Boton, Cargando, CasoNoEncontrado, Dialogo, Migas, Pasos, useBarraFija, Vacio } from "../../ui";
 import { bloqueantes, listaNombres } from "../borrador/apoderados";
 import { esCasoCambiado, pasoActual } from "../casoCambiado";
 import type { PropsVista } from "../tipos";
@@ -226,6 +226,8 @@ function Editor({ caso, payload, proveedor, config, bloqueado, base, avisosConte
   );
   const erroresServidor = payload.errores ?? [];
   const [mostrar, setMostrar] = useState(erroresServidor.length > 0);
+  const barra = useRef<HTMLDivElement>(null);
+  useBarraFija(barra);
   const [confirmar, setConfirmar] = useState(false);
   const [enviando, setEnviando] = useState(false);
   const [errorEnvio, setErrorEnvio] = useState<string | null>(null);
@@ -263,7 +265,7 @@ function Editor({ caso, payload, proveedor, config, bloqueado, base, avisosConte
     [rechazo, cuerpoActual],
   );
   const hallazgos = useMemo(
-    () => combinar(hallazgosLocales(f), [...(vista.pendiente ? [] : (vista.datos?.faltantes ?? [])), ...rechazados]),
+    () => combinar(hallazgosLocales(f), [...(vista.pendiente || vista.error ? [] : (vista.datos?.faltantes ?? [])), ...rechazados]),
     [f, vista.pendiente, vista.datos, rechazados],
   );
   // Una fecha mal escrita es un dato errado, no un faltante: se marca en cuanto se escribe, sin esperar a enviar.
@@ -457,7 +459,7 @@ function Editor({ caso, payload, proveedor, config, bloqueado, base, avisosConte
           onSoltar={soltar}
         />
       </div>
-      <div class="dec-barra">
+      <div class="dec-barra" ref={barra}>
         <div>
           <span class="dec-estado" id="dec-estado" role="status" aria-live="polite">
             {estado}

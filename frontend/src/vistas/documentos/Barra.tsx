@@ -1,5 +1,6 @@
 import type { ComponentChildren } from "preact";
-import { Boton } from "../../ui";
+import { useRef } from "preact/hooks";
+import { Boton, useBarraFija } from "../../ui";
 import type { EstadoApi } from "./tipos";
 
 export interface PropsBarra {
@@ -23,6 +24,8 @@ export interface PropsBarra {
 const destino = (caso: string, etapa: string) => `#/segunda/${encodeURIComponent(caso)}/${etapa}`;
 
 export function Barra({ caso, estado, enCurso, resumenCambios, autoIlegible, autoEditable, sinLeer, modelo, guardando, iniciando, onGuardar, onIniciar, aviso }: PropsBarra) {
+  const barra = useRef<HTMLDivElement>(null);
+  useBarraFija(barra);
   let texto: string;
   let accion;
   if (enCurso) {
@@ -83,7 +86,7 @@ export function Barra({ caso, estado, enCurso, resumenCambios, autoIlegible, aut
     );
   }
   return (
-    <div class="docs-accion">
+    <div class="docs-accion" ref={barra}>
       {aviso && <div class="docs-accion-aviso">{aviso}</div>}
       <div class="docs-accion-fila">
         <span class="docs-relleno">
