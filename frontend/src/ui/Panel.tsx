@@ -55,7 +55,7 @@ export function Panel({ abierto, titulo, items, encabezado, onCerrar, retorno, c
       }}
     >
       {abierto && (
-        <div class={cx("panel-caja", aviso && "panel-con-aviso")}>
+        <div class={cx("panel-caja", !!aviso && "panel-con-aviso")}>
           <p class="panel-titulo" id={idTitulo}>
             {titulo}
           </p>
@@ -76,7 +76,7 @@ export function Panel({ abierto, titulo, items, encabezado, onCerrar, retorno, c
               <path d="M6 6l12 12M18 6L6 18" />
             </svg>
           </button>
-          {aviso && <div class="panel-aviso">{aviso}</div>}
+          {!!aviso && <div class="panel-aviso">{aviso}</div>}
           <div class="panel-contenido" ref={contenido}>
             {children}
           </div>
