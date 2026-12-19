@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from tutela2 import config as cfgmod
 from tutela2 import preferencias as pref
+from tutela2 import proveedores
 
 
 class IAJev(BaseModel):
@@ -122,13 +123,13 @@ def _o(valor: Any, defecto: Any) -> Any:
 def _estado(aviso: str | None = None) -> IAEstado:
     from tutela2 import server
 
-    guardadas = pref.leer(server._preferencias())
+    guardadas = pref.leer_que_rige(server._preferencias())
     pref.aplicar_entorno(guardadas)
     vigentes = pref.efectivas(guardadas)
     llm, jev = cfgmod.LLMConfig(), cfgmod.JevConfig()
     claves = server.estado_servidor()
     return IAEstado(
-        proveedor=pref.proveedor_activo(vigentes),
+        proveedor=pref.proveedor_activo(proveedores.con_proveedor_propio(vigentes)),
         modelo=_o(vigentes.modelo, llm.modelo),
         modelos=list(cfgmod.modelos_permitidos()),
         gemini=IAGemini(

@@ -13,7 +13,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Guardar Api Key */
+        /**
+         * Guardar Api Key
+         * @deprecated
+         * @description Obsoleta: use POST /api/ia/proveedores.
+         */
         post: operations["guardar_api_key_api_api_key_post"];
         delete?: never;
         options?: never;
@@ -632,7 +636,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Guardar Gemini Key */
+        /**
+         * Guardar Gemini Key
+         * @deprecated
+         * @description Obsoleta: use POST /api/ia/proveedores.
+         */
         post: operations["guardar_gemini_key_api_gemini_key_post"];
         delete?: never;
         options?: never;
@@ -658,6 +666,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ia/proveedores": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Listar Proveedores */
+        get: operations["listar_proveedores_api_ia_proveedores_get"];
+        put?: never;
+        /** Agregar Proveedor */
+        post: operations["agregar_proveedor_api_ia_proveedores_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ia/proveedores/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Quitar Proveedor */
+        delete: operations["quitar_proveedor_api_ia_proveedores__id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ia/proveedores/{id}/activo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Elegir Proveedor */
+        put: operations["elegir_proveedor_api_ia_proveedores__id__activo_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ia/restablecer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Restablecer Ajustes */
+        post: operations["restablecer_ajustes_api_ia_restablecer_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/jev-key": {
         parameters: {
             query?: never;
@@ -667,7 +744,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Guardar Jev Key */
+        /**
+         * Guardar Jev Key
+         * @deprecated
+         * @description Obsoleta: use POST /api/ia/proveedores.
+         */
         post: operations["guardar_jev_key_api_jev_key_post"];
         delete?: never;
         options?: never;
@@ -821,6 +902,27 @@ export interface components {
             poder_descartado?: boolean | null;
             /** @description Página donde está el poder; se comprueba que nombre al abogado y de ella se toma la cita. */
             poder_manual?: components["schemas"]["PoderManualCuerpo"] | null;
+        };
+        /** AjusteGuardado */
+        AjusteGuardado: {
+            /**
+             * Administracion
+             * @description Lo que fija la administración para ese ajuste.
+             */
+            administracion: string;
+            /** Campo */
+            campo: string;
+            /** Etiqueta */
+            etiqueta: string;
+            /** Guardado */
+            guardado: string;
+            /**
+             * Rige
+             * @description `true` si el usuario lo fijó a propósito y manda sobre la administración; `false` si es de antes y se usa el de la administración.
+             */
+            rige: boolean;
+            /** Variable */
+            variable: string;
         };
         /** ApiKeyBody */
         ApiKeyBody: {
@@ -1395,6 +1497,23 @@ export interface components {
         EstadoServidor: {
             /** Api Key */
             api_key: boolean;
+            /**
+             * Clave Estado
+             * @description Estado de esa clave; «lista» es que está presente y bien formada (no se prueba con el proveedor hasta usarla).
+             * @enum {string}
+             */
+            clave_estado: "lista" | "sin_clave" | "invalida" | "ilegible" | "rechazada";
+            /**
+             * Clave Mensaje
+             * @description Qué pasa y quién debe corregirlo cuando la clave no está lista; `null` si está lista.
+             */
+            clave_mensaje: string | null;
+            /**
+             * Clave Origen
+             * @description De quién es la clave que usaría hoy el proveedor que redacta: la de la administración o la de un proveedor propio del usuario.
+             * @enum {string}
+             */
+            clave_origen: "administracion" | "propio";
             /** Festivos */
             festivos: string[];
             /** Gemini Key */
@@ -1409,6 +1528,11 @@ export interface components {
             modelos: string[];
             /** Modelos Gemini */
             modelos_gemini: string[];
+            /**
+             * Propios Permitidos
+             * @description `false` si la administración no deja agregar proveedores propios en este servidor.
+             */
+            propios_permitidos: boolean;
             /**
              * Proveedor
              * @enum {string}
@@ -1550,6 +1674,15 @@ export interface components {
             modelo?: ("gemini-4-argon" | "gemini-4-carbon" | "gemini-4-hydrogen") | null;
             /** Razonamiento */
             razonamiento?: ("low" | "medium" | "high" | "xhigh") | null;
+        };
+        /** GrupoProveedores */
+        GrupoProveedores: {
+            /** Activo */
+            activo: string;
+            /** Predeterminado */
+            predeterminado: string;
+            /** Proveedores */
+            proveedores: components["schemas"]["ProveedorVista"][];
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -1796,6 +1929,84 @@ export interface components {
             modelo?: ("claude-sonnet-5-5" | "claude-haiku-5-5" | "claude-opus-5-5") | null;
             /** Proveedor */
             proveedor?: ("anthropic" | "gemini") | null;
+        };
+        /** ProveedorNuevo */
+        ProveedorNuevo: {
+            /** Clave */
+            clave: string;
+            /** Modelo */
+            modelo?: string | null;
+            /** Nombre */
+            nombre?: string | null;
+            /**
+             * Tipo
+             * @enum {string}
+             */
+            tipo: "anthropic" | "gemini" | "jev";
+        };
+        /** ProveedorVista */
+        ProveedorVista: {
+            /** Activo */
+            activo: boolean;
+            /** Eliminable */
+            eliminable: boolean;
+            /**
+             * Estado
+             * @description `lista` es que la clave está presente y bien formada: no se prueba con el proveedor hasta usarla. Nunca se devuelve la clave.
+             * @enum {string}
+             */
+            estado: "lista" | "sin_clave" | "invalida" | "ilegible" | "rechazada";
+            /**
+             * Id
+             * @description `admin-anthropic`, `admin-gemini` o `admin-jev` para los de la administración; `propio-…` para los del usuario.
+             */
+            id: string;
+            /**
+             * Mensaje
+             * @description Qué pasa y quién debe corregirlo cuando el estado no es `lista`.
+             */
+            mensaje: string | null;
+            /**
+             * Modelo
+             * @description El modelo que fija este proveedor propio; `null` usa el de las preferencias (y siempre en los de la administración).
+             */
+            modelo: string | null;
+            /** Nombre */
+            nombre: string;
+            /**
+             * Origen
+             * @enum {string}
+             */
+            origen: "administracion" | "propio";
+            /**
+             * Predeterminado
+             * @description El proveedor que dejó la administración: no se puede quitar y es el que rige cuando el usuario no eligió otro.
+             */
+            predeterminado: boolean;
+            /**
+             * Tipo
+             * @enum {string}
+             */
+            tipo: "anthropic" | "gemini" | "jev";
+        };
+        /** ProveedoresEstado */
+        ProveedoresEstado: {
+            /** Ajustes Guardados */
+            ajustes_guardados: components["schemas"]["AjusteGuardado"][];
+            jev: components["schemas"]["GrupoProveedores"];
+            /** Max Propios */
+            max_propios: number;
+            /**
+             * Propios Permitidos
+             * @description `false` si la administración no deja agregar proveedores propios en este servidor.
+             */
+            propios_permitidos: boolean;
+            /**
+             * Propios Persisten
+             * @description Siempre `false`: las claves propias viven solo en la memoria del servidor y se pierden al reiniciarlo.
+             */
+            propios_persisten: boolean;
+            redaccion: components["schemas"]["GrupoProveedores"];
         };
         /** RepetidosRespuesta */
         RepetidosRespuesta: {
@@ -3805,6 +4016,141 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IAErrores"];
+                };
+            };
+        };
+    };
+    listar_proveedores_api_ia_proveedores_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProveedoresEstado"];
+                };
+            };
+        };
+    };
+    agregar_proveedor_api_ia_proveedores_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProveedorNuevo"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProveedoresEstado"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    quitar_proveedor_api_ia_proveedores__id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProveedoresEstado"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    elegir_proveedor_api_ia_proveedores__id__activo_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProveedoresEstado"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    restablecer_ajustes_api_ia_restablecer_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProveedoresEstado"];
                 };
             };
         };

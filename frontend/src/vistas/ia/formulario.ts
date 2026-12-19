@@ -1,5 +1,5 @@
 import { ErrorApi, mensajeSinTexto } from "../../api/cliente";
-import type { Effort, ModoJev, PreferenciasIa, PreferenciasIaCuerpo, Proveedor, RazonamientoGemini } from "../../api/contrato";
+import type { Effort, ModoJev, PreferenciasIa, PreferenciasIaCuerpo, RazonamientoGemini } from "../../api/contrato";
 
 export const MIN_TOKENS = 4000;
 export const RECOMENDADO_TOKENS = 16000;
@@ -7,7 +7,6 @@ export const MAX_TOKENS = 64000;
 export const MAX_REINTENTOS = 5;
 
 export interface Formulario {
-  proveedor: Proveedor;
   modelo: string;
   effort: Effort;
   modeloGemini: string;
@@ -18,7 +17,7 @@ export interface Formulario {
   maxRetries: string;
 }
 
-export type CampoForm = "proveedor" | "modelo" | "effort" | "gemini_modelo" | "razonamiento" | "modo" | "umbral" | "max_tokens" | "max_retries";
+export type CampoForm = "modelo" | "effort" | "gemini_modelo" | "razonamiento" | "modo" | "umbral" | "max_tokens" | "max_retries";
 export type ErroresForm = Partial<Record<CampoForm, string>>;
 
 export const CAMPOS_AVANZADOS: readonly CampoForm[] = ["max_tokens", "max_retries"];
@@ -39,7 +38,6 @@ export const NIVELES_GEMINI: { valor: RazonamientoGemini; texto: string }[] = [
 ];
 
 const CAMPO_SERVIDOR: Record<string, CampoForm> = {
-  proveedor: "proveedor",
   modelo: "modelo",
   effort: "effort",
   "gemini.modelo": "gemini_modelo",
@@ -52,7 +50,6 @@ const CAMPO_SERVIDOR: Record<string, CampoForm> = {
 
 export function aFormulario(p: PreferenciasIa): Formulario {
   return {
-    proveedor: p.proveedor,
     modelo: p.modelo,
     effort: p.effort,
     modeloGemini: p.gemini.modelo,
@@ -90,8 +87,8 @@ export function nivelAjustado(p: PreferenciasIa, modelo: string, nivel: Razonami
   return niveles.includes(nivel) || !niveles.length ? nivel : niveles.includes("high") ? "high" : (niveles[niveles.length - 1] ?? nivel);
 }
 
-export const editaAnthropic = (p: PreferenciasIa): boolean => p.api_key && p.modelos.length > 0;
-export const editaGemini = (p: PreferenciasIa): boolean => p.gemini_key && p.modelos_gemini.length > 0;
+export const editaAnthropic = (p: PreferenciasIa): boolean => p.modelos.length > 0;
+export const editaGemini = (p: PreferenciasIa): boolean => p.modelos_gemini.length > 0;
 
 export function aCuerpo(f: Formulario, p: PreferenciasIa): PreferenciasIaCuerpo {
   const base = aFormulario(p);
@@ -103,7 +100,6 @@ export function aCuerpo(f: Formulario, p: PreferenciasIa): PreferenciasIaCuerpo 
   };
   const geminiCambio = f.modeloGemini !== base.modeloGemini || f.razonamiento !== base.razonamiento;
   return {
-    ...(f.proveedor !== base.proveedor ? { proveedor: f.proveedor } : {}),
     ...(editaAnthropic(p) && f.modelo !== base.modelo ? { modelo: f.modelo } : {}),
     ...(editaAnthropic(p) && f.effort !== base.effort ? { effort: f.effort } : {}),
     ...(editaGemini(p) && geminiCambio ? { gemini: { modelo: f.modeloGemini, razonamiento: f.razonamiento } } : {}),
@@ -133,7 +129,6 @@ export function validar(f: Formulario, p: PreferenciasIa): ErroresForm {
 
 export function igual(a: Formulario, b: Formulario): boolean {
   return (
-    a.proveedor === b.proveedor &&
     a.modelo === b.modelo &&
     a.effort === b.effort &&
     a.modeloGemini === b.modeloGemini &&
@@ -143,6 +138,17 @@ export function igual(a: Formulario, b: Formulario): boolean {
     (enteroConMiles(a.maxTokens) ?? a.maxTokens.trim()) === (enteroConMiles(b.maxTokens) ?? b.maxTokens.trim()) &&
     a.maxRetries.trim() === b.maxRetries.trim()
   );
+}
+
+/** El formulario con lo que acaba de cambiar en el servidor (``nueva``) en los campos que el usuario no tocó y sus ediciones sin guardar donde sí las hay. */
+export function conservarEdiciones(form: Formulario, anterior: PreferenciasIa, nueva: PreferenciasIa): Formulario {
+  const previo = aFormulario(anterior);
+  const nuevo = aFormulario(nueva);
+  const salida: Record<string, unknown> = { ...nuevo };
+  for (const campo of Object.keys(previo) as (keyof Formulario)[]) {
+    if (form[campo] !== previo[campo]) salida[campo] = form[campo];
+  }
+  return salida as unknown as Formulario;
 }
 
 const mayuscula = (t: string) => (t ? t.charAt(0).toUpperCase() + t.slice(1) : t);

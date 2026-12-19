@@ -116,6 +116,10 @@ const servidor: EstadoServidor = {
   gemini_key: false,
   jev_key: false,
   jev_key_invalida: false,
+  clave_origen: "administracion",
+  clave_estado: "lista",
+  clave_mensaje: null,
+  propios_permitidos: true,
   modelo: "claude-sonnet-5-5",
   modelos: ["claude-sonnet-5-5"],
   modelos_gemini: ["gemini-4-argon"],
@@ -501,7 +505,7 @@ describe("Documentos", () => {
     let clave = false;
     const llamadas = base(estadoRevision(), {
       "GET /api/estado-servidor": () => ok({ ...servidor, api_key: clave }),
-      "POST /api/api-key": () => {
+      "POST /api/ia/proveedores": () => {
         clave = true;
         return ok({ api_key: true });
       },
@@ -519,7 +523,73 @@ describe("Documentos", () => {
     fireEvent.click(within(document.querySelector("dialog") as HTMLElement).getByRole("button", { name: "Guardar y continuar" }));
 
     await waitFor(() => expect(location.hash).toBe("#/segunda/c1/proceso"));
-    expect(llamadas.find((l) => l.ruta === "/api/api-key")?.cuerpo).toEqual({ key: "sk-ant-prueba" });
+    expect(llamadas.find((l) => l.ruta === "/api/ia/proveedores")?.cuerpo).toEqual({ tipo: "anthropic", clave: "sk-ant-prueba" });
+  });
+
+  it("con la clave de la administración lista no hay ninguna pregunta por claves: inicia directo", async () => {
+    const llamadas = base(estadoRevision(), { "POST /api/casos/c1/run": () => ok({ job_id: "j2" }) });
+    estadoServidor.value = servidor;
+    render(<Documentos caso="c1" />);
+
+    await screen.findByLabelText("Rol de 001.pdf");
+    fireEvent.click(screen.getByRole("button", { name: "Iniciar redacción" }));
+    await waitFor(() => expect(location.hash).toBe("#/segunda/c1/proceso"));
+    expect(screen.queryByLabelText("Clave de la API")).toBeNull();
+    expect(llamadas.some((l) => l.ruta === "/api/ia/proveedores")).toBe(false);
+  });
+
+  it("si la administración no configuró la clave lo dice junto al botón, y al iniciar explica quién debe corregirlo y deja usar uno propio", async () => {
+    const mensaje = "La administración todavía no configuró la clave de Anthropic. Avise al administrador del sistema, o agregue su propio proveedor.";
+    let clave = false;
+    const sin = (): EstadoServidor => ({ ...servidor, api_key: clave, clave_estado: clave ? "lista" : "sin_clave", clave_mensaje: clave ? null : mensaje });
+    const llamadas = base(estadoRevision(), {
+      "GET /api/estado-servidor": () => ok(sin()),
+      "POST /api/ia/proveedores": () => {
+        clave = true;
+        return ok({});
+      },
+      "POST /api/casos/c1/run": () => ok({ job_id: "j2" }),
+    });
+    estadoServidor.value = sin();
+    render(<Documentos caso="c1" />);
+
+    await screen.findByLabelText("Rol de 001.pdf");
+    expect(screen.getByText(mensaje)).toBeTruthy();
+    expect(screen.queryByText(/Se envía el texto de los documentos/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Iniciar redacción" }));
+    const campo = await screen.findByLabelText("Clave de la API");
+    const dialogo = campo.closest("dialog") as HTMLElement;
+    expect(dialogo.querySelector("h2")?.textContent).toBe("No hay una clave lista para redactar");
+    expect(dialogo.textContent).toContain(mensaje);
+    expect(dialogo.textContent).toContain("Mientras tanto puede agregar su propio proveedor y usarlo desde ya.");
+    expect(llamadas.some((l) => l.ruta.endsWith("/run"))).toBe(false);
+    fireEvent.input(campo, { target: { value: "sk-ant-prueba" } });
+    fireEvent.click(within(dialogo).getByRole("button", { name: "Guardar y continuar" }));
+    await waitFor(() => expect(location.hash).toBe("#/segunda/c1/proceso"));
+  });
+
+  it("si la administración no permite proveedores propios, el diálogo solo explica y no pide ninguna clave", async () => {
+    const mensaje = "La administración configuró la clave de Anthropic en un archivo que no se puede leer. Avise al administrador del sistema.";
+    const sin: EstadoServidor = { ...servidor, api_key: false, clave_estado: "ilegible", clave_mensaje: mensaje, propios_permitidos: false };
+    base(estadoRevision(), { "GET /api/estado-servidor": () => ok(sin) });
+    estadoServidor.value = sin;
+    render(<Documentos caso="c1" />);
+
+    await screen.findByLabelText("Rol de 001.pdf");
+    fireEvent.click(screen.getByRole("button", { name: "Iniciar redacción" }));
+    const dialogo = (await screen.findByRole("heading", { name: "No hay una clave lista para redactar" })).closest("dialog") as HTMLElement;
+    expect(within(dialogo).queryByLabelText("Clave de la API")).toBeNull();
+    expect(dialogo.textContent).toContain("Este servidor no permite proveedores propios: hace falta que la administración corrija la clave.");
+    expect(within(dialogo).getByRole("button", { name: "Entendido" })).toBeTruthy();
+  });
+
+  it("con una clave propia en uso la frase dice que se envía con su propia clave", async () => {
+    base(estadoRevision());
+    estadoServidor.value = { ...servidor, clave_origen: "propio" };
+    render(<Documentos caso="c1" />);
+    expect((await screen.findByText(/Redactar apertura y consideraciones/)).textContent).toBe(
+      "Redactar apertura y consideraciones con Sonnet 5.5 tarda unos minutos y se detiene antes de la decisión. Se envía el texto de los documentos a Anthropic, con su propia clave.",
+    );
   });
 
   it("con Gemini activo pide la clave de Gemini aunque haya clave de Anthropic", async () => {
@@ -527,7 +597,7 @@ describe("Documentos", () => {
     const gemini = (): EstadoServidor => ({ ...servidor, proveedor: "gemini", modelo: "gemini-4-argon", gemini_key: clave });
     const llamadas = base(estadoRevision(), {
       "GET /api/estado-servidor": () => ok(gemini()),
-      "POST /api/gemini-key": () => {
+      "POST /api/ia/proveedores": () => {
         clave = true;
         return ok({ gemini_key: true });
       },
@@ -547,8 +617,7 @@ describe("Documentos", () => {
     fireEvent.input(campo, { target: { value: "AIza-prueba" } });
     fireEvent.click(within(dialogo).getByRole("button", { name: "Guardar y continuar" }));
     await waitFor(() => expect(location.hash).toBe("#/segunda/c1/proceso"));
-    expect(llamadas.find((l) => l.ruta === "/api/gemini-key")?.cuerpo).toEqual({ key: "AIza-prueba" });
-    expect(llamadas.some((l) => l.ruta === "/api/api-key")).toBe(false);
+    expect(llamadas.filter((l) => l.ruta === "/api/ia/proveedores").map((l) => l.cuerpo)).toEqual([{ tipo: "gemini", clave: "AIza-prueba" }]);
   });
 
   it("con Gemini activo y su clave lista no pide la de Anthropic", async () => {
@@ -602,7 +671,7 @@ describe("Documentos", () => {
       base(estadoRevision());
       estadoServidor.value = servidor;
       render(<Documentos caso="c1" />);
-      expect(await frase()).toBe("Redactar apertura y consideraciones con Sonnet 5.5 tarda unos minutos y se detiene antes de la decisión. Se envía el texto de los documentos a Anthropic.");
+      expect(await frase()).toBe("Redactar apertura y consideraciones con Sonnet 5.5 tarda unos minutos y se detiene antes de la decisión. Se envía el texto de los documentos a Anthropic, con la clave que configuró la administración.");
     });
 
     it("si el caso fija otro proveedor y modelo (config.json), nombra los del caso y no los del servidor", async () => {
@@ -612,8 +681,20 @@ describe("Documentos", () => {
       const texto = await frase();
       expect(texto).toContain("con Gemini 4 Argon");
       expect(texto).toContain("a Gemini (Google).");
+      expect(texto).not.toContain("con la clave");
       expect(texto).not.toContain("Sonnet");
       expect(texto).not.toContain("Anthropic");
+    });
+
+    it("si el proveedor del caso no es el activo pero la administración dejó su clave lista, lo dice; con una clave propia activa dice que es propia", async () => {
+      base({ ...estadoRevision(), proveedor_llm: "gemini", modelo_llm: "gemini-4-argon" });
+      estadoServidor.value = { ...servidor, gemini_key: true };
+      const { unmount } = render(<Documentos caso="c1" />);
+      expect(await frase()).toContain("a Gemini (Google), con la clave que configuró la administración.");
+      unmount();
+      estadoServidor.value = { ...servidor, proveedor: "gemini", gemini_key: true, clave_origen: "propio" };
+      render(<Documentos caso="c1" />);
+      expect(await frase()).toContain("a Gemini (Google), con su propia clave.");
     });
 
     it("si el caso fija otro modelo del mismo proveedor, nombra ese modelo", async () => {
@@ -678,7 +759,7 @@ describe("Documentos", () => {
 
       efectivo = { proveedor_llm: "gemini", modelo_llm: "gemini-4-argon" };
       act(() => void (estadoServidor.value = { ...servidor, proveedor: "gemini", modelo: "gemini-4-argon" }));
-      await waitFor(async () => expect(await frase()).toContain("a Gemini (Google)."));
+      await waitFor(async () => expect(await frase()).toContain("a Gemini (Google), con la clave que configuró la administración."));
       expect(await frase()).toContain("con Gemini 4 Argon");
     });
 
@@ -953,7 +1034,7 @@ describe("Documentos", () => {
     let clave = false;
     const llamadas = base(perdido(), {
       "GET /api/estado-servidor": () => ok({ ...servidor, api_key: clave }),
-      "POST /api/api-key": () => {
+      "POST /api/ia/proveedores": () => {
         clave = true;
         return ok({ api_key: true });
       },
@@ -1194,7 +1275,7 @@ describe("Documentos para revisar", () => {
     let clave = false;
     const llamadas = base(estadoRevision(conRevisar()), {
       "GET /api/estado-servidor": () => ok({ ...servidor, api_key: clave }),
-      "POST /api/api-key": () => {
+      "POST /api/ia/proveedores": () => {
         clave = true;
         return ok({ api_key: true });
       },
@@ -1427,7 +1508,7 @@ describe("Piezas obligatorias sin texto legible", () => {
     let clave = false;
     const llamadas = base(estadoRevision(conCiegas([2])), {
       "GET /api/estado-servidor": () => ok({ ...servidor, api_key: clave }),
-      "POST /api/api-key": () => {
+      "POST /api/ia/proveedores": () => {
         clave = true;
         return ok({ api_key: true });
       },

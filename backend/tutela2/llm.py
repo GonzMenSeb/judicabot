@@ -22,7 +22,8 @@ from tutela2.config import (
     niveles_admitidos,
 )
 from tutela2.ingest import ETIQUETA_CERTIFICADO
-from tutela2.jev import clave_valida
+from tutela2 import proveedores
+from tutela2.proveedores import clave_valida
 from tutela2.models import (
     AbogadoLLM,
     AperturaLLM,
@@ -88,6 +89,13 @@ MENSAJE_SIN_CLAVE = {
 }
 
 
+FAMILIAS_CLAVE_RECHAZADA = ("credenciales", "clave_gemini")
+GUIA_CLAVE_ADMINISTRACION = (
+    "Reemplácela en Inteligencia artificial con su propio proveedor y pulse «Continuar», o avise al administrador del sistema: "
+    "la clave que se usó es la que configuró la administración."
+)
+
+
 def _contexto(cfg: Config, nodo: str | None = None, proveedor: str | None = None) -> dict[str, str]:
     proveedor = proveedor or cfg.llm.proveedor
     razonamiento = "el nivel de razonamiento" if proveedor == "gemini" else "el esfuerzo de razonamiento"
@@ -114,8 +122,14 @@ def _error(
     proveedor: str | None = None,
 ) -> ErrorLLM:
     familia = fallos.familia(clave)
+    mensaje = fallos.mensaje(clave, **_contexto(cfg, nodo, proveedor))
+    tipo_clave = proveedor or cfg.llm.proveedor
+    if clave in FAMILIAS_CLAVE_RECHAZADA and tipo_clave in proveedores.VARIABLE_CLAVE:
+        proveedores.registrar_rechazo(tipo_clave)
+        if proveedores.resolver(tipo_clave).origen == "administracion":
+            mensaje = mensaje.replace(fallos.PEDIR_CLAVE, GUIA_CLAVE_ADMINISTRACION)
     return ErrorLLM(
-        fallos.mensaje(clave, **_contexto(cfg, nodo, proveedor)),
+        mensaje,
         familia=clave,
         detalle=fallos.depurar(detalle) if detalle else None,
         sin_coste=familia.sin_coste if sin_coste is None else sin_coste,
@@ -295,11 +309,11 @@ def leer_secciones(user: str) -> dict[str, str]:
 
 
 class AnthropicClient:
-    def __init__(self, client: Any = None):
+    def __init__(self, client: Any = None, clave: str | None = None):
         import anthropic
 
         self._anthropic = anthropic
-        self._client = client or anthropic.Anthropic()
+        self._client = client or (anthropic.Anthropic(api_key=clave) if clave else anthropic.Anthropic())
 
     def estructurado(
         self, nodo: str, system: str, user: str, schema: type[BaseModel], cfg: Config
@@ -466,14 +480,15 @@ def _nombre(valor: Any) -> str:
 
 
 class GeminiClient:
-    def __init__(self, client: Any = None):
+    def __init__(self, client: Any = None, clave: str | None = None):
         self._client = client
+        self._clave = clave
 
     def _cliente(self) -> Any:
         if self._client is None:
             from google import genai
 
-            clave = os.environ.get("GEMINI_API_KEY", "").strip()
+            clave = self._clave or os.environ.get("GEMINI_API_KEY", "").strip()
             if not clave:
                 raise ErrorLLM(MENSAJE_SIN_CLAVE["gemini"], familia="clave_ausente", sin_coste=True)
             if not clave_valida(clave):
@@ -980,20 +995,26 @@ def _exigir_modelos_permitidos(cfg: Config) -> None:
             )
 
 
-def _exigir_clave(cfg: Config) -> None:
-    """Falla antes de abrir el hilo si el proveedor necesita una clave que el servidor no tiene o que no puede ser una clave."""
+def _exigir_clave(cfg: Config) -> proveedores.Resolucion | None:
+    """Falla antes de abrir el hilo si el proveedor necesita una clave que no hay o que no puede ser una clave; devuelve de dónde sale la que se usará.
+
+    Es la del proveedor propio que eligió el usuario o, si no, la que provee la administración (variable o archivo)."""
     proveedor = cfg.llm.proveedor
     variable = VARIABLE_CLAVE.get(proveedor)
     if variable is None:
-        return
-    valor = os.environ.get(variable, "")
-    clave = valor.strip()
-    if not clave:
+        return None
+    r = proveedores.resolver(proveedor)
+    if r.estado == "sin_clave":
         raise ErrorLLM(MENSAJE_SIN_CLAVE[proveedor], familia="clave_ausente", sin_coste=True)
-    if not clave_valida(clave):
+    if r.estado == "ilegible":
+        raise ErrorLLM(fallos.mensaje("clave_ilegible", proveedor=fallos.nombre_proveedor(proveedor)), familia="clave_ilegible", sin_coste=True)
+    if r.estado == "invalida":
         raise _error_clave_invalida(proveedor)
-    if clave != valor:
-        os.environ[variable] = clave
+    if r.origen == "administracion" and r.fuente == "env":
+        crudo = os.environ.get(variable, "")
+        if r.clave != crudo:
+            os.environ[variable] = r.clave or crudo
+    return r
 
 
 def _exigir_tokens(cfg: Config) -> None:
@@ -1011,8 +1032,9 @@ def cliente_para(cfg: Config) -> LLMClient:
     if cfg.llm.proveedor == "fake":
         return FakeClient()
     _exigir_modelos_permitidos(cfg)
-    _exigir_clave(cfg)
+    r = _exigir_clave(cfg)
     _exigir_tokens(cfg)
+    propia = {"clave": r.clave} if r is not None and (r.origen == "propio" or r.fuente == "archivo") else {}
     if cfg.llm.proveedor == "gemini":
-        return GeminiClient()
-    return AnthropicClient()
+        return GeminiClient(**propia)
+    return AnthropicClient(**propia)

@@ -178,13 +178,13 @@ test("el diálogo activo permite volver a entrar sin perder lo escrito", async (
   vigilante.permitir(401, /\/api\//);
   await page.goto("/#/configuracion/ia");
   await entrar(page);
-  await page.getByRole("region", { name: /Anthropic/ }).getByRole("button", { name: /Reemplazar clave|Agregar clave/ }).click();
-  const dialogo = page.getByRole("dialog", { name: /la clave de Anthropic/ });
+  await page.getByRole("region", { name: "Mis proveedores" }).getByRole("button", { name: "Agregar proveedor propio" }).click();
+  const dialogo = page.getByRole("dialog", { name: "Agregar un proveedor propio" });
   const campo = dialogo.getByLabel("Clave de la API de Anthropic");
   const dato = "valor-sintetico-no-se-envia-a-un-proveedor";
   await campo.fill(dato);
   await context.clearCookies();
-  await dialogo.getByRole("button", { name: "Guardar clave" }).click();
+  await dialogo.getByRole("button", { name: "Guardar y usar" }).click();
   const volver = dialogo.getByRole("link", { name: "Entrar de nuevo" });
   await expect(volver).toBeVisible();
   const [otra] = await Promise.all([context.waitForEvent("page"), volver.click()]);

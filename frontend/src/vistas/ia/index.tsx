@@ -1,15 +1,15 @@
+import type { ComponentChildren } from "preact";
 import { useEffect, useId, useRef, useState } from "preact/hooks";
 import { api, esAbortado, mensajeDeError } from "../../api";
-import type { ModoJev, PreferenciasIa, Proveedor, RazonamientoGemini } from "../../api/contrato";
-import { cargarEstadoServidor, claveDe, DATOS_PROVEEDOR, mostrarToast, nombreModelo, porcentaje } from "../../estado";
+import type { ModoJev, PreferenciasIa, ProveedorVista, ProveedoresEstado, RazonamientoGemini } from "../../api/contrato";
+import { cargarEstadoServidor, claveDe, estadoServidor, mostrarToast, nombreModelo, porcentaje } from "../../estado";
 import { Aviso, Boton, Cargando, DialogoSalida } from "../../ui";
-import { DATOS_CLAVE, DialogoClave } from "./DialogoClave";
-import type { TipoClave } from "./DialogoClave";
 import {
   aCuerpo,
   aFormulario,
   avisoTokens,
   CAMPOS_AVANZADOS,
+  conservarEdiciones,
   ESFUERZOS,
   igual,
   leerErrorServidor,
@@ -26,33 +26,11 @@ import type { CampoForm, ErroresForm, Formulario } from "./formulario";
 import { opcionesModelo, OPCIONES_JEV } from "./modelos";
 import { useGuardiaSalida } from "../formato/guardia";
 import { Origen } from "./Origen";
+import { Proveedores } from "./Proveedores";
 import { Tarjetas } from "./Tarjetas";
 import "./estilos.css";
 
-function EstadoClave({ hay, textoSi, textoNo, accion, onAccion }: { hay: boolean; textoSi: string; textoNo: string; accion: [string, string]; onAccion: () => void }) {
-  return (
-    <div class="ia-clave">
-      <div class="estado-clave" role="status">
-        <span class={hay ? "punto" : "punto mal"} aria-hidden="true" />
-        <span>{hay ? textoSi : textoNo}</span>
-      </div>
-      <Boton onClick={onAccion}>{hay ? accion[0] : accion[1]}</Boton>
-    </div>
-  );
-}
-
 const describe = (id: string, error?: string) => (error ? `${id}-d ${id}-e` : `${id}-d`);
-
-const FAMILIA: Record<Proveedor, string> = { anthropic: "Modelos Claude", gemini: "Modelos Gemini" };
-
-const opcionesProveedor = (p: PreferenciasIa) =>
-  (["anthropic", "gemini"] as const).map((valor) => ({
-    valor,
-    titulo: DATOS_PROVEEDOR[valor].nombre,
-    detalle: `${FAMILIA[valor]}. ${claveDe(p, valor) ? "Clave lista." : "Sin clave."}`,
-  }));
-
-const MEMORIA = "La clave vive solo en la memoria del servidor: no se guarda en disco y se pierde al reiniciarlo.";
 
 function MensajeError({ id, texto }: { id: string; texto?: string }) {
   return texto ? (
@@ -74,25 +52,26 @@ export default function InteligenciaArtificial() {
   const [guardando, setGuardando] = useState(false);
   const [guardado, setGuardado] = useState(false);
   const [avanzado, setAvanzado] = useState(false);
-  const [claveAbierta, setClaveAbierta] = useState<TipoClave | null>(null);
+  const [prov, setProv] = useState<ProveedoresEstado | null>(null);
   const idUmbral = useId();
   const idTokens = useId();
   const idReintentos = useId();
-  const idProveedor = useId();
   const idEsfuerzo = useId();
   const idModelo = useId();
   const idModeloGemini = useId();
   const idNivel = useId();
   const idModo = useId();
   const idProximamente = useId();
+  const idMod = useId();
 
   useEffect(() => {
     const controlador = new AbortController();
     setErrorCarga(null);
-    api.get<PreferenciasIa>("/api/ia", { signal: controlador.signal }).then(
-      (datos) => {
+    Promise.all([api.get<PreferenciasIa>("/api/ia", { signal: controlador.signal }), api.get<ProveedoresEstado>("/api/ia/proveedores", { signal: controlador.signal })]).then(
+      ([datos, proveedores]) => {
         setBase(datos);
         setForm(aFormulario(datos));
+        setProv(proveedores);
       },
       (err: unknown) => {
         if (!esAbortado(err)) setErrorCarga(mensajeDeError(err, "No se pudieron cargar las preferencias. Recargue la página e intente de nuevo."));
@@ -146,6 +125,7 @@ export default function InteligenciaArtificial() {
       setGuardado(true);
       mostrarToast("Preferencias guardadas.", { tipo: "ok" });
       void cargarEstadoServidor(true);
+      void api.get<ProveedoresEstado>("/api/ia/proveedores").then(setProv, () => undefined);
     } catch (err) {
       const { campos, generales: otros } = leerErrorServidor(err, "No se pudieron guardar las preferencias.");
       setErrServidor(campos);
@@ -156,14 +136,26 @@ export default function InteligenciaArtificial() {
     }
   };
 
-  const claveGuardada = (tipo: TipoClave) => {
-    setBase((b) => (b ? { ...b, api_key: tipo === "anthropic" || b.api_key, gemini_key: tipo === "gemini" || b.gemini_key, jev_key: tipo === "jev" || b.jev_key, jev_key_invalida: tipo === "jev" ? false : b.jev_key_invalida } : b));
-    setClaveAbierta(null);
-    mostrarToast(`Clave de ${DATOS_CLAVE[tipo].proveedor} guardada.`, { tipo: "ok" });
+  const cambioProveedores = (nuevo: ProveedoresEstado) => {
+    setProv(nuevo);
     void cargarEstadoServidor(true);
   };
 
-  const cabecera = <p class="sub">Qué modelo redacta los borradores y con qué clave.</p>;
+  const restablecer = async () => {
+    try {
+      const nuevo = await api.post<ProveedoresEstado>("/api/ia/restablecer", {});
+      const ia = await api.get<PreferenciasIa>("/api/ia");
+      setProv(nuevo);
+      setForm((f) => (f && base ? conservarEdiciones(f, base, ia) : aFormulario(ia)));
+      setBase(ia);
+      void cargarEstadoServidor(true);
+      mostrarToast("Se restablecieron los ajustes: ahora rige lo que fija la administración.", { tipo: "ok" });
+    } catch (err) {
+      mostrarToast(leerErrorServidor(err, "No se pudieron restablecer los ajustes.").generales.join(" "), { tipo: "error" });
+    }
+  };
+
+  const cabecera = <p class="sub">Quién redacta los borradores y con qué clave.</p>;
 
   if (errorCarga) {
     return (
@@ -176,7 +168,7 @@ export default function InteligenciaArtificial() {
     );
   }
 
-  if (!base || !form) {
+  if (!base || !form || !prov) {
     return (
       <div data-vista="ia" class="ia">
         {cabecera}
@@ -191,8 +183,29 @@ export default function InteligenciaArtificial() {
   const modeloNoPermitido = !base.modelos.includes(base.modelo);
   const sinModelosGemini = base.modelos_gemini.length === 0;
   const modeloGeminiNoPermitido = !base.modelos_gemini.includes(base.gemini.modelo);
-  const nombreActivo = DATOS_PROVEEDOR[form.proveedor].nombre;
+  const activo: ProveedorVista = prov.redaccion.proveedores.find((p) => p.id === prov.redaccion.activo) ?? prov.redaccion.proveedores[0]!;
+  const jevActivo: ProveedorVista = prov.jev.proveedores.find((p) => p.id === prov.jev.activo) ?? prov.jev.proveedores[0]!;
+  const esGemini = activo.tipo === "gemini";
   const estado = cambios ? "Hay cambios sin guardar." : guardado ? "Cambios guardados." : "";
+  const jevListo = jevActivo.estado === "lista" || jevActivo.estado === "rechazada";
+  const servidor = estadoServidor.value;
+  const sinClaveActiva = servidor !== null && !claveDe(servidor, esGemini ? "gemini" : "anthropic");
+
+  const filaSelector = (id: string, etiqueta: string, ayuda: string, opciones: { valor: string; texto: string }[], valor: string, campos: CampoForm[], onCambio: (v: string) => void, origen?: ComponentChildren) => (
+    <div class="campo ia-razonamiento">
+      <label for={id}>{etiqueta}</label>
+      <select id={id} value={valor} aria-describedby={describe(id, errores[campos[0]!])} aria-invalid={errores[campos[0]!] ? "true" : undefined} onChange={(ev) => onCambio(ev.currentTarget.value)}>
+        {opciones.map((o) => (
+          <option key={o.valor} value={o.valor}>
+            {o.texto}
+          </option>
+        ))}
+      </select>
+      <small id={`${id}-d`}>{ayuda}</small>
+      {origen}
+      <MensajeError id={`${id}-e`} texto={errores[campos[0]!]} />
+    </div>
+  );
 
   return (
     <div data-vista="ia" class="ia">
@@ -203,169 +216,97 @@ export default function InteligenciaArtificial() {
         </Aviso>
       )}
       <form ref={raiz} onSubmit={guardar} noValidate>
-        <section class="ia-sec" aria-labelledby={`${idProveedor}-t`}>
-          <h2 id={`${idProveedor}-t`}>Proveedor</h2>
-          <p class="sub" id={`${idProveedor}-d`}>
-            Quién redacta los borradores. Vale para todos los casos desde la siguiente redacción.
+        <Proveedores estado={prov} base={base} onCambio={cambioProveedores} onRestablecer={restablecer} />
+
+        <section class="ia-sec" aria-labelledby={`${idMod}-t`}>
+          <h2 id={`${idMod}-t`}>{esGemini ? "Modelo de Gemini" : "Modelo de Anthropic"}</h2>
+          <p class="sub">
+            {sinClaveActiva && `Todavía no hay una clave lista para ${esGemini ? "Gemini" : "Anthropic"}: estas opciones rigen en cuanto la haya. `}Vale para el proveedor que redacta ahora. Las opciones del otro proveedor se guardan y
+            vuelven cuando lo elija.
           </p>
-          <Tarjetas
-            nombre="proveedor"
-            legenda="Proveedor"
-            class="ia-tarjetas-dos"
-            opciones={opcionesProveedor(base)}
-            valor={form.proveedor}
-            onCambio={(v) => editar({ proveedor: v as Proveedor }, ["proveedor"])}
-            idDescripcion={`${idProveedor}-d`}
-            idError={errores.proveedor ? `${idProveedor}-e` : undefined}
-          />
-          <Origen origen={base.origen.proveedor} />
-          <MensajeError id={`${idProveedor}-e`} texto={errores.proveedor} />
-          {!claveDe(base, form.proveedor) && (
-            <Aviso class="ia-aviso-clave" tipo="alerta" titulo={`Falta la clave de ${nombreActivo}`}>
-              La redacción no funcionará hasta que agregue la clave en la sección {nombreActivo}, más abajo.
+          {activo.modelo ? (
+            <Aviso class="prov-modelo-fijo" tipo="info" titulo={`«${activo.nombre}» fija el modelo ${nombreModelo(activo.modelo)}`}>
+              Mientras este proveedor esté en uso, rige ese modelo. Para otro modelo, quite el proveedor y vuelva a agregarlo.
             </Aviso>
-          )}
-          <Aviso tipo="info" titulo="El texto del expediente sale del despacho">
-            Al redactar, el servidor envía a {nombreActivo} el texto de los documentos del caso, con los datos personales que contengan. Antes de usarlo con casos reales, confirme que los
-            términos de su cuenta excluyen el entrenamiento y la conservación de lo que se envía (art. 8.6 del Acuerdo PCSJA24-12243).
-          </Aviso>
-        </section>
-
-        <section class="ia-sec" aria-labelledby="ia-anthropic-t">
-          <h2 id="ia-anthropic-t">Anthropic</h2>
-          <p class="sub">{MEMORIA}</p>
-          <EstadoClave
-            hay={base.api_key}
-            textoSi="Hay una clave lista."
-            textoNo="No hay clave. Agréguela para elegir el modelo de Anthropic."
-            accion={["Reemplazar clave", "Agregar clave"]}
-            onAccion={() => setClaveAbierta("anthropic")}
-          />
-          {base.api_key && (
-            <div class="ia-opciones">
-              <h3 id={`${idModelo}-t`}>Modelo</h3>
-              {sinModelos ? (
-                <Aviso tipo="alerta" titulo="No hay modelos permitidos en este servidor">
-                  La configuración del servidor (TUTELA2_MODELOS_PERMITIDOS) no deja ningún modelo disponible, así que la redacción no funcionará hasta que se corrija.
+          ) : esGemini ? (
+            sinModelosGemini ? (
+              <Aviso tipo="alerta" titulo="No hay modelos de Gemini permitidos en este servidor">
+                La configuración del servidor (TUTELA2_MODELOS_PERMITIDOS) no deja ningún modelo de Gemini disponible, así que con este proveedor la redacción no funcionará hasta que se corrija.
+              </Aviso>
+            ) : (
+              <>
+                {modeloGeminiNoPermitido && (
+                  <Aviso tipo="alerta" titulo="El modelo de Gemini guardado no está permitido en este servidor">
+                    El modelo guardado ({nombreModelo(base.gemini.modelo)}) no está entre los que este servidor permite, y la redacción con Gemini fallará mientras no elija uno de los disponibles y guarde.
+                  </Aviso>
+                )}
+                <div>
+                  <Tarjetas
+                    nombre="modelo-gemini"
+                    legenda="Modelo de Gemini"
+                    opciones={opcionesModelo(base.modelos_gemini)}
+                    valor={form.modeloGemini}
+                    onCambio={(v) => editar({ modeloGemini: v, razonamiento: nivelAjustado(base, v, form.razonamiento) }, ["gemini_modelo", "razonamiento"])}
+                    idError={errores.gemini_modelo ? `${idModeloGemini}-e` : undefined}
+                  />
+                  <Origen origen={base.origen["gemini.modelo"]} />
+                  <MensajeError id={`${idModeloGemini}-e`} texto={errores.gemini_modelo} />
+                </div>
+              </>
+            )
+          ) : sinModelos ? (
+            <Aviso tipo="alerta" titulo="No hay modelos permitidos en este servidor">
+              La configuración del servidor (TUTELA2_MODELOS_PERMITIDOS) no deja ningún modelo disponible, así que la redacción no funcionará hasta que se corrija.
+            </Aviso>
+          ) : (
+            <>
+              {modeloNoPermitido && (
+                <Aviso tipo="alerta" titulo="El modelo guardado no está permitido en este servidor">
+                  El modelo guardado ({nombreModelo(base.modelo)}) no está entre los que este servidor permite, y la redacción fallará mientras no elija uno de los disponibles y guarde.
                 </Aviso>
-              ) : (
-                <>
-                  {modeloNoPermitido && (
-                    <Aviso tipo="alerta" titulo="El modelo guardado no está permitido en este servidor">
-                      El modelo guardado ({nombreModelo(base.modelo)}) no está entre los que este servidor permite, y la redacción fallará mientras no elija uno de los disponibles y guarde.
-                    </Aviso>
-                  )}
-                  <div>
-                    <Tarjetas
-                      nombre="modelo"
-                      legenda="Modelo de Anthropic"
-                      opciones={opcionesModelo(base.modelos)}
-                      valor={form.modelo}
-                      onCambio={(v) => editar({ modelo: v }, ["modelo"])}
-                      idError={errores.modelo ? `${idModelo}-e` : undefined}
-                    />
-                    <Origen origen={base.origen.modelo} />
-                    <MensajeError id={`${idModelo}-e`} texto={errores.modelo} />
-                  </div>
-                  <div class="campo ia-razonamiento">
-                    <label for={idEsfuerzo}>Esfuerzo de razonamiento</label>
-                    <select
-                      id={idEsfuerzo}
-                      value={form.effort}
-                      aria-describedby={describe(idEsfuerzo, errores.effort)}
-                      aria-invalid={errores.effort ? "true" : undefined}
-                      onChange={(ev) => editar({ effort: ev.currentTarget.value as Formulario["effort"] }, ["effort"])}
-                    >
-                      {ESFUERZOS.map((o) => (
-                        <option key={o.valor} value={o.valor}>
-                          {o.texto}
-                        </option>
-                      ))}
-                    </select>
-                    <small id={`${idEsfuerzo}-d`}>Más esfuerzo razona más a fondo, pero tarda más y cuesta más.</small>
-                    <Origen origen={base.origen.effort} />
-                    <MensajeError id={`${idEsfuerzo}-e`} texto={errores.effort} />
-                  </div>
-                </>
               )}
-            </div>
+              <div>
+                <Tarjetas
+                  nombre="modelo"
+                  legenda="Modelo de Anthropic"
+                  opciones={opcionesModelo(base.modelos)}
+                  valor={form.modelo}
+                  onCambio={(v) => editar({ modelo: v }, ["modelo"])}
+                  idError={errores.modelo ? `${idModelo}-e` : undefined}
+                />
+                <Origen origen={base.origen.modelo} />
+                <MensajeError id={`${idModelo}-e`} texto={errores.modelo} />
+              </div>
+            </>
           )}
-        </section>
-
-        <section class="ia-sec" aria-labelledby="ia-gemini-t">
-          <h2 id="ia-gemini-t">Gemini (Google)</h2>
-          <p class="sub">{MEMORIA}</p>
-          <Aviso class="ia-aviso-datos" tipo="alerta" titulo="Con una clave gratuita, Google puede usar lo que se envía">
-            Si la clave es del nivel gratuito, Google puede usar el contenido que recibe y las respuestas para mejorar sus productos, y personas pueden revisarlo. Para casos reales use una clave de un
-            proyecto de Google Cloud con la facturación activa: con ella Google no usa las instrucciones ni las respuestas para mejorar sus productos (
-            <a href="https://aistudio.google.com/docs/terms" target="_blank" rel="noreferrer">
-              Condiciones adicionales de la API de Gemini
-            </a>
-            ).
-          </Aviso>
-          <EstadoClave
-            hay={base.gemini_key}
-            textoSi="Hay una clave lista."
-            textoNo="No hay clave. Agréguela para elegir el modelo de Gemini."
-            accion={["Reemplazar clave", "Agregar clave"]}
-            onAccion={() => setClaveAbierta("gemini")}
-          />
-          {base.gemini_key && (
-            <div class="ia-opciones">
-              <h3 id={`${idModeloGemini}-t`}>Modelo</h3>
-              {sinModelosGemini ? (
-                <Aviso tipo="alerta" titulo="No hay modelos de Gemini permitidos en este servidor">
-                  La configuración del servidor (TUTELA2_MODELOS_PERMITIDOS) no deja ningún modelo de Gemini disponible, así que con este proveedor la redacción no funcionará hasta que se corrija.
-                </Aviso>
-              ) : (
-                <>
-                  {modeloGeminiNoPermitido && (
-                    <Aviso tipo="alerta" titulo="El modelo de Gemini guardado no está permitido en este servidor">
-                      El modelo guardado ({nombreModelo(base.gemini.modelo)}) no está entre los que este servidor permite, y la redacción con Gemini fallará mientras no elija uno de los disponibles y guarde.
-                    </Aviso>
-                  )}
-                  <div>
-                    <Tarjetas
-                      nombre="modelo-gemini"
-                      legenda="Modelo de Gemini"
-                      opciones={opcionesModelo(base.modelos_gemini)}
-                      valor={form.modeloGemini}
-                      onCambio={(v) => editar({ modeloGemini: v, razonamiento: nivelAjustado(base, v, form.razonamiento) }, ["gemini_modelo", "razonamiento"])}
-                      idError={errores.gemini_modelo ? `${idModeloGemini}-e` : undefined}
-                    />
-                    <Origen origen={base.origen["gemini.modelo"]} />
-                    <MensajeError id={`${idModeloGemini}-e`} texto={errores.gemini_modelo} />
-                  </div>
-                  <div class="campo ia-razonamiento">
-                    <label for={idNivel}>Nivel de razonamiento</label>
-                    <select
-                      id={idNivel}
-                      value={form.razonamiento}
-                      aria-describedby={describe(idNivel, errores.razonamiento)}
-                      aria-invalid={errores.razonamiento ? "true" : undefined}
-                      onChange={(ev) => editar({ razonamiento: ev.currentTarget.value as RazonamientoGemini }, ["razonamiento"])}
-                    >
-                      {NIVELES_GEMINI.filter((o) => nivelesDe(base, form.modeloGemini).includes(o.valor)).map((o) => (
-                        <option key={o.valor} value={o.valor}>
-                          {o.texto}
-                        </option>
-                      ))}
-                    </select>
-                    <small id={`${idNivel}-d`}>Solo los niveles que admite {nombreModelo(form.modeloGemini)}. Más razonamiento piensa más a fondo, pero tarda más y cuesta más.</small>
-                    <Origen origen={base.origen["gemini.razonamiento"]} />
-                    <MensajeError id={`${idNivel}-e`} texto={errores.razonamiento} />
-                  </div>
-                </>
+          {esGemini
+            ? filaSelector(
+                idNivel,
+                "Nivel de razonamiento",
+                `Solo los niveles que admite ${nombreModelo(activo.modelo ?? form.modeloGemini)}. Más razonamiento piensa más a fondo, pero tarda más y cuesta más.`,
+                NIVELES_GEMINI.filter((o) => nivelesDe(base, activo.modelo ?? form.modeloGemini).includes(o.valor)).map((o) => ({ valor: o.valor, texto: o.texto })),
+                form.razonamiento,
+                ["razonamiento"],
+                (v) => editar({ razonamiento: v as RazonamientoGemini }, ["razonamiento"]),
+                <Origen origen={base.origen["gemini.razonamiento"]} />,
+              )
+            : filaSelector(
+                idEsfuerzo,
+                "Esfuerzo de razonamiento",
+                "Más esfuerzo razona más a fondo, pero tarda más y cuesta más.",
+                ESFUERZOS.map((o) => ({ valor: o.valor, texto: o.texto })),
+                form.effort,
+                ["effort"],
+                (v) => editar({ effort: v as Formulario["effort"] }, ["effort"]),
+                <Origen origen={base.origen.effort} />,
               )}
-            </div>
-          )}
         </section>
 
         <section class="ia-sec" aria-labelledby={`${idModo}-t`}>
-          <h2 id={`${idModo}-t`}>Jev, segunda opinión</h2>
+          <h2 id={`${idModo}-t`}>Jev, segunda opinión: modo</h2>
           <p class="sub" id={`${idModo}-d`}>
             Verifica los roles de los documentos y los datos del fallo de primera instancia. Nunca decide el sentido del fallo. El modo rige cuando se lee el expediente (al crear el caso o con «Volver a leer el
-            expediente», en Documentos): los casos ya leídos no cambian hasta entonces.
+            expediente», en Documentos): los casos ya leídos no cambian hasta entonces. La clave se elige arriba, en Mis proveedores.
           </p>
           <Tarjetas
             nombre="jev"
@@ -384,8 +325,11 @@ export default function InteligenciaArtificial() {
           {encendido && (
             <div class="ia-jev-detalle">
               <Aviso tipo="alerta" titulo="Esta información sale del despacho">
-                Con Jev encendido se envían a TypeSafe AI fragmentos del expediente: la cabecera de cada documento y la cola del fallo de primera instancia, nunca el expediente completo. Antes de usarlo con
-                casos reales, confirme que sus términos cumplen el artículo 8.6 del Acuerdo PCSJA24-12243.
+                Con Jev encendido se envían a TypeSafe AI fragmentos del expediente: la cabecera de cada documento y la cola del fallo de primera instancia, nunca el expediente completo.{" "}
+                {jevListo
+                  ? `Se consulta con ${jevActivo.origen === "administracion" ? "la clave que configuró la administración" : `su propia clave («${jevActivo.nombre}»)`}. `
+                  : "Todavía no hay una clave de Jev lista, así que no se le consulta aunque esté encendido. "}
+                Antes de usarlo con casos reales, confirme que sus términos cumplen el artículo 8.6 del Acuerdo PCSJA24-12243.
               </Aviso>
               <div class="campo">
                 <label for={idUmbral}>Confianza mínima de Jev</label>
@@ -408,17 +352,6 @@ export default function InteligenciaArtificial() {
                 <Origen origen={base.origen["jev.umbral"]} />
                 <MensajeError id={`${idUmbral}-e`} texto={errores.umbral} />
               </div>
-              <EstadoClave
-                hay={base.jev_key}
-                textoSi="Hay una clave de Jev lista."
-                textoNo={
-                  base.jev_key_invalida
-                    ? "La clave de Jev de la variable JEV_API_KEY no es válida: solo admite caracteres ASCII visibles, sin espacios ni saltos de línea. Corríjala o ingrese una nueva con el botón; mientras tanto no se le consulta."
-                    : "No hay clave de Jev. Sin ella no se le consulta, aunque esté encendido."
-                }
-                accion={base.jev_key_invalida ? ["Reemplazar clave", "Reemplazar clave"] : ["Reemplazar clave", "Agregar clave"]}
-                onAccion={() => setClaveAbierta("jev")}
-              />
             </div>
           )}
         </section>
@@ -502,15 +435,9 @@ export default function InteligenciaArtificial() {
       </form>
       {guardia.destino !== null && (
         <DialogoSalida abierto onQuedarse={guardia.quedarse} onSalir={guardia.salir}>
-          <p>Si sale ahora, pierde los cambios que hizo en las preferencias de Inteligencia artificial (proveedor, modelo o modo de Jev): no se aplicaron.</p>
+          <p>Si sale ahora, pierde los cambios que hizo en las preferencias de Inteligencia artificial (modelo o modo de Jev): no se aplicaron.</p>
         </DialogoSalida>
       )}
-      <DialogoClave
-        tipo={claveAbierta}
-        existente={claveAbierta === "jev" ? base.jev_key : claveAbierta === "gemini" ? base.gemini_key : base.api_key}
-        onCerrar={() => setClaveAbierta(null)}
-        onGuardada={claveGuardada}
-      />
     </div>
   );
 }

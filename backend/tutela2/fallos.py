@@ -6,6 +6,8 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from tutela2 import proveedores
+
 ARCHIVO = "fallos_ia.jsonl"
 
 _VARIABLES_SECRETAS = ("ANTHROPIC_API_KEY", "GEMINI_API_KEY", "JEV_API_KEY", "JUDICABOT_PASSWORD")
@@ -19,6 +21,8 @@ def depurar(texto: str) -> str:
         valor = os.environ.get(variable, "").strip()
         if len(valor) >= 8:
             texto = texto.replace(valor, _OCULTO)
+    for valor in proveedores.secretos():
+        texto = texto.replace(valor, _OCULTO)
     return _PATRON_SECRETO.sub(_OCULTO, texto)
 
 
@@ -84,7 +88,7 @@ def _p(texto: str) -> re.Pattern[str]:
 
 
 NUNCA = re.compile(r"(?!)")
-_PEDIR_CLAVE = "Reemplácela en Inteligencia artificial y pulse «Continuar»."
+PEDIR_CLAVE = "Reemplácela en Inteligencia artificial y pulse «Continuar»."
 _REINTENTAR = "Pulse «Continuar» para reintentar; si persiste, avise al administrador."
 
 # Única tabla de familias del error del proveedor; ``llm`` la consulta por ``clave`` y ``sin_coste(registro)`` por el
@@ -102,7 +106,14 @@ FAMILIAS: tuple[Familia, ...] = (
         True,
         _p(r"tiene caracteres no válidos"),
         "La clave de la API de {proveedor} ({variable}) tiene caracteres no válidos (solo se admite ASCII visible, sin espacios ni saltos de línea).",
-        "Vuelva a agregarla en Inteligencia artificial.",
+        "Avise al administrador del sistema (la clave la configura la administración) o agregue su propio proveedor en Inteligencia artificial.",
+    ),
+    Familia(
+        "clave_ilegible",
+        True,
+        _p(r"archivo que no se puede leer"),
+        "La clave de {proveedor} que configuró la administración está en un archivo que no se puede leer.",
+        "Avise al administrador del sistema, o agregue su propio proveedor en Inteligencia artificial.",
     ),
     Familia(
         "conexion_indeterminada",
@@ -123,7 +134,7 @@ FAMILIAS: tuple[Familia, ...] = (
         True,
         _p(r"API key not valid"),
         "{proveedor} rechazó la clave de la API: no es válida, fue revocada o no tiene permiso para este modelo.",
-        _PEDIR_CLAVE,
+        PEDIR_CLAVE,
     ),
     Familia(
         "contexto",
@@ -140,7 +151,7 @@ FAMILIAS: tuple[Familia, ...] = (
             r"|^Error del proveedor \(ClientError\): 40[13] "
         ),
         "{proveedor} rechazó la clave de la API: no es válida, fue revocada o no tiene permiso para este modelo.",
-        _PEDIR_CLAVE,
+        PEDIR_CLAVE,
     ),
     Familia(
         "modelo",

@@ -35,7 +35,7 @@ from tutela2.config import Config
 from tutela2.esquemas import SalidasRespuesta
 from tutela2.estaticos import SIN_GZIP, CabecerasEstaticas
 from tutela2 import jev
-from tutela2.jev import clave_valida
+from tutela2 import proveedores
 from tutela2.models import limpiar_control
 from tutela2.preferencias import Preferencias
 
@@ -120,7 +120,6 @@ class DescartarCorreccionBody(BaseModel):
     punto: str = Field(min_length=1, max_length=128)
 
 
-MAX_CLAVE = 1024
 
 
 class ApiKeyBody(BaseModel):
@@ -137,6 +136,14 @@ class EstadoServidor(BaseModel):
     gemini_key: bool
     jev_key: bool
     jev_key_invalida: bool
+    clave_origen: Literal["administracion", "propio"] = Field(
+        description="De quién es la clave que usaría hoy el proveedor que redacta: la de la administración o la de un proveedor propio del usuario."
+    )
+    clave_estado: Literal["lista", "sin_clave", "invalida", "ilegible", "rechazada"] = Field(
+        description="Estado de esa clave; «lista» es que está presente y bien formada (no se prueba con el proveedor hasta usarla)."
+    )
+    clave_mensaje: str | None = Field(description="Qué pasa y quién debe corregirlo cuando la clave no está lista; `null` si está lista.")
+    propios_permitidos: bool = Field(description="`false` si la administración no deja agregar proveedores propios en este servidor.")
     modelo: str
     modelos: list[str]
     modelos_gemini: list[str]
@@ -321,7 +328,7 @@ def _comando(
     from tutela2 import preferencias
 
     api = _api()
-    preferencias.aplicar_entorno(preferencias.leer(_preferencias()))
+    preferencias.aplicar_entorno(preferencias.leer_que_rige(_preferencias()))
     # ``descartar`` y ``solo_agregados`` solo se pasan cuando son verdaderos: los módulos falsos de las pruebas definen ``nuevo(caso_dir)``.
     if cmd == "nuevo":
         opciones = {**({"descartar": True} if descartar else {}), **({"solo_agregados": True} if solo_agregados else {})}
@@ -414,9 +421,9 @@ def preferencias_efectivas() -> Preferencias:
     así que borrarlo o editarlo a mano con el servidor encendido surte efecto sin reiniciar."""
     from tutela2 import preferencias
 
-    guardadas = preferencias.leer(_preferencias())
+    guardadas = preferencias.leer_que_rige(_preferencias())
     preferencias.aplicar_entorno(guardadas)
-    return preferencias.efectivas(guardadas)
+    return proveedores.con_proveedor_propio(preferencias.efectivas(guardadas))
 
 
 def modelo_actual() -> str:
@@ -441,11 +448,6 @@ def proveedor_del_caso(caso_dir: Path) -> str | None:
     return llm_del_caso(caso_dir)[0]
 
 
-def _clave_lista(variable: str) -> bool:
-    clave = os.environ.get(variable, "").strip()
-    return bool(clave) and clave_valida(clave)
-
-
 def _festivos_cercanos() -> list[str]:
     anio = termino.hoy().year
     return sorted(dia.isoformat() for a in (anio - 1, anio, anio + 1) for dia in festivos.festivos(a))
@@ -456,13 +458,19 @@ def estado_servidor() -> dict[str, Any]:
     from tutela2 import preferencias
 
     efectivas = preferencias_efectivas()
-    jev_key, jev_key_invalida = jev.estado_clave()
+    proveedor = preferencias.proveedor_activo(efectivas)
+    clave = proveedores.resolver(proveedor)
+    jev_key, jev_key_invalida = proveedores.estado_jev()
     return {
-        "proveedor": preferencias.proveedor_activo(efectivas),
-        "api_key": _clave_lista("ANTHROPIC_API_KEY"),
-        "gemini_key": _clave_lista("GEMINI_API_KEY"),
+        "proveedor": proveedor,
+        "api_key": proveedores.clave_lista("anthropic"),
+        "gemini_key": proveedores.clave_lista("gemini"),
         "jev_key": jev_key,
         "jev_key_invalida": jev_key_invalida,
+        "clave_origen": clave.origen,
+        "clave_estado": clave.estado,
+        "clave_mensaje": proveedores.describir(clave.estado, proveedor, clave.origen),
+        "propios_permitidos": proveedores.propios_permitidos(),
         "modelo": preferencias.modelo_activo(efectivas),
         "modelos": list(cfgmod.modelos_permitidos()),
         "modelos_gemini": list(cfgmod.modelos_permitidos("gemini")),
@@ -481,53 +489,31 @@ def elegir_modelo(body: ModeloBody) -> dict[str, str]:
     return {"modelo": body.modelo}
 
 
-PREFIJO_CLAVE_ANTHROPIC = "sk-ant-"
+def _clave_propia(tipo: str, body: ApiKeyBody) -> None:
+    """Las rutas de siempre para guardar una clave: ahora agregan (o reemplazan) un proveedor propio del usuario y lo eligen.
+
+    Ya no pisan la variable de entorno, así que la clave de la administración no se pierde."""
+    try:
+        proveedores.agregar(tipo, body.key, id=f"propio-{tipo}")
+    except proveedores.ErrorProveedor as e:
+        raise HTTPException(e.estado, str(e)) from e
 
 
-def _clave_larga(proveedor: str) -> str:
-    return f"La clave de {proveedor} es demasiado larga (admite hasta {MAX_CLAVE} caracteres): copie solo la clave, sin el resto del texto."
-
-
-@app.post("/api/api-key")
+@app.post("/api/api-key", deprecated=True, description="Obsoleta: use POST /api/ia/proveedores.")
 def guardar_api_key(body: ApiKeyBody) -> dict[str, bool]:
-    key = body.key.strip()
-    if not key:
-        raise HTTPException(422, "La clave de Anthropic no puede estar vacía.")
-    if len(key) > MAX_CLAVE:
-        raise HTTPException(422, _clave_larga("Anthropic"))
-    if not clave_valida(key):
-        raise HTTPException(422, "La clave de Anthropic solo admite caracteres ASCII visibles, sin espacios ni saltos de línea.")
-    if not key.startswith(PREFIJO_CLAVE_ANTHROPIC) and not os.environ.get("ANTHROPIC_BASE_URL", "").strip():
-        raise HTTPException(
-            422, f"La clave de Anthropic debe empezar por «{PREFIJO_CLAVE_ANTHROPIC}». Copie la clave completa desde la consola de Anthropic."
-        )
-    os.environ["ANTHROPIC_API_KEY"] = key
+    _clave_propia("anthropic", body)
     return {"api_key": True}
 
 
-@app.post("/api/gemini-key")
+@app.post("/api/gemini-key", deprecated=True, description="Obsoleta: use POST /api/ia/proveedores.")
 def guardar_gemini_key(body: ApiKeyBody) -> dict[str, bool]:
-    key = body.key.strip()
-    if not key:
-        raise HTTPException(422, "La clave de Gemini no puede estar vacía.")
-    if len(key) > MAX_CLAVE:
-        raise HTTPException(422, _clave_larga("Gemini"))
-    if not clave_valida(key):
-        raise HTTPException(422, "La clave de Gemini solo admite caracteres ASCII visibles, sin espacios ni saltos de línea.")
-    os.environ["GEMINI_API_KEY"] = key
+    _clave_propia("gemini", body)
     return {"gemini_key": True}
 
 
-@app.post("/api/jev-key")
+@app.post("/api/jev-key", deprecated=True, description="Obsoleta: use POST /api/ia/proveedores.")
 def guardar_jev_key(body: ApiKeyBody) -> dict[str, bool]:
-    key = body.key.strip()
-    if not key:
-        raise HTTPException(422, "La clave de Jev no puede estar vacía.")
-    if len(key) > MAX_CLAVE:
-        raise HTTPException(422, _clave_larga("Jev"))
-    if not clave_valida(key):
-        raise HTTPException(422, "La clave de Jev solo admite caracteres ASCII visibles, sin espacios ni saltos de línea.")
-    os.environ["JEV_API_KEY"] = key
+    _clave_propia("jev", body)
     return {"jev_key": True}
 
 
@@ -818,6 +804,7 @@ for _modulo in (
     "rutas_apoderados",
     "rutas_ajustes_apoderados",
     "rutas_expediente",
+    "rutas_proveedores",
 ):
     try:
         _m = importlib.import_module(f"tutela2.{_modulo}")
@@ -991,6 +978,7 @@ def main() -> None:
         almacenamiento.preparar_carpeta(cache, cfgmod.VARIABLE_CACHE if os.environ.get(cfgmod.VARIABLE_CACHE, "").strip() else "cache_dir")
     except almacenamiento.ErrorAlmacenamiento as e:
         log.warning("%s Se sigue sin caché: el OCR se repetirá en cada lectura y no se podrá guardar el dataset de sentencias.", e)
+    proveedores.registrar_arranque(_preferencias())
     uvicorn.run(app, host=host, port=puerto, proxy_headers=bool(proxies), forwarded_allow_ips=proxies)
 
 

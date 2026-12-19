@@ -1,5 +1,5 @@
 import { ErrorApi } from "../../api/cliente";
-import type { PreferenciasIa, PreferenciasIaCuerpo } from "../../api/contrato";
+import type { PreferenciasIa, PreferenciasIaCuerpo, ProveedorNuevo, ProveedorVista, ProveedoresEstado } from "../../api/contrato";
 import type { MockRuta } from "../../api/mock";
 
 let preferencias: PreferenciasIa = {
@@ -15,7 +15,7 @@ let preferencias: PreferenciasIa = {
   },
   api_key: true,
   gemini_key: false,
-  jev_key: false,
+  jev_key: true,
   jev_key_invalida: false,
   jev: { modo: "apagado", umbral: 0.9 },
   effort: "high",
@@ -35,6 +35,36 @@ let preferencias: PreferenciasIa = {
   aviso: null,
 };
 
+const admin = (id: string, tipo: ProveedorVista["tipo"], nombre: string): ProveedorVista => ({
+  id,
+  tipo,
+  nombre,
+  origen: "administracion",
+  modelo: null,
+  estado: "lista",
+  mensaje: null,
+  predeterminado: true,
+  activo: true,
+  eliminable: false,
+});
+
+let propios: ProveedorVista[] = [];
+let activoRedaccion = "admin-anthropic";
+let activoJev = "admin-jev";
+
+function proveedores(): ProveedoresEstado {
+  const redaccion = [admin("admin-anthropic", "anthropic", "Anthropic"), ...propios.filter((p) => p.tipo !== "jev")];
+  const jev = [admin("admin-jev", "jev", "Jev (TypeSafe AI)"), ...propios.filter((p) => p.tipo === "jev")];
+  return {
+    propios_permitidos: true,
+    max_propios: 6,
+    propios_persisten: false,
+    redaccion: { activo: activoRedaccion, predeterminado: "admin-anthropic", proveedores: redaccion.map((p) => ({ ...p, activo: p.id === activoRedaccion })) },
+    jev: { activo: activoJev, predeterminado: "admin-jev", proveedores: jev.map((p) => ({ ...p, activo: p.id === activoJev })) },
+    ajustes_guardados: [],
+  };
+}
+
 function errores(cuerpo: PreferenciasIaCuerpo): { campo: string; mensaje: string }[] {
   const lista: { campo: string; mensaje: string }[] = [];
   if (cuerpo.modelo !== undefined && !preferencias.modelos.includes(cuerpo.modelo)) lista.push({ campo: "modelo", mensaje: "debe ser uno de: claude-sonnet-5-5, claude-haiku-5-5 o claude-opus-5-5." });
@@ -51,7 +81,7 @@ function errores(cuerpo: PreferenciasIaCuerpo): { campo: string; mensaje: string
   return lista;
 }
 
-const claveDe = (cuerpo: unknown): string => (typeof cuerpo === "object" && cuerpo !== null && "key" in cuerpo ? String(cuerpo.key).trim() : "");
+const idDe = (ruta: string) => decodeURIComponent(/\/api\/ia\/proveedores\/([^/]+)/.exec(ruta)?.[1] ?? "");
 
 export const mocks: MockRuta[] = [
   { metodo: "GET", ruta: "/api/ia", respuesta: () => structuredClone(preferencias) },
@@ -66,36 +96,45 @@ export const mocks: MockRuta[] = [
       return structuredClone(preferencias);
     },
   },
+  { metodo: "GET", ruta: "/api/ia/proveedores", respuesta: () => proveedores() },
   {
     metodo: "POST",
-    ruta: "/api/api-key",
+    ruta: "/api/ia/proveedores",
     respuesta: ({ cuerpo }) => {
-      if (!claveDe(cuerpo)) throw new ErrorApi(422, "La clave de Anthropic no puede estar vacía.", "La clave de Anthropic no puede estar vacía.");
-      preferencias = { ...preferencias, api_key: true };
-      return { api_key: true };
+      const nuevo = cuerpo as ProveedorNuevo;
+      if (!nuevo.clave.trim()) throw new ErrorApi(422, `La clave de ${nuevo.tipo === "jev" ? "Jev" : nuevo.tipo === "gemini" ? "Gemini" : "Anthropic"} no puede estar vacía.`, "Error 422");
+      const id = `propio-${propios.length + 1}`;
+      propios = [
+        ...propios,
+        { id, tipo: nuevo.tipo, nombre: nuevo.nombre ?? `${nuevo.tipo === "gemini" ? "Gemini" : nuevo.tipo === "jev" ? "Jev" : "Anthropic"} (propio)`, origen: "propio", modelo: nuevo.modelo ?? null, estado: "lista", mensaje: null, predeterminado: false, activo: false, eliminable: true },
+      ];
+      if (nuevo.tipo === "jev") activoJev = id;
+      else activoRedaccion = id;
+      return proveedores();
     },
   },
   {
-    metodo: "POST",
-    ruta: "/api/gemini-key",
-    respuesta: ({ cuerpo }) => {
-      if (!claveDe(cuerpo)) throw new ErrorApi(422, "La clave de Gemini no puede estar vacía.", "La clave de Gemini no puede estar vacía.");
-      preferencias = { ...preferencias, gemini_key: true };
-      return { gemini_key: true };
+    metodo: "PUT",
+    ruta: /\/api\/ia\/proveedores\/[^/]+\/activo$/,
+    respuesta: ({ ruta }) => {
+      const id = idDe(ruta);
+      const tipo = id === "admin-jev" ? "jev" : propios.find((p) => p.id === id)?.tipo;
+      if (tipo === "jev") activoJev = id;
+      else activoRedaccion = id;
+      return proveedores();
     },
   },
   {
-    metodo: "POST",
-    ruta: "/api/jev-key",
-    respuesta: ({ cuerpo }) => {
-      const clave = claveDe(cuerpo);
-      if (!clave) throw new ErrorApi(422, "La clave de Jev no puede estar vacía.", "La clave de Jev no puede estar vacía.");
-      if (!/^[\x21-\x7e]+$/.test(clave)) {
-        const mensaje = "La clave de Jev solo admite caracteres ASCII visibles, sin espacios ni saltos de línea.";
-        throw new ErrorApi(422, mensaje, mensaje);
-      }
-      preferencias = { ...preferencias, jev_key: true };
-      return { jev_key: true };
+    metodo: "DELETE",
+    ruta: /\/api\/ia\/proveedores\/[^/]+$/,
+    respuesta: ({ ruta }) => {
+      const id = idDe(ruta);
+      if (id.startsWith("admin-")) throw new ErrorApi(403, "El proveedor de la administración no se puede quitar desde la aplicación.", "Error 403");
+      propios = propios.filter((p) => p.id !== id);
+      if (activoRedaccion === id) activoRedaccion = "admin-anthropic";
+      if (activoJev === id) activoJev = "admin-jev";
+      return proveedores();
     },
   },
+  { metodo: "POST", ruta: "/api/ia/restablecer", respuesta: () => proveedores() },
 ];

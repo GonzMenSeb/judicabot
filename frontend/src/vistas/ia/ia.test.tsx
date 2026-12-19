@@ -1,8 +1,8 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/preact";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mensajeServidor } from "../../api/cliente";
-import type { PreferenciasIa } from "../../api/contrato";
-import { toasts } from "../../estado";
+import type { AjusteGuardado, PreferenciasIa, ProveedorVista, ProveedoresEstado } from "../../api/contrato";
+import { estadoServidor as senalServidor, toasts } from "../../estado";
 import { Configuracion } from "../../rutas/Configuracion";
 import { coincidir, configuracion, ruta } from "../../rutas/router";
 import InteligenciaArtificial from "./index";
@@ -54,7 +54,7 @@ function simular(rutas: Record<string, Manejador>) {
 }
 
 const estadoServidor: Manejador = () => ({
-  cuerpo: { proveedor: "anthropic", api_key: true, gemini_key: false, jev_key: false, jev_key_invalida: false, modelo: "claude-sonnet-5-5", modelos: [], modelos_gemini: [] },
+  cuerpo: { proveedor: "anthropic", api_key: true, gemini_key: false, jev_key: false, jev_key_invalida: false, clave_origen: "administracion", clave_estado: "lista", clave_mensaje: null, propios_permitidos: true, modelo: "claude-sonnet-5-5", modelos: [], modelos_gemini: [] },
 });
 
 const fusionar = (estado: PreferenciasIa, cuerpo: unknown): PreferenciasIa => {
@@ -62,10 +62,54 @@ const fusionar = (estado: PreferenciasIa, cuerpo: unknown): PreferenciasIa => {
   return { ...estado, ...c, jev: { ...estado.jev, ...c.jev }, gemini: { ...estado.gemini, ...c.gemini } };
 };
 
-async function montar(extra: Record<string, Manejador> = {}, inicial: PreferenciasIa = base()) {
-  const llamadas = simular({ "GET /api/ia": () => ({ cuerpo: inicial }), "GET /api/estado-servidor": estadoServidor, ...extra });
+const adminAnthropic = (extra: Partial<ProveedorVista> = {}): ProveedorVista => ({
+  id: "admin-anthropic",
+  tipo: "anthropic",
+  nombre: "Anthropic",
+  origen: "administracion",
+  modelo: null,
+  estado: "lista",
+  mensaje: null,
+  predeterminado: true,
+  activo: true,
+  eliminable: false,
+  ...extra,
+});
+const adminGemini = (extra: Partial<ProveedorVista> = {}): ProveedorVista => ({ ...adminAnthropic(), id: "admin-gemini", tipo: "gemini", nombre: "Gemini (Google)", predeterminado: false, activo: false, ...extra });
+const adminJev = (extra: Partial<ProveedorVista> = {}): ProveedorVista => ({ ...adminAnthropic(), id: "admin-jev", tipo: "jev", nombre: "Jev (TypeSafe AI)", ...extra });
+const propio = (id: string, tipo: ProveedorVista["tipo"], nombre: string, extra: Partial<ProveedorVista> = {}): ProveedorVista => ({
+  id,
+  tipo,
+  nombre,
+  origen: "propio",
+  modelo: null,
+  estado: "lista",
+  mensaje: null,
+  predeterminado: false,
+  activo: false,
+  eliminable: true,
+  ...extra,
+});
+
+const provBase = (redaccion: ProveedorVista[] = [adminAnthropic()], jev: ProveedorVista[] = [adminJev()], extra: Partial<ProveedoresEstado> = {}): ProveedoresEstado => ({
+  propios_permitidos: true,
+  max_propios: 6,
+  propios_persisten: false,
+  redaccion: { activo: redaccion.find((p) => p.activo)?.id ?? "", predeterminado: redaccion.find((p) => p.predeterminado)?.id ?? "", proveedores: redaccion },
+  jev: { activo: jev.find((p) => p.activo)?.id ?? "", predeterminado: jev.find((p) => p.predeterminado)?.id ?? "", proveedores: jev },
+  ajustes_guardados: [],
+  ...extra,
+});
+
+async function montar(extra: Record<string, Manejador> = {}, inicial: PreferenciasIa = base(), prov: ProveedoresEstado = provBase()) {
+  const llamadas = simular({
+    "GET /api/ia": () => ({ cuerpo: inicial }),
+    "GET /api/ia/proveedores": () => ({ cuerpo: prov }),
+    "GET /api/estado-servidor": estadoServidor,
+    ...extra,
+  });
   render(<InteligenciaArtificial />);
-  await screen.findByRole("heading", { name: "Proveedor" });
+  await screen.findByRole("heading", { name: "Mis proveedores" });
   return llamadas;
 }
 
@@ -82,42 +126,40 @@ afterEach(() => {
 });
 
 describe("Inteligencia artificial", () => {
-  it("muestra el modelo, las claves y Jev apagado con los datos del servidor", async () => {
+  it("muestra el modelo y Jev apagado con los datos del servidor, sin secciones de claves", async () => {
     await montar();
     expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
     expect(screen.queryByRole("navigation", { name: "Migas de pan" })).toBeNull();
-    const modelos = within(seccion("Anthropic")).getAllByRole("radio");
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["Mis proveedores", "Modelo de Anthropic", "Jev, segunda opinión: modo"]);
+    const modelos = within(seccion("Modelo de Anthropic")).getAllByRole("radio");
     expect(textos(modelos)).toEqual(["Sonnet 5.5", "Opus 5.5", "Haiku 5.5"]);
     expect((screen.getByRole("radio", { name: /Sonnet 5\.5/ }) as HTMLInputElement).checked).toBe(true);
-    expect(within(seccion("Anthropic")).getByText("Hay una clave lista.")).toBeTruthy();
-    expect(within(seccion("Anthropic")).getByRole("button", { name: "Reemplazar clave" })).toBeTruthy();
-    expect((within(seccion("Anthropic")).getByLabelText("Esfuerzo de razonamiento") as HTMLSelectElement).value).toBe("high");
+    expect((within(seccion("Modelo de Anthropic")).getByLabelText("Esfuerzo de razonamiento") as HTMLSelectElement).value).toBe("high");
     expect((screen.getByRole("radio", { name: /Apagado/ }) as HTMLInputElement).checked).toBe(true);
     expect(screen.queryByText(/artículo 8\.6/)).toBeNull();
     expect(screen.queryByLabelText("Confianza mínima de Jev")).toBeNull();
     expect(screen.queryByText(/no está permitido en este servidor/)).toBeNull();
     expect(screen.queryByText(/No hay modelos permitidos/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /Agregar clave|Reemplazar clave/ })).toBeNull();
+    expect(screen.queryByText(/Falta la clave de/)).toBeNull();
   });
 
   it("avisa siempre que el texto del expediente sale al proveedor que redacta, con la condición del art. 8.6", async () => {
     await montar();
     const aviso = screen.getByText("El texto del expediente sale del despacho").closest(".aviso") as HTMLElement;
-    expect(within(seccion("Proveedor")).getByText("El texto del expediente sale del despacho")).toBeTruthy();
-    expect(aviso.textContent).toContain("Al redactar, el servidor envía a Anthropic el texto de los documentos del caso, con los datos personales que contengan.");
-    expect(aviso.textContent).toContain("confirme que los términos de su cuenta excluyen el entrenamiento y la conservación de lo que se envía (art. 8.6 del Acuerdo PCSJA24-12243)");
-    fireEvent.click(screen.getByRole("radio", { name: /Gemini \(Google\)/ }));
-    expect(screen.getAllByText("El texto del expediente sale del despacho")).toHaveLength(1);
-    expect(screen.getByText(/Al redactar, el servidor envía a Gemini \(Google\) el texto/)).toBeTruthy();
-    expect(screen.queryByText(/envía a Anthropic/)).toBeNull();
+    expect(within(seccion("Mis proveedores")).getByText("El texto del expediente sale del despacho")).toBeTruthy();
+    expect(aviso.textContent).toContain("Al redactar, el servidor envía a Anthropic el texto de los documentos del caso, con los datos personales que contengan,");
+    expect(aviso.textContent).toContain("usando la clave que configuró la administración");
+    expect(aviso.textContent).toContain("confirme que los términos de esa cuenta excluyen el entrenamiento y la conservación de lo que se envía (art. 8.6 del Acuerdo PCSJA24-12243)");
   });
 
-  it("al encender Jev avisa que la información sale del despacho y pide clave y umbral", async () => {
+  it("al encender Jev avisa que la información sale del despacho y pide el umbral; la clave se elige arriba", async () => {
     await montar();
     fireEvent.click(screen.getByRole("radio", { name: /Sombra/ }));
     expect(screen.getByText(/artículo 8\.6 del Acuerdo PCSJA24-12243/)).toBeTruthy();
     expect(screen.getByText("Esta información sale del despacho")).toBeTruthy();
-    expect(screen.getByText(/No hay clave de Jev/)).toBeTruthy();
-    expect(within(seccion("Jev, segunda opinión")).getByRole("button", { name: "Agregar clave" })).toBeTruthy();
+    expect(screen.getByText(/Se consulta con la clave que configuró la administración/)).toBeTruthy();
+    expect(within(seccion("Jev, segunda opinión: modo")).queryByRole("button", { name: /clave/i })).toBeNull();
     const umbral = screen.getByLabelText("Confianza mínima de Jev") as HTMLInputElement;
     expect(umbral.value).toBe("90");
     fireEvent.input(umbral, { target: { value: "75" } });
@@ -127,32 +169,15 @@ describe("Inteligencia artificial", () => {
 
   it("explica que el modo de Jev rige cuando se lee el expediente y cómo repetir la lectura", async () => {
     await montar();
-    const descripcion = within(seccion("Jev, segunda opinión")).getByText(/El modo rige cuando se lee el expediente/);
+    const descripcion = within(seccion("Jev, segunda opinión: modo")).getByText(/El modo rige cuando se lee el expediente/);
     expect(descripcion.textContent).toContain("«Volver a leer el expediente», en Documentos");
     expect(descripcion.textContent).toContain("los casos ya leídos no cambian hasta entonces");
   });
 
-  it("si la clave de la variable JEV_API_KEY no es válida no la da por lista y dice cómo corregirla", async () => {
-    await montar({}, { ...base(), jev_key: false, jev_key_invalida: true, jev: { modo: "sombra", umbral: 0.9 } });
-    const estado = within(seccion("Jev, segunda opinión"));
-    expect(estado.queryByText("Hay una clave de Jev lista.")).toBeNull();
-    expect(estado.getByText(/La clave de Jev de la variable JEV_API_KEY no es válida/)).toBeTruthy();
-    expect(estado.getByText(/Corríjala o ingrese una nueva con el botón/)).toBeTruthy();
-    expect(estado.getByRole("button", { name: "Reemplazar clave" })).toBeTruthy();
-    expect(estado.queryByRole("button", { name: "Agregar clave" })).toBeNull();
-  });
-
-  it("al guardar una clave de Jev válida deja de avisar que la de la variable no lo era", async () => {
-    await montar(
-      { "POST /api/jev-key": () => ({ cuerpo: { jev_key: true } }) },
-      { ...base(), jev_key: false, jev_key_invalida: true, jev: { modo: "sombra", umbral: 0.9 } },
-    );
-    fireEvent.click(within(seccion("Jev, segunda opinión")).getByRole("button", { name: "Reemplazar clave" }));
-    const dialogo = screen.getByRole("dialog", { hidden: true });
-    fireEvent.input(within(dialogo).getByLabelText("Clave de Jev"), { target: { value: "sk-valida-123" } });
-    fireEvent.click(within(dialogo).getByRole("button", { name: "Guardar clave" }));
-    expect(await within(seccion("Jev, segunda opinión")).findByText("Hay una clave de Jev lista.")).toBeTruthy();
-    expect(screen.queryByText(/no es válida/)).toBeNull();
+  it("con Jev encendido y sin clave de Jev lista dice que no se le consulta", async () => {
+    await montar({}, { ...base(), jev: { modo: "sombra", umbral: 0.9 } }, provBase([adminAnthropic()], [adminJev({ estado: "sin_clave", mensaje: "La administración todavía no configuró la clave de Jev. Avise al administrador del sistema, o agregue su propio proveedor." })]));
+    expect(screen.getByText(/Todavía no hay una clave de Jev lista, así que no se le consulta aunque esté encendido/)).toBeTruthy();
+    expect(screen.queryByText(/Se consulta con/)).toBeNull();
   });
 
   it("guarda los cambios, confirma y refresca el estado del servidor", async () => {
@@ -279,13 +304,14 @@ describe("Inteligencia artificial", () => {
     let intentos = 0;
     simular({
       "GET /api/ia": () => (++intentos === 1 ? { estado: 500, cuerpo: { detail: "Fallo del servidor." } } : { cuerpo: base() }),
+      "GET /api/ia/proveedores": () => ({ cuerpo: provBase() }),
     });
     render(<InteligenciaArtificial />);
     const alerta = await screen.findByRole("alert");
     expect(alerta.textContent).toContain("No se pudieron cargar las preferencias");
     expect(alerta.textContent).toContain("Fallo del servidor.");
     fireEvent.click(within(alerta).getByRole("button", { name: "Reintentar" }));
-    await screen.findByRole("heading", { name: "Proveedor" });
+    await screen.findByRole("heading", { name: "Mis proveedores" });
     expect(intentos).toBe(2);
   });
 
@@ -349,66 +375,265 @@ describe("Modelos permitidos por el servidor", () => {
   });
 });
 
-describe("Claves", () => {
-  it("guarda la clave de Anthropic sin conservarla en el navegador", async () => {
-    const llamadas = await montar({ "POST /api/api-key": () => ({ cuerpo: { api_key: true } }) }, { ...base(), api_key: false });
-    expect(screen.getByText("No hay clave. Agréguela para elegir el modelo de Anthropic.")).toBeTruthy();
-    fireEvent.click(within(seccion("Anthropic")).getByRole("button", { name: "Agregar clave" }));
+const fila = (nombre: string | RegExp) => screen.getByRole("radio", { name: nombre }).closest("li") as HTMLElement;
+const dialogoAbierto = () => document.querySelector("dialog[open]") as HTMLElement;
+const abrirDialogo = (boton: string) => {
+  fireEvent.click(screen.getByRole("button", { name: boton }));
+  return dialogoAbierto();
+};
+const llenar = (dialogo: HTMLElement, etiqueta: string, valor: string) => fireEvent.input(within(dialogo).getByLabelText(etiqueta), { target: { value: valor } });
 
-    const dialogo = screen.getByRole("dialog", { hidden: true });
+describe("Mis proveedores", () => {
+  it("con la administración lista no hay nada que configurar: el predeterminado va marcado, sin clave visible y sin Quitar", async () => {
+    await montar();
+    const lista = within(seccion("Mis proveedores"));
+    const anthropic = within(fila("Anthropic"));
+    expect((screen.getByRole("radio", { name: "Anthropic" }) as HTMLInputElement).checked).toBe(true);
+    expect(anthropic.getByText("Administración")).toBeTruthy();
+    expect(anthropic.getByText("Predeterminado")).toBeTruthy();
+    expect(anthropic.getByText("Lista. La configuró la administración; no se prueba con el proveedor hasta usarla.")).toBeTruthy();
+    expect(anthropic.getByText(/La clave no se muestra y no se puede cambiar ni quitar desde la aplicación/)).toBeTruthy();
+    expect(anthropic.queryByRole("button")).toBeNull();
+    expect(lista.queryByRole("button", { name: /^Quitar/ })).toBeNull();
+    expect(lista.getByRole("button", { name: "Agregar proveedor propio" })).toBeTruthy();
+    expect(lista.getByRole("button", { name: "Agregar mi clave de Jev" })).toBeTruthy();
+    expect(lista.getByText("Ya puede trabajar: la administración dejó un proveedor listo. Agregue uno propio solo si prefiere usar su cuenta.")).toBeTruthy();
+    expect(lista.getByText("Lo que agregue aquí se pierde al reiniciar el servidor")).toBeTruthy();
+    expect(lista.getByText(/El de la administración siempre está disponible/)).toBeTruthy();
+  });
+
+  it("si la administración no configuró la clave, el predeterminado sigue en la lista y dice quién debe corregirlo", async () => {
+    const mensaje = "La administración todavía no configuró la clave de Anthropic. Avise al administrador del sistema, o agregue su propio proveedor.";
+    await montar({}, base(), provBase([adminAnthropic({ estado: "sin_clave", mensaje })]));
+    const anthropic = within(fila("Anthropic"));
+    expect(anthropic.getByText("Sin clave: la administración todavía no la configuró.")).toBeTruthy();
+    expect(anthropic.queryByRole("button")).toBeNull();
+    const aviso = screen.getByText("Falta la clave de la administración").closest(".aviso") as HTMLElement;
+    expect(aviso.classList.contains("alerta")).toBe(true);
+    expect(aviso.textContent).toContain(mensaje);
+    expect(aviso.textContent).toContain("Mientras tanto la redacción no funcionará con este proveedor.");
+    expect(screen.queryByText(/Ya puede trabajar/)).toBeNull();
+  });
+
+  it.each([
+    ["invalida", "La clave de la administración no es válida", "La clave que configuró la administración no es válida."],
+    ["ilegible", "No se puede leer la clave de la administración", "El archivo con la clave de la administración no se puede leer."],
+    ["rechazada", "El proveedor rechazó la clave de la administración", "El proveedor rechazó la clave de la administración."],
+  ] as const)("una clave de la administración %s se dice sin repetirla y con aviso de error", async (estado, titulo, corto) => {
+    await montar({}, base(), provBase([adminAnthropic({ estado, mensaje: `Mensaje del servidor ${estado}. Avise al administrador del sistema.` })]));
+    expect(within(fila("Anthropic")).getByText(corto)).toBeTruthy();
+    const aviso = screen.getByText(titulo).closest(".aviso") as HTMLElement;
+    expect(aviso.classList.contains("error")).toBe(true);
+    expect(aviso.textContent).toContain(`Mensaje del servidor ${estado}. Avise al administrador del sistema.`);
+  });
+
+  it("agrega un proveedor propio sin conservar la clave en el navegador y lo deja en uso", async () => {
+    const propia = propio("propio-1", "anthropic", "Mi cuenta", { activo: true, modelo: "claude-opus-5-5" });
+    const llamadas = await montar({ "POST /api/ia/proveedores": () => ({ estado: 201, cuerpo: provBase([adminAnthropic({ activo: false }), propia]) }) });
+    const dialogo = abrirDialogo("Agregar proveedor propio");
+    expect(within(dialogo).getByRole("heading", { name: "Agregar un proveedor propio" })).toBeTruthy();
+    expect(within(dialogo).getByText(/Se guarda solo en la memoria del servidor: no queda en disco, no se vuelve a mostrar y se pierde si el servidor se reinicia/)).toBeTruthy();
     const campo = within(dialogo).getByLabelText("Clave de la API de Anthropic") as HTMLInputElement;
     expect(campo.type).toBe("password");
+    expect(campo.placeholder).toBe("sk-ant-…");
+    llenar(dialogo, "Nombre (opcional)", "Mi cuenta");
     fireEvent.input(campo, { target: { value: "  sk-ant-secreta  " } });
-    fireEvent.click(within(dialogo).getByRole("button", { name: "Guardar clave" }));
+    fireEvent.change(within(dialogo).getByLabelText("Modelo (opcional)"), { target: { value: "claude-opus-5-5" } });
+    fireEvent.click(within(dialogo).getByRole("button", { name: "Guardar y usar" }));
 
-    await within(seccion("Anthropic")).findByText("Hay una clave lista.");
-    expect(within(seccion("Anthropic")).getAllByRole("radio")).toHaveLength(3);
-    expect(llamadas.find((l) => l.clave === "POST /api/api-key")?.cuerpo).toEqual({ key: "sk-ant-secreta" });
+    await waitFor(() => expect((screen.getByRole("radio", { name: "Mi cuenta" }) as HTMLInputElement).checked).toBe(true));
+    expect(llamadas.find((l) => l.clave === "POST /api/ia/proveedores")?.cuerpo).toEqual({ tipo: "anthropic", clave: "sk-ant-secreta", nombre: "Mi cuenta", modelo: "claude-opus-5-5" });
+    expect((screen.getByRole("radio", { name: "Anthropic" }) as HTMLInputElement).checked).toBe(false);
+    expect(within(fila("Mi cuenta")).getByText("Propio")).toBeTruthy();
+    expect(within(fila("Mi cuenta")).getByText("Modelo fijado: Opus 5.5")).toBeTruthy();
+    expect(within(fila("Mi cuenta")).getByRole("button", { name: "Quitar Mi cuenta" })).toBeTruthy();
     expect(document.querySelector("dialog input")).toBeNull();
     expect(document.body.innerHTML).not.toContain("sk-ant-secreta");
     expect(localStorage.length).toBe(0);
     expect(sessionStorage.length).toBe(0);
-    expect(toasts.value.map((t) => t.texto)).toContain("Clave de Anthropic guardada.");
+    expect(toasts.value.map((t) => t.texto)).toContain("Se agregó «Mi cuenta» y ahora está en uso. La clave quedó solo en la memoria del servidor.");
+    await waitFor(() => expect(llamadas.some((l) => l.clave === "GET /api/estado-servidor")).toBe(true));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("radio", { name: "Mi cuenta" })));
   });
 
-  it("muestra el mensaje del servidor cuando rechaza la clave de Jev y no marca la clave como lista", async () => {
-    const mensaje = "La clave de Jev solo admite caracteres ASCII visibles, sin espacios ni saltos de línea.";
-    await montar({ "POST /api/jev-key": () => ({ estado: 422, cuerpo: { detail: mensaje } }) });
-    fireEvent.click(screen.getByRole("radio", { name: /Sombra/ }));
-    fireEvent.click(within(seccion("Jev, segunda opinión")).getByRole("button", { name: "Agregar clave" }));
-    const dialogo = screen.getByRole("dialog", { hidden: true });
-    fireEvent.input(within(dialogo).getByLabelText("Clave de Jev"), { target: { value: "con espacio" } });
-    fireEvent.click(within(dialogo).getByRole("button", { name: "Guardar clave" }));
-
-    const alerta = await within(dialogo).findByRole("alert");
-    expect(alerta.textContent).toBe(mensaje);
-    expect(screen.getByText(/No hay clave de Jev/)).toBeTruthy();
+  it("con un proveedor propio en uso el aviso de datos habla de su cuenta y el modelo fijado reemplaza a las tarjetas", async () => {
+    const propia = propio("propio-1", "anthropic", "Mi cuenta", { activo: true, modelo: "claude-opus-5-5" });
+    await montar({}, base(), provBase([adminAnthropic({ activo: false }), propia]));
+    const aviso = screen.getByText("El texto del expediente sale del despacho").closest(".aviso") as HTMLElement;
+    expect(aviso.textContent).toContain("usando su propia clave («Mi cuenta»): valen los términos de su cuenta, no los del despacho");
+    expect(aviso.textContent).not.toContain("configuró la administración");
+    const modelo = within(seccion("Modelo de Anthropic"));
+    expect(modelo.getByText("«Mi cuenta» fija el modelo Opus 5.5")).toBeTruthy();
+    expect(modelo.queryAllByRole("radio")).toHaveLength(0);
+    expect(modelo.getByLabelText("Esfuerzo de razonamiento")).toBeTruthy();
   });
 
-  it("no envía una clave vacía", async () => {
-    const llamadas = await montar();
-    fireEvent.click(screen.getByRole("button", { name: "Reemplazar clave" }));
-    const dialogo = screen.getByRole("dialog", { hidden: true });
-    expect(within(dialogo).getByRole("heading", { name: "Reemplazar la clave de Anthropic" })).toBeTruthy();
-    fireEvent.click(within(dialogo).getByRole("button", { name: "Guardar clave" }));
+  it("muestra el error del servidor dentro del diálogo, no marca el proveedor como agregado y no envía una clave vacía", async () => {
+    const mensaje = "La clave de Anthropic debe empezar por «sk-ant-». Copie la clave completa desde la consola de Anthropic.";
+    const llamadas = await montar({ "POST /api/ia/proveedores": () => ({ estado: 422, cuerpo: { detail: mensaje } }) });
+    const dialogo = abrirDialogo("Agregar proveedor propio");
+    fireEvent.click(within(dialogo).getByRole("button", { name: "Guardar y usar" }));
     expect(await within(dialogo).findByText("Escriba la clave de la API de Anthropic.")).toBeTruthy();
-    expect(llamadas.some((l) => l.clave === "POST /api/api-key")).toBe(false);
+    expect(llamadas.some((l) => l.clave === "POST /api/ia/proveedores")).toBe(false);
+    llenar(dialogo, "Clave de la API de Anthropic", "AIza-no-es-de-anthropic");
+    fireEvent.click(within(dialogo).getByRole("button", { name: "Guardar y usar" }));
+    expect((await within(dialogo).findByRole("alert")).textContent).toBe(mensaje);
+    expect(document.querySelectorAll("ul.prov-lista input[type=radio]")).toHaveLength(2);
+    expect(document.body.innerHTML).not.toContain("AIza-no-es-de-anthropic");
   });
 
   it("Cancelar descarta lo escrito", async () => {
     await montar();
-    fireEvent.click(screen.getByRole("button", { name: "Reemplazar clave" }));
-    const dialogo = screen.getByRole("dialog", { hidden: true });
-    fireEvent.input(within(dialogo).getByLabelText("Clave de la API de Anthropic"), { target: { value: "sk-ant-x" } });
+    const dialogo = abrirDialogo("Agregar proveedor propio");
+    llenar(dialogo, "Clave de la API de Anthropic", "sk-ant-x");
     fireEvent.click(within(dialogo).getByRole("button", { name: "Cancelar" }));
     await waitFor(() => expect(document.querySelector("dialog input")).toBeNull());
-    fireEvent.click(screen.getByRole("button", { name: "Reemplazar clave" }));
-    expect((within(screen.getByRole("dialog", { hidden: true })).getByLabelText("Clave de la API de Anthropic") as HTMLInputElement).value).toBe("");
+    const otro = abrirDialogo("Agregar proveedor propio");
+    expect((within(otro).getByLabelText("Clave de la API de Anthropic") as HTMLInputElement).value).toBe("");
+  });
+
+  it("el diálogo de Gemini avisa de la clave gratuita y ofrece sus modelos; el de Jev pide la clave y un modelo opcional", async () => {
+    const llamadas = await montar({ "POST /api/ia/proveedores": () => ({ estado: 201, cuerpo: provBase([adminAnthropic()], [adminJev({ activo: false }), propio("propio-2", "jev", "Mi clave de Jev", { activo: true })]) }) });
+    const g = abrirDialogo("Agregar proveedor propio");
+    fireEvent.click(within(g).getByRole("radio", { name: /Gemini/ }));
+    expect(within(g).getByText("Con una clave gratuita, Google puede usar lo que se envía")).toBeTruthy();
+    const modelos = Array.from((within(g).getByLabelText("Modelo (opcional)") as HTMLSelectElement).options).map((o) => o.text);
+    expect(modelos).toEqual(["El de Preferencias (recomendado)", "Gemini 4 Argon", "Gemini 4 Carbon", "Gemini 4 Hydrogen"]);
+    expect((within(g).getByLabelText("Clave de la API de Gemini") as HTMLInputElement).placeholder).toBe("AIza…");
+    fireEvent.click(within(g).getByRole("button", { name: "Cancelar" }));
+    await waitFor(() => expect(document.querySelector("dialog input")).toBeNull());
+
+    const j = abrirDialogo("Agregar mi clave de Jev");
+    expect(within(j).getByRole("heading", { name: "Agregar mi clave de Jev" })).toBeTruthy();
+    expect(within(j).queryByRole("radio")).toBeNull();
+    llenar(j, "Clave de Jev", " jev-secreta ");
+    fireEvent.click(within(j).getByRole("button", { name: "Guardar y usar" }));
+    await waitFor(() => expect((screen.getByRole("radio", { name: "Mi clave de Jev" }) as HTMLInputElement).checked).toBe(true));
+    expect(llamadas.find((l) => l.clave === "POST /api/ia/proveedores")?.cuerpo).toEqual({ tipo: "jev", clave: "jev-secreta" });
+    expect(toasts.value.map((t) => t.texto)).toContain("Se agregó «Mi clave de Jev» y ahora está en uso. La clave quedó solo en la memoria del servidor.");
+  });
+
+  it("elegir otro proveedor es inmediato, avisa y cambia el aviso de datos y las opciones de modelo", async () => {
+    const gemini = propio("propio-1", "gemini", "Mi Gemini");
+    const llamadas = await montar(
+      { "PUT /api/ia/proveedores/propio-1/activo": () => ({ cuerpo: provBase([adminAnthropic({ activo: false }), { ...gemini, activo: true }]) }) },
+      base(),
+      provBase([adminAnthropic(), gemini]),
+    );
+    expect(screen.queryByText("Con una clave gratuita, Google puede usar lo que se envía")).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: "Mi Gemini" }));
+    await waitFor(() => expect((screen.getByRole("radio", { name: "Mi Gemini" }) as HTMLInputElement).checked).toBe(true));
+    expect(llamadas.some((l) => l.clave === "PUT /api/ia/proveedores/propio-1/activo")).toBe(true);
+    expect(llamadas.some((l) => l.clave === "PUT /api/ia")).toBe(false);
+    expect(toasts.value.map((t) => t.texto)).toContain("Ahora redacta con «Mi Gemini».");
+    expect(screen.getByText("Con una clave gratuita, Google puede usar lo que se envía")).toBeTruthy();
+    expect(screen.getByText(/Al redactar, el servidor envía a Gemini el texto/)).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Modelo de Gemini" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Modelo de Anthropic" })).toBeNull();
+    await waitFor(() => expect(llamadas.some((l) => l.clave === "GET /api/estado-servidor")).toBe(true));
+  });
+
+  it("cambiar de proveedor no descarta lo que está editado ni deja de avisar que hay cambios sin guardar", async () => {
+    const gemini = propio("propio-1", "gemini", "Mi Gemini");
+    await montar({ "PUT /api/ia/proveedores/propio-1/activo": () => ({ cuerpo: provBase([adminAnthropic({ activo: false }), { ...gemini, activo: true }]) }) }, base(), provBase([adminAnthropic(), gemini]));
+    fireEvent.click(screen.getByRole("radio", { name: /Haiku/ }));
+    fireEvent.input(screen.getByLabelText("Reintentos por llamada"), { target: { value: "4" } });
+    fireEvent.click(screen.getByRole("radio", { name: "Mi Gemini" }));
+    await screen.findByRole("region", { name: "Modelo de Gemini" });
+    expect(screen.getByText("Hay cambios sin guardar.")).toBeTruthy();
+    expect((screen.getByLabelText("Reintentos por llamada") as HTMLInputElement).value).toBe("4");
+  });
+
+  it("un error al elegir deja el proveedor como estaba y lo dice en la lista", async () => {
+    const gemini = propio("propio-1", "gemini", "Mi Gemini");
+    await montar({ "PUT /api/ia/proveedores/propio-1/activo": () => ({ estado: 404, cuerpo: { detail: "Ese proveedor no existe." } }) }, base(), provBase([adminAnthropic(), gemini]));
+    fireEvent.click(screen.getByRole("radio", { name: "Mi Gemini" }));
+    expect(await screen.findByText("Ese proveedor no existe.")).toBeTruthy();
+    expect((screen.getByRole("radio", { name: "Anthropic" }) as HTMLInputElement).checked).toBe(true);
+  });
+
+  it("quita solo un proveedor propio, pide confirmar y vuelve al de la administración", async () => {
+    const propia = propio("propio-1", "anthropic", "Mi cuenta", { activo: true });
+    const llamadas = await montar({ "DELETE /api/ia/proveedores/propio-1": () => ({ cuerpo: provBase([adminAnthropic()]) }) }, base(), provBase([adminAnthropic({ activo: false }), propia]));
+    fireEvent.click(screen.getByRole("button", { name: "Quitar Mi cuenta" }));
+    const dialogo = dialogoAbierto();
+    expect(within(dialogo).getByRole("heading", { name: "¿Quitar «Mi cuenta»?" })).toBeTruthy();
+    expect(dialogo.textContent).toContain("Es el que está en uso: pasará a usarse el proveedor de la administración.");
+    fireEvent.click(within(dialogo).getByRole("button", { name: "Cancelar" }));
+    expect(llamadas.some((l) => l.clave.startsWith("DELETE"))).toBe(false);
+
+    fireEvent.click(screen.getByRole("button", { name: "Quitar Mi cuenta" }));
+    fireEvent.click(within(dialogoAbierto()).getByRole("button", { name: "Quitar proveedor" }));
+    await waitFor(() => expect(screen.queryByRole("radio", { name: "Mi cuenta" })).toBeNull());
+    expect((screen.getByRole("radio", { name: "Anthropic" }) as HTMLInputElement).checked).toBe(true);
+    expect(toasts.value.map((t) => t.texto)).toContain("Se quitó «Mi cuenta». Ahora se usa «Anthropic», el de la administración.");
+  });
+
+  it("si la administración no permite proveedores propios no ofrece agregarlos y lo dice", async () => {
+    await montar({}, base(), provBase([adminAnthropic()], [adminJev()], { propios_permitidos: false }));
+    expect(screen.queryByRole("button", { name: "Agregar proveedor propio" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Agregar mi clave de Jev" })).toBeNull();
+    expect(screen.getAllByText("La administración no permite agregar proveedores propios en este servidor. Se usa el de la administración.")).toHaveLength(2);
+  });
+
+  it("con el tope de proveedores propios pide quitar uno antes de agregar otro", async () => {
+    const seis = Array.from({ length: 6 }, (_, n) => propio(`propio-${n}`, "anthropic", `Cuenta ${n}`));
+    await montar({}, base(), provBase([adminAnthropic(), ...seis]));
+    expect(screen.queryByRole("button", { name: "Agregar proveedor propio" })).toBeNull();
+    expect(screen.getByText("Ya hay 6 proveedores propios: quite uno para agregar otro.")).toBeTruthy();
+  });
+
+  it("Jev se elige aparte de quien redacta", async () => {
+    const jev = propio("propio-3", "jev", "Mi clave de Jev");
+    const llamadas = await montar(
+      { "PUT /api/ia/proveedores/propio-3/activo": () => ({ cuerpo: provBase([adminAnthropic()], [adminJev({ activo: false }), { ...jev, activo: true }]) }) },
+      base(),
+      provBase([adminAnthropic()], [adminJev(), jev]),
+    );
+    fireEvent.click(screen.getByRole("radio", { name: "Mi clave de Jev" }));
+    await waitFor(() => expect((screen.getByRole("radio", { name: "Mi clave de Jev" }) as HTMLInputElement).checked).toBe(true));
+    expect((screen.getByRole("radio", { name: "Anthropic" }) as HTMLInputElement).checked).toBe(true);
+    expect(llamadas.some((l) => l.clave === "PUT /api/ia/proveedores/propio-3/activo")).toBe(true);
+    expect(toasts.value.map((t) => t.texto)).toContain("Jev se consultará con «Mi clave de Jev».");
+  });
+
+  const ajustes = (): AjusteGuardado[] => [
+    { campo: "modelo", etiqueta: "Modelo de Anthropic", guardado: "claude-opus-5-5", administracion: "claude-sonnet-5-5", variable: "TUTELA2_MODELO", rige: false },
+    { campo: "effort", etiqueta: "Esfuerzo de razonamiento", guardado: "low", administracion: "high", variable: "TUTELA2_EFFORT", rige: true },
+  ];
+
+  it("lista los ajustes guardados que difieren de la administración y dice cuáles rigen", async () => {
+    await montar({}, base(), provBase([adminAnthropic()], [adminJev()], { ajustes_guardados: ajustes() }));
+    const aviso = screen.getByText("Hay ajustes guardados que difieren de la administración").closest(".aviso") as HTMLElement;
+    expect(aviso.textContent).toContain("Modelo de Anthropic: guardado «claude-opus-5-5»; la administración fija «claude-sonnet-5-5» (TUTELA2_MODELO).");
+    expect(within(aviso).getByText("No rige: se usa el de la administración")).toBeTruthy();
+    expect(within(aviso).getByText("Rige: usted lo fijó")).toBeTruthy();
+    expect(within(aviso).getByRole("button", { name: "Restablecer a la configuración de la administración" })).toBeTruthy();
+  });
+
+  it("restablecer vuelve a leer las preferencias y conserva lo que se estaba editando", async () => {
+    let vez = 0;
+    const llamadas = await montar(
+      {
+        "POST /api/ia/restablecer": () => ({ cuerpo: provBase() }),
+        "GET /api/ia": () => ({ cuerpo: ++vez === 1 ? { ...base(), modelo: "claude-opus-5-5", effort: "low" } : base() }),
+      },
+      base(),
+      provBase([adminAnthropic()], [adminJev()], { ajustes_guardados: ajustes() }),
+    );
+    fireEvent.input(screen.getByLabelText("Reintentos por llamada"), { target: { value: "4" } });
+    fireEvent.click(screen.getByRole("button", { name: "Restablecer a la configuración de la administración" }));
+    await waitFor(() => expect(screen.queryByText("Hay ajustes guardados que difieren de la administración")).toBeNull());
+    expect(llamadas.filter((l) => l.clave === "GET /api/ia")).toHaveLength(2);
+    expect((screen.getByRole("radio", { name: /Sonnet 5\.5/ }) as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByLabelText("Esfuerzo de razonamiento") as HTMLSelectElement).value).toBe("high");
+    expect((screen.getByLabelText("Reintentos por llamada") as HTMLInputElement).value).toBe("4");
+    expect(screen.getByText("Hay cambios sin guardar.")).toBeTruthy();
+    expect(toasts.value.map((t) => t.texto)).toContain("Se restablecieron los ajustes: ahora rige lo que fija la administración.");
   });
 
   it("no incluye la extensión de consultas públicas ni su descarga", async () => {
     const llamadas = await montar();
-    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["Proveedor", "Anthropic", "Gemini (Google)", "Jev, segunda opinión"]);
     expect(screen.queryByText("Extensión de consultas públicas")).toBeNull();
     expect(screen.queryByRole("link", { name: "Descargar extensión (.zip)" })).toBeNull();
     expect(screen.queryByRole("list", { name: "Pasos para instalar la extensión" })).toBeNull();
@@ -417,96 +642,31 @@ describe("Claves", () => {
   });
 });
 
-describe("Proveedores", () => {
-  const radiosGemini = () => within(seccion("Gemini (Google)")).queryAllByRole("radio") as HTMLInputElement[];
-  const conGemini = (extra: Partial<PreferenciasIa> = {}): PreferenciasIa => ({ ...base(), gemini_key: true, ...extra });
-  const nivel = () => within(seccion("Gemini (Google)")).getByLabelText("Nivel de razonamiento") as HTMLSelectElement;
+describe("Opciones de Gemini", () => {
+  const gemini = () => provBase([adminAnthropic({ activo: false }), adminGemini({ activo: true })]);
+  const conGemini = (extra: Partial<PreferenciasIa> = {}): PreferenciasIa => ({ ...base(), proveedor: "gemini", gemini_key: true, ...extra });
+  const radiosGemini = () => within(seccion("Modelo de Gemini")).queryAllByRole("radio") as HTMLInputElement[];
+  const nivel = () => within(seccion("Modelo de Gemini")).getByLabelText("Nivel de razonamiento") as HTMLSelectElement;
   const opcionesNivel = () => Array.from(nivel().options).map((o) => o.value);
 
-  it("muestra los proveedores con el estado de su clave y Anthropic activo", async () => {
-    await montar();
-    const tarjetas = within(seccion("Proveedor")).getAllByRole("radio") as HTMLInputElement[];
-    expect(textos(tarjetas)).toEqual(["Anthropic", "Gemini (Google)"]);
-    expect(tarjetas.map((t) => t.checked)).toEqual([true, false]);
-    expect(seccion("Proveedor").textContent).toContain("Modelos Claude. Clave lista.");
-    expect(seccion("Proveedor").textContent).toContain("Modelos Gemini. Sin clave.");
-    expect(screen.queryByText(/^Falta la clave de/)).toBeNull();
-  });
-
-  it("sin la clave de Gemini oculta sus opciones, avisa al elegirlo y guarda solo el proveedor", async () => {
-    const llamadas = await montar({ "PUT /api/ia": (cuerpo) => ({ cuerpo: fusionar(base(), cuerpo) }) });
-    expect(radiosGemini()).toHaveLength(0);
-    expect(within(seccion("Gemini (Google)")).queryByLabelText("Nivel de razonamiento")).toBeNull();
-    expect(within(seccion("Gemini (Google)")).getByText("No hay clave. Agréguela para elegir el modelo de Gemini.")).toBeTruthy();
-    fireEvent.click(screen.getByRole("radio", { name: /^Gemini \(Google\)/ }));
-    const aviso = screen.getByText("Falta la clave de Gemini (Google)").closest(".aviso") as HTMLElement;
-    expect(aviso.classList.contains("alerta")).toBe(true);
-    expect(aviso.textContent).toContain("La redacción no funcionará");
-    fireEvent.click(guardar());
-    await screen.findByText("Cambios guardados.");
-    const put = llamadas.find((l) => l.clave === "PUT /api/ia")?.cuerpo as Record<string, unknown>;
-    expect(put).toEqual({ proveedor: "gemini" });
-  });
-
-  it("sin la clave de Anthropic oculta su modelo y su esfuerzo y no los envía", async () => {
-    const llamadas = await montar({ "PUT /api/ia": (cuerpo) => ({ cuerpo: fusionar({ ...base(), api_key: false }, cuerpo) }) }, { ...base(), api_key: false });
-    expect(screen.queryAllByRole("radio", { name: /5\.5/ })).toHaveLength(0);
-    expect(screen.queryByLabelText("Esfuerzo de razonamiento")).toBeNull();
-    expect(screen.getByText("Falta la clave de Anthropic")).toBeTruthy();
-    fireEvent.click(screen.getByRole("radio", { name: /Sombra/ }));
-    fireEvent.click(guardar());
-    await screen.findByText("Cambios guardados.");
-    const put = llamadas.find((l) => l.clave === "PUT /api/ia")?.cuerpo as Record<string, unknown>;
-    expect(put).not.toHaveProperty("modelo");
-    expect(put).not.toHaveProperty("effort");
-    expect(put).toEqual({ jev: { modo: "sombra" } });
-  });
-
-  it("no envía el proveedor si el usuario no lo cambió, para no pisar el del servidor", async () => {
-    const llamadas = await montar({ "PUT /api/ia": (cuerpo) => ({ cuerpo: { ...conGemini({ proveedor: "gemini" }), ...(cuerpo as object) } }) }, conGemini({ proveedor: "gemini" }));
-    expect((screen.getByRole("radio", { name: /^Gemini \(Google\)/ }) as HTMLInputElement).checked).toBe(true);
-    fireEvent.input(screen.getByLabelText("Reintentos por llamada"), { target: { value: "3" } });
-    fireEvent.click(guardar());
-    await screen.findByText("Cambios guardados.");
-    const put = llamadas.find((l) => l.clave === "PUT /api/ia")?.cuerpo as Record<string, unknown>;
-    expect(put).not.toHaveProperty("proveedor");
-    expect(put.max_retries).toBe(3);
-  });
-
-  it("avisa que con una clave gratuita Google puede usar lo que se envía", async () => {
-    await montar();
-    const aviso = within(seccion("Gemini (Google)")).getByText("Con una clave gratuita, Google puede usar lo que se envía").closest(".aviso") as HTMLElement;
+  it("con Gemini en uso muestra sus modelos y niveles, y su aviso de clave gratuita", async () => {
+    await montar({}, conGemini(), gemini());
+    expect(textos(radiosGemini())).toEqual(["Gemini 4 Argon", "Gemini 4 Carbon", "Gemini 4 Hydrogen"]);
+    expect(radiosGemini()[0]?.checked).toBe(true);
+    expect(opcionesNivel()).toEqual(["low", "medium", "high"]);
+    expect(screen.queryByRole("region", { name: "Modelo de Anthropic" })).toBeNull();
+    const aviso = screen.getByText("Con una clave gratuita, Google puede usar lo que se envía").closest(".aviso") as HTMLElement;
     expect(aviso.classList.contains("alerta")).toBe(true);
     expect(aviso.textContent).toMatch(/nivel gratuito/);
     expect(aviso.textContent).toMatch(/personas pueden revisarlo/);
     expect(aviso.textContent).toMatch(/facturación activa/);
     const enlace = within(aviso).getByRole("link", { name: "Condiciones adicionales de la API de Gemini" });
     expect(enlace.getAttribute("href")).toBe("https://aistudio.google.com/docs/terms");
+    expect(screen.getByText(/Al redactar, el servidor envía a Gemini el texto/)).toBeTruthy();
   });
 
-  it("al agregar la clave de Gemini muestra sus modelos y niveles", async () => {
-    const llamadas = await montar({ "POST /api/gemini-key": () => ({ cuerpo: { gemini_key: true } }) });
-    fireEvent.click(within(seccion("Gemini (Google)")).getByRole("button", { name: "Agregar clave" }));
-    const dialogo = screen.getByRole("dialog", { hidden: true });
-    expect(within(dialogo).getByRole("heading", { name: "Agregar la clave de Gemini" })).toBeTruthy();
-    const campo = within(dialogo).getByLabelText("Clave de la API de Gemini") as HTMLInputElement;
-    expect(campo.type).toBe("password");
-    expect(campo.placeholder).toBe("AIza…");
-    fireEvent.input(campo, { target: { value: " AIza-secreta " } });
-    fireEvent.click(within(dialogo).getByRole("button", { name: "Guardar clave" }));
-
-    await within(seccion("Gemini (Google)")).findByText("Hay una clave lista.");
-    expect(llamadas.find((l) => l.clave === "POST /api/gemini-key")?.cuerpo).toEqual({ key: "AIza-secreta" });
-    expect(document.body.innerHTML).not.toContain("AIza-secreta");
-    expect(toasts.value.map((t) => t.texto)).toContain("Clave de Gemini guardada.");
-    expect(textos(radiosGemini())).toEqual(["Gemini 4 Argon", "Gemini 4 Carbon", "Gemini 4 Hydrogen"]);
-    expect(radiosGemini()[0]?.checked).toBe(true);
-    expect(opcionesNivel()).toEqual(["low", "medium", "high"]);
-    expect(seccion("Proveedor").textContent).toContain("Modelos Gemini. Clave lista.");
-  });
-
-  it("lista solo los niveles que admite el modelo y ajusta el nivel al cambiarlo", async () => {
-    const llamadas = await montar({ "PUT /api/ia": (cuerpo) => ({ cuerpo: fusionar(conGemini(), cuerpo) }) }, conGemini());
+  it("lista solo los niveles que admite el modelo y ajusta el nivel al cambiarlo; no envía el proveedor", async () => {
+    const llamadas = await montar({ "PUT /api/ia": (cuerpo) => ({ cuerpo: fusionar(conGemini(), cuerpo) }) }, conGemini(), gemini());
     fireEvent.click(screen.getByRole("radio", { name: /^Gemini 4 Hydrogen/ }));
     expect(opcionesNivel()).toEqual(["low", "medium", "high", "xhigh"]);
     fireEvent.change(nivel(), { target: { value: "xhigh" } });
@@ -515,19 +675,16 @@ describe("Proveedores", () => {
     expect(opcionesNivel()).toEqual(["low", "medium", "high"]);
     expect(nivel().value).toBe("high");
     fireEvent.change(nivel(), { target: { value: "medium" } });
-    fireEvent.click(screen.getByRole("radio", { name: /^Gemini \(Google\)/ }));
     fireEvent.click(guardar());
     await screen.findByText("Cambios guardados.");
-    expect(llamadas.find((l) => l.clave === "PUT /api/ia")?.cuerpo).toEqual({
-      proveedor: "gemini",
-      gemini: { modelo: "gemini-4-carbon", razonamiento: "medium" },
-    });
+    expect(llamadas.find((l) => l.clave === "PUT /api/ia")?.cuerpo).toEqual({ gemini: { modelo: "gemini-4-carbon", razonamiento: "medium" } });
   });
 
   it("muestra el error del servidor en el nivel de razonamiento", async () => {
     await montar(
       { "PUT /api/ia": () => ({ estado: 422, cuerpo: { detail: { errores: [{ campo: "gemini.razonamiento", mensaje: "con gemini-4-carbon debe ser uno de: low, medium o high." }] } } }) },
       conGemini(),
+      gemini(),
     );
     fireEvent.click(screen.getByRole("radio", { name: /^Gemini 4 Carbon/ }));
     fireEvent.click(guardar());
@@ -536,14 +693,30 @@ describe("Proveedores", () => {
   });
 
   it("avisa cuando el servidor no permite ningún modelo de Gemini o el guardado", async () => {
-    await montar({}, conGemini({ modelos_gemini: [] }));
+    await montar({}, conGemini({ modelos_gemini: [] }), gemini());
     expect(screen.getByText("No hay modelos de Gemini permitidos en este servidor")).toBeTruthy();
     expect(radiosGemini()).toHaveLength(0);
     cleanup();
-    await montar({}, conGemini({ modelos_gemini: ["gemini-4-hydrogen"] }));
+    await montar({}, conGemini({ modelos_gemini: ["gemini-4-hydrogen"] }), gemini());
     const aviso = screen.getByText("El modelo de Gemini guardado no está permitido en este servidor").closest(".aviso") as HTMLElement;
     expect(aviso.textContent).toContain("Gemini 4 Argon");
     expect(textos(radiosGemini())).toEqual(["Gemini 4 Hydrogen"]);
+  });
+
+  it("no envía nada que el usuario no tocó, para no pisar lo que fija el servidor", async () => {
+    const llamadas = await montar({ "PUT /api/ia": (cuerpo) => ({ cuerpo: { ...conGemini(), ...(cuerpo as object) } }) }, conGemini(), gemini());
+    fireEvent.input(screen.getByLabelText("Reintentos por llamada"), { target: { value: "3" } });
+    fireEvent.click(guardar());
+    await screen.findByText("Cambios guardados.");
+    const put = llamadas.find((l) => l.clave === "PUT /api/ia")?.cuerpo as Record<string, unknown>;
+    expect(put).toEqual({ max_retries: 3 });
+  });
+
+  it("si todavía no hay una clave lista para el proveedor en uso, las opciones de modelo lo dicen", async () => {
+    senalServidor.value = { proveedor: "anthropic", api_key: false, gemini_key: false, jev_key: false, jev_key_invalida: false, clave_origen: "administracion", clave_estado: "sin_clave", clave_mensaje: "x", propios_permitidos: true, modelo: "claude-sonnet-5-5", modelos: [], modelos_gemini: [], festivos: [] };
+    await montar({}, base(), provBase([adminAnthropic({ estado: "sin_clave", mensaje: "x" })]));
+    expect(within(seccion("Modelo de Anthropic")).getByText(/Todavía no hay una clave lista para Anthropic: estas opciones rigen en cuanto la haya\./)).toBeTruthy();
+    senalServidor.value = null;
   });
 
   it("el esfuerzo de Anthropic ya no está en las opciones avanzadas", async () => {
@@ -621,7 +794,7 @@ describe("Inteligencia artificial: salir con cambios sin guardar", () => {
     const antes = salida();
     window.dispatchEvent(antes);
     expect(antes.defaultPrevented).toBe(false);
-    const modos = within(seccion("Jev, segunda opinión")).getAllByRole("radio");
+    const modos = within(seccion("Jev, segunda opinión: modo")).getAllByRole("radio");
     const otro = modos.find((r) => !(r as HTMLInputElement).checked);
     fireEvent.click(otro as HTMLElement);
     const despues = salida();
@@ -632,7 +805,7 @@ describe("Inteligencia artificial: salir con cambios sin guardar", () => {
 
 describe("Inteligencia artificial dentro del panel de Configuración", () => {
   async function abrirPanel() {
-    simular({ "GET /api/ia": () => ({ cuerpo: base() }), "GET /api/estado-servidor": estadoServidor });
+    simular({ "GET /api/ia": () => ({ cuerpo: base() }), "GET /api/ia/proveedores": () => ({ cuerpo: provBase() }), "GET /api/estado-servidor": estadoServidor });
     history.replaceState(null, "", "/");
     configuracion.value = null;
     ruta.value = coincidir("#/segunda");
@@ -643,7 +816,7 @@ describe("Inteligencia artificial dentro del panel de Configuración", () => {
       await cambio;
     });
     const panel = await screen.findByRole("dialog", { name: "Configuración" });
-    await within(panel).findByRole("heading", { name: "Proveedor" });
+    await within(panel).findByRole("heading", { name: "Mis proveedores" });
     fireEvent.click(within(panel).getByRole("radio", { name: /Haiku/ }));
     return panel;
   }
@@ -702,14 +875,14 @@ describe("Valores que rigen y de dónde salen", () => {
     const aviso = screen.getByText("Esta información sale del despacho").closest(".aviso") as HTMLElement;
     expect(aviso.textContent).toContain("TypeSafe AI");
     expect((screen.getByLabelText("Confianza mínima de Jev") as HTMLInputElement).value).toBe("70");
-    expect(within(seccion("Jev, segunda opinión")).getByText("Hay una clave de Jev lista.")).toBeTruthy();
+    expect(screen.getByText(/Se consulta con la clave que configuró la administración/)).toBeTruthy();
   });
 
   it("muestra el esfuerzo y los tokens que rigen y nombra la variable que los fija, sin ningún valor secreto", async () => {
     await montar({}, delServidor());
     expect((screen.getByLabelText("Esfuerzo de razonamiento") as HTMLSelectElement).value).toBe("low");
     expect((screen.getByLabelText("Máximo de tokens de salida") as HTMLInputElement).value).toBe("20000");
-    expect(within(seccion("Jev, segunda opinión")).getByText(/TUTELA2_JEV_MODO/).textContent).toContain("Lo fija el servidor con TUTELA2_JEV_MODO");
+    expect(within(seccion("Jev, segunda opinión: modo")).getByText(/TUTELA2_JEV_MODO/).textContent).toContain("Lo fija el servidor con TUTELA2_JEV_MODO");
     expect(screen.getByText(/TUTELA2_JEV_UMBRAL/)).toBeTruthy();
     expect(screen.getByText(/TUTELA2_EFFORT/)).toBeTruthy();
     expect(screen.getByText(/TUTELA2_MAX_TOKENS/)).toBeTruthy();
@@ -720,7 +893,7 @@ describe("Valores que rigen y de dónde salen", () => {
   it("no habla de variables cuando el valor es el guardado o el de por defecto, pero avisa que cada caso puede fijar el modo de Jev", async () => {
     await montar({}, { ...base(), origen: { effort: { fuente: "guardado", variable: null }, "jev.modo": { fuente: "defecto", variable: null } } });
     expect(screen.queryByText(/Lo fija el servidor/)).toBeNull();
-    expect(within(seccion("Jev, segunda opinión")).getByText(/cada caso usa el modo de su config\.json/)).toBeTruthy();
+    expect(within(seccion("Jev, segunda opinión: modo")).getByText(/cada caso usa el modo de su config\.json/)).toBeTruthy();
   });
 
   it("guardar un solo ajuste no envía los valores que fija el servidor, y la respuesta los sigue marcando", async () => {

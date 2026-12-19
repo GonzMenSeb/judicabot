@@ -290,7 +290,11 @@ def cargar(caso_dir: str | Path, entorno: bool = True) -> Config:
     if entorno:
         from tutela2 import preferencias
 
-        preferencias.superponer(cfg, preferencias.desde_entorno())
+        from tutela2 import proveedores
+
+        preferencias.superponer(cfg, proveedores.con_proveedor_propio(preferencias.desde_entorno()))
+        if modelo_jev := proveedores.modelo_jev():
+            cfg.jev.modelo = modelo_jev
         modo = os.environ.get(VARIABLE_CONSULTA_VIGENCIA, "").strip().lower()
         if modo in MODOS_CONSULTA_REALES:
             cfg.apoderados.consulta = modo

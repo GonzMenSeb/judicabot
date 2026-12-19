@@ -74,9 +74,9 @@ function instalarFetch() {
       if (ruta === "/api/estado-servidor" && servidor.claves) {
         return json({ proveedor: "anthropic", api_key: false, gemini_key: false, jev_key: false, jev_key_invalida: false, modelo: "claude-sonnet-5-5", modelos: [], modelos_gemini: [], festivos: [], ...servidor.claves });
       }
-      if (metodo === "POST" && (ruta === "/api/api-key" || ruta === "/api/gemini-key")) {
+      if (metodo === "POST" && ruta === "/api/ia/proveedores") {
         servidor.claveGuardada = JSON.parse(String(init?.body));
-        servidor.claves = { ...servidor.claves, [ruta === "/api/api-key" ? "api_key" : "gemini_key"]: true };
+        servidor.claves = { ...servidor.claves, [(servidor.claveGuardada as { tipo: string }).tipo === "gemini" ? "gemini_key" : "api_key"]: true };
         return json({ ok: true });
       }
       if (metodo === "POST" && ruta === "/api/casos/c1/run") {
@@ -495,13 +495,13 @@ describe("sin ejecución activa", () => {
       fireEvent.click(await screen.findByRole("button", { name: "Continuar" }));
 
       const campo = await screen.findByLabelText("Clave de la API");
-      expect(screen.getByText("Falta la clave de la API")).toBeTruthy();
+      expect(screen.getByText("No hay una clave lista para redactar")).toBeTruthy();
       expect(servidor.runs).toEqual([]);
 
       fireEvent.input(campo, { target: { value: "sk-ant-prueba" } });
       fireEvent.click(within(campo.closest("dialog") as HTMLElement).getByRole("button", { name: "Guardar y continuar" }));
       await waitFor(() => expect(servidor.runs).toEqual([{ cmd: "continuar" }]));
-      expect(servidor.claveGuardada).toEqual({ key: "sk-ant-prueba" });
+      expect(servidor.claveGuardada).toEqual({ tipo: "anthropic", clave: "sk-ant-prueba" });
       await waitFor(() => expect(ultima().url).toBe("/api/jobs/j2/eventos"));
     });
 
@@ -525,7 +525,7 @@ describe("sin ejecución activa", () => {
       fireEvent.input(campo, { target: { value: "AIza-prueba" } });
       fireEvent.click(within(campo.closest("dialog") as HTMLElement).getByRole("button", { name: "Guardar y continuar" }));
       await waitFor(() => expect(servidor.runs).toEqual([{ cmd: "continuar" }]));
-      expect(servidor.claveGuardada).toEqual({ key: "AIza-prueba" });
+      expect(servidor.claveGuardada).toEqual({ tipo: "gemini", clave: "AIza-prueba" });
     });
 
     it("con el proveedor del caso en fake no pide clave", async () => {
