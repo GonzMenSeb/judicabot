@@ -257,7 +257,7 @@ describe("nuevo caso", () => {
     expect(screen.getByText("5 archivos (5 B)")).toBeTruthy();
     const arbol = screen.getByRole("list", { name: "Contenido de la carpeta" });
     expect(within(arbol).getByText("esta")).toBeTruthy();
-    expect(within(arbol).getByText(/se ignora/)).toBeTruthy();
+    expect(within(arbol).getByText(/no se lee/)).toBeTruthy();
     expect(within(arbol).getByText("001.pdf … 004.pdf")).toBeTruthy();
     const nombre = screen.getByLabelText("Nombre del caso (opcional)") as HTMLInputElement;
     expect(nombre.placeholder).toBe("Tutela 2026-00412");

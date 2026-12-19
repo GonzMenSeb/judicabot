@@ -85,8 +85,9 @@ test("eliminar: con el teclado en la vista compacta, y el caso sigue fuera tras 
   await page.keyboard.press("Enter");
   await expect(dialogo).toBeHidden();
   await expect(fila).toHaveCount(0);
-  await expect(lista.getByRole("heading", { name: "Casos", level: 2 })).toBeFocused();
-  await expect(page.locator(".toast").filter({ hasText: `Se eliminó «${nombre}».` })).toBeVisible();
+  const aviso = page.locator(".toast").filter({ hasText: `Se eliminó «${nombre}».` });
+  await expect(aviso).toBeVisible();
+  await expect(aviso.getByRole("button", { name: "Deshacer" })).toBeFocused();
   expect(enPapelera(id)).toHaveLength(1);
 
   await page.reload();

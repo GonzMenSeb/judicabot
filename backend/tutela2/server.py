@@ -421,14 +421,20 @@ def modelo_actual() -> str:
     return preferencias.modelo_activo(preferencias_efectivas())
 
 
-def proveedor_del_caso(caso_dir: Path) -> str | None:
+def llm_del_caso(caso_dir: Path) -> tuple[str | None, str | None]:
+    """(proveedor, modelo) que de verdad usará el caso: su config.json con las variables TUTELA2_* y las preferencias encima."""
     from tutela2 import preferencias
 
     try:
         cfg = cfgmod.cargar(caso_dir, entorno=False)
     except (ValueError, OSError):
-        return None
-    return preferencias.superponer(cfg, preferencias_efectivas()).llm.proveedor
+        return None, None
+    llm = preferencias.superponer(cfg, preferencias_efectivas()).llm
+    return llm.proveedor, llm.modelo
+
+
+def proveedor_del_caso(caso_dir: Path) -> str | None:
+    return llm_del_caso(caso_dir)[0]
 
 
 def _clave_lista(variable: str) -> bool:
@@ -565,7 +571,7 @@ def estado_caso(caso_id: str) -> dict[str, Any]:
         resultado.pop("tope_intentos", None)
         resultado.pop("correccion_descartable", None)
         resultado.pop("correccion_descartada", None)
-    resultado["proveedor_llm"] = proveedor_del_caso(caso_dir)
+    resultado["proveedor_llm"], resultado["modelo_llm"] = llm_del_caso(caso_dir)
     return resultado
 
 

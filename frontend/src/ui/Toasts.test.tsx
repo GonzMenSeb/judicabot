@@ -1,11 +1,13 @@
 import { act, fireEvent, render, screen } from "@testing-library/preact";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mostrarToast, toasts } from "../estado";
+import { modalActivo } from "./modal";
 import { Toasts } from "./Toasts";
 
 beforeEach(() => {
   vi.useFakeTimers();
   toasts.value = [];
+  modalActivo.value = null;
 });
 
 afterEach(() => {
@@ -108,5 +110,70 @@ describe("Toasts con acción", () => {
     fireEvent.pointerLeave(screen.getByText("Falló").closest(".toast")!);
     avanzar(60_000);
     expect(toasts.value).toHaveLength(1);
+  });
+});
+
+describe("Toasts con acción que reciben el foco", () => {
+  const conContenido = () =>
+    render(
+      <>
+        <main id="contenido" tabIndex={-1}>
+          <input aria-label="Buscar" />
+        </main>
+        <Toasts />
+      </>,
+    );
+
+  it("con `enfocar` el foco pasa a la acción sin tocar el desplazamiento, y el aviso no vence mientras la tenga", () => {
+    conContenido();
+    act(() => void mostrarToast("Se eliminó «Caso».", { ms: 10_000, enfocar: true, accion: { texto: "Deshacer", alHacer: () => {} } }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Deshacer" }));
+    avanzar(60_000);
+    expect(toasts.value).toHaveLength(1);
+  });
+
+  it("con un diálogo modal abierto espera a que se cierre: el resto del documento es inerte y el foco no entra", () => {
+    conContenido();
+    act(() => void (modalActivo.value = document.createElement("dialog")));
+    act(() => void mostrarToast("Se eliminó «Caso».", { ms: 10_000, enfocar: true, accion: { texto: "Deshacer", alHacer: () => {} } }));
+    expect(document.activeElement).toBe(document.body);
+    act(() => void (modalActivo.value = null));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Deshacer" }));
+  });
+
+  it("sin `enfocar` el foco se queda donde estaba", () => {
+    conContenido();
+    const buscar = screen.getByRole("textbox", { name: "Buscar" });
+    buscar.focus();
+    act(() => void mostrarToast("Se eliminó «Caso».", { ms: 10_000, accion: { texto: "Deshacer", alHacer: () => {} } }));
+    expect(document.activeElement).toBe(buscar);
+  });
+
+  it("Escape cierra el aviso que tiene el foco y lo pasa al contenido en vez de dejarlo en <body>", () => {
+    conContenido();
+    act(() => void mostrarToast("Se eliminó «Caso».", { ms: 10_000, enfocar: true, accion: { texto: "Deshacer", alHacer: () => {} } }));
+    fireEvent.keyDown(screen.getByRole("button", { name: "Deshacer" }), { key: "Escape" });
+    expect(toasts.value).toEqual([]);
+    expect(document.activeElement).toBe(screen.getByRole("main"));
+  });
+
+  it("«Cerrar aviso» con el foco dentro también lo pasa al contenido", () => {
+    conContenido();
+    act(() => void mostrarToast("Se eliminó «Caso».", { ms: 10_000, enfocar: true, accion: { texto: "Deshacer", alHacer: () => {} } }));
+    const cerrar = screen.getByRole("button", { name: "Cerrar aviso" });
+    cerrar.focus();
+    fireEvent.click(cerrar);
+    expect(toasts.value).toEqual([]);
+    expect(document.activeElement).toBe(screen.getByRole("main"));
+  });
+
+  it("Escape en un aviso sin el foco dentro no mueve el foco de quien escribe", () => {
+    conContenido();
+    act(() => void mostrarToast("Se eliminó «Caso».", { ms: 10_000, accion: { texto: "Deshacer", alHacer: () => {} } }));
+    const buscar = screen.getByRole("textbox", { name: "Buscar" });
+    buscar.focus();
+    fireEvent.keyDown(aviso(), { key: "Escape" });
+    expect(toasts.value).toEqual([]);
+    expect(document.activeElement).toBe(buscar);
   });
 });

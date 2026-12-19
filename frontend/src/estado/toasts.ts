@@ -11,12 +11,15 @@ export interface Toast {
   texto: string;
   tipo: TipoAviso;
   accion?: AccionToast;
+  enfocar?: boolean;
 }
 
 export interface OpcionesToast {
   tipo?: TipoAviso;
   ms?: number;
   accion?: AccionToast;
+  /** Pasa el foco a la acción al mostrar el aviso: para quien acaba de actuar con el teclado y no alcanzaría el botón antes de que se cierre. */
+  enfocar?: boolean;
 }
 
 export const MS_TOAST = 3500;
@@ -47,9 +50,9 @@ export function reanudarToast(id: number): void {
   temporizadores.set(id, setTimeout(() => cerrarToast(id), ms));
 }
 
-export function mostrarToast(texto: string, { tipo = "info", ms = tipo === "error" ? 0 : MS_TOAST, accion }: OpcionesToast = {}): number {
+export function mostrarToast(texto: string, { tipo = "info", ms = tipo === "error" ? 0 : MS_TOAST, accion, enfocar }: OpcionesToast = {}): number {
   const id = siguiente++;
-  toasts.value = [...toasts.value, accion ? { id, texto, tipo, accion } : { id, texto, tipo }];
+  toasts.value = [...toasts.value, accion ? { id, texto, tipo, accion, ...(enfocar ? { enfocar } : {}) } : { id, texto, tipo }];
   if (ms > 0) {
     duraciones.set(id, ms);
     reanudarToast(id);

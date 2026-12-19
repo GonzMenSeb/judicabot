@@ -225,6 +225,10 @@ export default function InteligenciaArtificial() {
               La redacción no funcionará hasta que agregue la clave en la sección {nombreActivo}, más abajo.
             </Aviso>
           )}
+          <Aviso tipo="info" titulo="El texto del expediente sale del despacho">
+            Al redactar, el servidor envía a {nombreActivo} el texto de los documentos del caso, con los datos personales que contengan. Antes de usarlo con casos reales, confirme que los
+            términos de su cuenta excluyen el entrenamiento y la conservación de lo que se envía (art. 8.6 del Acuerdo PCSJA24-12243).
+          </Aviso>
         </section>
 
         <section class="ia-sec" aria-labelledby="ia-anthropic-t">

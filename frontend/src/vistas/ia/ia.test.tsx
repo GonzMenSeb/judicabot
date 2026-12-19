@@ -99,6 +99,18 @@ describe("Inteligencia artificial", () => {
     expect(screen.queryByText(/No hay modelos permitidos/)).toBeNull();
   });
 
+  it("avisa siempre que el texto del expediente sale al proveedor que redacta, con la condición del art. 8.6", async () => {
+    await montar();
+    const aviso = screen.getByText("El texto del expediente sale del despacho").closest(".aviso") as HTMLElement;
+    expect(within(seccion("Proveedor")).getByText("El texto del expediente sale del despacho")).toBeTruthy();
+    expect(aviso.textContent).toContain("Al redactar, el servidor envía a Anthropic el texto de los documentos del caso, con los datos personales que contengan.");
+    expect(aviso.textContent).toContain("confirme que los términos de su cuenta excluyen el entrenamiento y la conservación de lo que se envía (art. 8.6 del Acuerdo PCSJA24-12243)");
+    fireEvent.click(screen.getByRole("radio", { name: /Gemini \(Google\)/ }));
+    expect(screen.getAllByText("El texto del expediente sale del despacho")).toHaveLength(1);
+    expect(screen.getByText(/Al redactar, el servidor envía a Gemini \(Google\) el texto/)).toBeTruthy();
+    expect(screen.queryByText(/envía a Anthropic/)).toBeNull();
+  });
+
   it("al encender Jev avisa que la información sale del despacho y pide clave y umbral", async () => {
     await montar();
     fireEvent.click(screen.getByRole("radio", { name: /Sombra/ }));

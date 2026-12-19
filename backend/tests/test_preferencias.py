@@ -644,6 +644,29 @@ def test_estado_del_caso_respeta_fake_y_config_ilegible(cliente, caso, cfgs):
     assert _proveedor_del_caso(cliente) is None
 
 
+def _modelo_del_caso(cliente, caso_id: str = "c1"):
+    return cliente.get(f"/api/casos/{caso_id}/estado").json()["modelo_llm"]
+
+
+def test_estado_del_caso_informa_el_modelo_que_de_verdad_usara(cliente, caso, cfgs, monkeypatch):
+    assert _modelo_del_caso(cliente) == CONFIG_CASO.llm.modelo == "claude-haiku-5-5"
+    cfgmod.guardar(caso, Config(llm=LLMConfig(modelo="claude-opus-5-5")))
+    assert cliente.get("/api/estado-servidor").json()["modelo"] == "claude-sonnet-5-5"
+    assert _modelo_del_caso(cliente) == "claude-opus-5-5"
+    cliente.put("/api/ia", json={"modelo": "claude-haiku-5-5"})
+    assert _modelo_del_caso(cliente) == "claude-haiku-5-5"
+    _guardar_proveedor_del_caso(caso, "gemini")
+    assert _proveedor_del_caso(cliente) == "gemini"
+    assert _modelo_del_caso(cliente) == "gemini-4-argon"
+    monkeypatch.setenv("TUTELA2_GEMINI_MODELO", "gemini-4-hydrogen")
+    assert _modelo_del_caso(cliente) == "gemini-4-hydrogen"
+
+
+def test_estado_del_caso_sin_config_utilizable_no_inventa_un_modelo(cliente, caso, cfgs):
+    (caso / "config.json").write_text("{no es json", encoding="utf-8")
+    assert _modelo_del_caso(cliente) is None
+
+
 def test_un_put_sin_proveedor_no_cambia_el_proveedor_del_entorno(cliente, archivo, monkeypatch):
     monkeypatch.setenv("TUTELA2_PROVEEDOR_LLM", "gemini")
     r = cliente.put("/api/ia", json={"jev": {"umbral": 0.5}})

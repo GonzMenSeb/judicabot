@@ -41,7 +41,7 @@ test("una carpeta con «segunda instancia» o «circuito» en su nombre no se ma
     const ruta = expediente(`nombre-${nombreCaso}`, carpeta);
     await page.goto("/#/segunda");
     await elegirCarpeta(page, ruta);
-    await expect(arbol(page).getByText(/se ignora/)).toHaveCount(0);
+    await expect(arbol(page).getByText(/no se lee/)).toHaveCount(0);
     await expect(arbol(page).getByText(carpeta)).toBeVisible();
     await expect(page.getByText("Se leerán los 9 archivos.")).toBeVisible();
     await page.getByLabel("Nombre del caso (opcional)").fill(nombreCaso);
@@ -62,10 +62,10 @@ test("la carpeta de segunda instancia hermana de la primera sí se marca como ig
   writeFileSync(join(raizCaso, "Descarga.zip"), "PK\u0003\u0004 no es un zip de verdad");
   await page.goto("/#/segunda");
   await elegirCarpeta(page, raizCaso);
-  await expect(arbol(page).getByText("se ignora · 1 archivo")).toBeVisible();
-  await expect(arbol(page).getByText(/se ignora/)).toHaveCount(1);
+  await expect(arbol(page).getByText("no se lee · 1 archivo")).toBeVisible();
+  await expect(arbol(page).getByText(/no se lee/)).toHaveCount(1);
   await expect(page.getByText("Se leerán 9 de 11 archivos.")).toBeVisible();
-  await expect(page.getByText(/Se omitirán 1 archivo.*Descarga\.zip/)).toBeVisible();
+  await expect(page.getByText(/No se leerá 1 archivo \(«Descarga\.zip»\): se guarda con el caso, pero el sistema no lo abre/)).toBeVisible();
   await expect(botonCrear(page)).toBeEnabled();
 });
 

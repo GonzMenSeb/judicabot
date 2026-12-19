@@ -51,7 +51,7 @@ function Carpeta({ nodo, nombre, rel, ignoradas }: PropsCarpeta) {
         <IconoCarpeta color={objetivo ? "#1e5a6e" : ignorada ? "#a9b6bd" : undefined} /> {nombre}
         {objetivo && <span class="etq">esta</span>}
       </span>
-      {ignorada && <small>se ignora · {plural(contarArchivos(nodo), "archivo")}</small>}
+      {ignorada && <small>no se lee · {plural(contarArchivos(nodo), "archivo")}</small>}
       {!ignorada && (nodo.carpetas.length > 0 || nodo.archivos.length > 0) && (
         <ul>
           {nodo.carpetas.map((hija) => (
@@ -106,7 +106,7 @@ export function ArbolEjemplo() {
             <span class="n">
               <IconoCarpeta color="#a9b6bd" /> 02SegundaInstancia
             </span>
-            <small>se ignora</small>
+            <small>no se lee</small>
           </li>
         </ul>
       </li>

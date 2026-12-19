@@ -258,7 +258,8 @@ export function NuevoCaso() {
             ))}
             {analisis.clase.omitidos.length > 0 && analisis.clase.leidos.length > 0 && (
               <Aviso tipo="alerta">
-                Se omitirán {plural(analisis.clase.omitidos.length, "archivo")} que el sistema no lee ({resumenOmitidos(analisis.clase.omitidos)}).{" "}
+                {analisis.clase.omitidos.length === 1 ? "No se leerá" : "No se leerán"} {plural(analisis.clase.omitidos.length, "archivo")} ({resumenOmitidos(analisis.clase.omitidos)}):{" "}
+                {analisis.clase.omitidos.length === 1 ? "se guarda con el caso, pero el sistema no lo abre." : "se guardan con el caso, pero el sistema no los abre."}{" "}
                 {consejoOmitidos(analisis.clase.omitidos)}
               </Aviso>
             )}

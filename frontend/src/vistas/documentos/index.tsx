@@ -3,7 +3,7 @@ import type { ComponentChildren } from "preact";
 import { api, cancelable, ErrorApi, esAbortado } from "../../api";
 import { esDetalleDescarte } from "../../api/contrato";
 import type { CasoResumen, InsumosAgregados, JobInicio, ProveedorCaso, RunCuerpo, Termino, TerminoRespuesta } from "../../api/contrato";
-import { cargarEstadoServidor, enumerar, estadoServidor, jobActual, casoActual, mostrarToast, nombreModelo, plural, proveedorDelCaso, proveedorSinClave, useTitulo } from "../../estado";
+import { cargarEstadoServidor, DATOS_PROVEEDOR, enumerar, estadoServidor, jobActual, casoActual, mostrarToast, nombreModelo, plural, proveedorDelCaso, proveedorSinClave, useTitulo } from "../../estado";
 import { navegar } from "../../rutas";
 import { Aviso, Boton, Cargando, CasoNoEncontrado, DialogoSalida, Migas, Vacio } from "../../ui";
 import type { PropsVista } from "../tipos";
@@ -67,6 +67,7 @@ function VistaDocumentos({ caso }: { caso: string }) {
   const [estado, setEstado] = useState<EstadoCaso | null>(null);
   const [info, setInfo] = useState<CasoResumen | null>(null);
   const [proveedor, setProveedor] = useState<ProveedorCaso | null>(null);
+  const [modeloCaso, setModeloCaso] = useState<string | null>(null);
   const [errorCarga, setErrorCarga] = useState<string | null>(null);
   const [noExiste, setNoExiste] = useState(false);
   const [trabajo, setTrabajo] = useState<Trabajo | null>(null);
@@ -114,6 +115,7 @@ function VistaDocumentos({ caso }: { caso: string }) {
       setInfo(resumen);
       setTermino(plazo);
       setProveedor(est.proveedor_llm ?? null);
+      setModeloCaso(est.modelo_llm ?? null);
       setTrabajo(activo);
     } catch (error) {
       if (esAbortado(error)) return;
@@ -132,6 +134,22 @@ function VistaDocumentos({ caso }: { caso: string }) {
     setFechaFuturaConfirmada(null);
     void cargar();
   }, [cargar]);
+
+  // Guardar las preferencias de IA en el panel de Configuración cambia lo que usará el caso sin desmontar esta pantalla: se vuelve a preguntar solo eso.
+  const servidorActual = estadoServidor.value;
+  const claveServidor = servidorActual ? `${servidorActual.proveedor}|${servidorActual.modelo}` : "";
+  const claveVista = useRef(claveServidor);
+  useEffect(() => {
+    if (claveServidor === claveVista.current) return;
+    claveVista.current = claveServidor;
+    void api.get<EstadoCaso>(`${base}/estado`).then(
+      (est) => {
+        setProveedor(est.proveedor_llm ?? null);
+        setModeloCaso(est.modelo_llm ?? null);
+      },
+      () => {},
+    );
+  }, [claveServidor]);
 
   const ingesta: ResumenIngesta | null = estado ? ingestaDe(estado) : null;
   const autoBase = ingesta?.auto ?? AUTO_VACIO;
@@ -593,7 +611,10 @@ function VistaDocumentos({ caso }: { caso: string }) {
   const esperados = ingesta.esperados_faltantes;
   const alertas = ingesta.alertas;
   const alertasServidor = ingesta.alertas_servidor ?? [];
-  const modelo = estadoServidor.value ? nombreModelo(estadoServidor.value.modelo) : null;
+  const servidor = estadoServidor.value;
+  const proveedorDeLaRedaccion = servidor ? (proveedor ?? servidor.proveedor) : null;
+  const modelo = !servidor ? null : proveedorDeLaRedaccion === "fake" ? "el proveedor de prueba" : nombreModelo(modeloCaso ?? servidor.modelo);
+  const enviaA = proveedorDeLaRedaccion && proveedorDeLaRedaccion !== "fake" ? DATOS_PROVEEDOR[proveedorDeLaRedaccion].nombre : null;
   const previas = salidasPrevias(estado.salidas ?? []);
 
   const repetidos = info?.mismo_radicado ?? [];
@@ -806,6 +827,7 @@ function VistaDocumentos({ caso }: { caso: string }) {
         autoEditable={editable}
         sinLeer={sinLeer.length > 0}
         modelo={modelo}
+        enviaA={enviaA}
         guardando={guardando}
         iniciando={iniciando}
         onGuardar={() => void guardar()}

@@ -57,6 +57,17 @@ describe("Indice", () => {
     expect(within(nav).getAllByRole("button")).toHaveLength(ENTRADAS.length);
   });
 
+  it("la lista solo tiene elementos de lista con su semántica: el corte antes de los anexos no es un elemento de la lista", () => {
+    const { container } = indice();
+    const lista = container.querySelector(".bor-indice-lista")!;
+    const hijos = [...lista.children];
+    expect(hijos.every((h) => h.tagName === "LI")).toBe(true);
+    expect(hijos.filter((h) => h.hasAttribute("role"))).toEqual([]);
+    const corte = lista.querySelector(".bor-corte")!;
+    expect(corte.getAttribute("aria-hidden")).toBe("true");
+    expect(within(lista as HTMLElement).getAllByRole("listitem")).toHaveLength(ENTRADAS.length);
+  });
+
   it("solo lleva la clase abierto cuando abierto es true", () => {
     const { rerender } = indice();
     expect(screen.getByRole("navigation").classList.contains("abierto")).toBe(false);
