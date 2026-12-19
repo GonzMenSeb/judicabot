@@ -149,7 +149,7 @@ export default function Decision({ caso }: PropsVista) {
 function Contenido({ caso, datos, base }: { caso: string; datos: Datos; base: string }) {
   const { estado } = datos;
   if (estado.estado === "esperando_decision" && estado.payload) {
-    return <Editor caso={caso} payload={estado.payload} proveedor={estado.proveedor_llm ?? null} config={datos.config} bloqueado={Boolean(estado.job_activo)} base={base} />;
+    return <Editor caso={caso} payload={estado.payload} proveedor={estado.proveedor_llm ?? null} config={datos.config} bloqueado={Boolean(estado.job_activo)} base={base} avisosContexto={estado.resumen?.avisos_contexto ?? []} />;
   }
   // Una ejecución en curso manda sobre el estado: el hilo a medias se lee como «error» o «terminado».
   const enCurso = Boolean(estado.job_activo) || estado.estado === "corriendo";
@@ -191,9 +191,21 @@ interface PropsEditor {
   config: ConfigCaso | null;
   bloqueado: boolean;
   base: string;
+  avisosContexto: string[];
 }
 
-function Editor({ caso, payload, proveedor, config, bloqueado, base }: PropsEditor) {
+function AvisosDeLectura({ avisos }: { avisos: string[] }) {
+  if (!avisos.length) return null;
+  return (
+    <div class="dec-avisos">
+      <Aviso tipo="alerta" class="aviso-lectura" titulo="El modelo no leerá todo el expediente al redactar el caso concreto">
+        <ul>{avisos.map((aviso) => <li key={aviso}>{aviso}</li>)}</ul>
+      </Aviso>
+    </div>
+  );
+}
+
+function Editor({ caso, payload, proveedor, config, bloqueado, base, avisosContexto }: PropsEditor) {
   const [f, setF] = useState<Formulario>(
     () => leerBorrador(caso, payload) ?? formularioInicial(payload, config?.despacho?.juez ?? ""),
   );
@@ -330,6 +342,7 @@ function Editor({ caso, payload, proveedor, config, bloqueado, base }: PropsEdit
   return (
     <>
       <Contexto payload={payload} />
+      <AvisosDeLectura avisos={avisosContexto} />
       {bloqueado && (
         <Aviso tipo="info" acciones={<Boton href={`${base}/proceso`}>Ver el proceso</Boton>}>
           Hay una ejecución en curso para este caso. Espere a que termine para enviar la decisión.
@@ -421,6 +434,9 @@ function Editor({ caso, payload, proveedor, config, bloqueado, base }: PropsEdit
         }
       >
         <p>Con esto se redacta el caso concreto y se genera el fallo. Después de enviarla, la decisión no se puede cambiar desde esta pantalla.</p>
+        {avisosContexto.length > 0 && (
+          <Aviso tipo="alerta">El modelo no leerá todo el expediente. Use «Revisar» para volver a la lista de archivos afectados antes de enviar.</Aviso>
+        )}
         <ul class="dec-confirmacion">
           {decision.resultado && <li>Resultado: {decision.resultado}</li>}
           {decision.sustitutiva && <li>En su lugar: {decision.sustitutiva.replace(/_/g, " ").toLowerCase()}</li>}

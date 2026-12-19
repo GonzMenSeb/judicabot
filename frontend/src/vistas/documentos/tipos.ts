@@ -60,6 +60,7 @@ export interface ResumenIngesta {
   obligatorios_sin_texto?: string[];
   esperados_faltantes: string[];
   alertas: string[];
+  avisos_contexto?: string[];
   docs_ajenos: string[];
   docs_revisar: string[];
   auto: DatosAuto;

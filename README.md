@@ -146,6 +146,7 @@ Los ajustes globales se fijan en la UI: **Inteligencia artificial** (proveedor, 
 | `max_bloques_tematicos`, `permitir_listas_caso`, `jaccard_duplicados` | Límites de estilo de las consideraciones y del caso concreto |
 | `rango_palabras` | Extensión esperada por sección (si se sale, solo hay alerta) |
 | `max_chars_documento` | Tope de caracteres por documento enviado al modelo |
+| `max_chars_documentos_caso` | Tope de caracteres de los documentos para redactar el caso concreto (300.000 por defecto) |
 | `apoderados.consulta` | Consulta automática del certificado de vigencia de la tarjeta profesional de los abogados: `apagada` (por defecto, hasta que la URNA y el área jurídica lo aprueben por escrito), `extension` (por medio de la extensión de consultas públicas) o `directa` (la hace el servidor; solo con conexión colombiana). La variable `TUTELA2_CONSULTA_VIGENCIA` (`extension`, `directa` o `apagada`) manda sobre el valor de cada caso (cualquier otro valor no vacío la deja apagada y lo avisa en el registro), y el modo `fake` usa respuestas inventadas. Apagada, nada sale hacia la Rama Judicial y el certificado se sube a mano en el borrador. `apoderados.activo` y `apoderados.max_chars` encienden la identificación de los abogados y limitan los caracteres que se le envían al modelo (150000) |
 | `dataset_csv_url`, `cache_dir` | Origen y carpeta de caché del dataset de sentencias |
 | `prompts_override` | Reemplazo de las instrucciones de cada nodo (la UI todavía no los edita; se cambian en el archivo) |

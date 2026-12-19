@@ -20,6 +20,7 @@ from tutela2 import ediciones as ed
 from tutela2 import (
     almacenamiento,
     citas,
+    contexto_documentos,
     correcciones,
     descarte,
     estado_apoderados,
@@ -264,6 +265,9 @@ def _leer_estado(g: Any, hilo: dict, cfg: Config, caso_dir: Path, regenerar_prev
         estado, caso_dir, ok=estado != "error", payload=payload, resumen=_resumen(valores), error=tope or error
     )
     respuesta["tope_intentos"] = tope is not None
+    if estado == "esperando_decision" and valores.get("ingesta") is not None:
+        plan = contexto_documentos.caso_concreto(Ingesta.model_validate(valores["ingesta"]), cfg)
+        respuesta["resumen"]["avisos_contexto"] = [r.aviso(caso=True, previo=True) for r in plan.recortes]
     if estado == "esperando_decision" and valores.get("restauracion_correccion"):
         respuesta["correccion_descartada"] = True
     if estado == "error":
@@ -332,9 +336,12 @@ def _cargar_ingesta(caso_dir: Path) -> Ingesta | None:
         raise ArchivoIlegible(INGESTA_ILEGIBLE) from e
 
 
-def _respuesta_revision(caso_dir: Path, ing: Ingesta) -> dict:
+def _respuesta_revision(caso_dir: Path, ing: Ingesta, cfg: Config) -> dict:
     estado = "revision" if ing.completo else "incompleto"
-    return _respuesta(estado, caso_dir, resumen=_resumen_ingesta(caso_dir, ing))
+    resumen = _resumen_ingesta(caso_dir, ing)
+    plan = contexto_documentos.apertura(ing, cfg.max_chars_documento)
+    resumen["avisos_contexto"] = [r.aviso(previo=True) for r in plan.recortes]
+    return _respuesta(estado, caso_dir, resumen=resumen)
 
 
 def _generar_previos(caso_dir: Path, ing: Ingesta, cfg: Config, efectivo: DatosAuto, guardar_auto: DatosAuto | None = None) -> None:
@@ -416,12 +423,12 @@ def nuevo(caso_dir: str | Path, descartar: bool = False) -> dict:
             if trabajo:
                 return _respuesta("error", caso_dir, ok=False, error=str(e))
             almacenamiento.escribir_atomico(caso_dir / "caso.json", ing.model_dump_json(indent=2))
-            return _respuesta_revision(caso_dir, ing)
+            return _respuesta_revision(caso_dir, ing, cfg)
         # La ingesta ya salió bien: solo ahora se descarta, así que una ingesta fallida no destruye el trabajo.
         respaldo = _descartar_trabajo(caso_dir)
         almacenamiento.escribir_atomico(caso_dir / "caso.json", ing.model_dump_json(indent=2))
         _generar_previos(caso_dir, ing, cfg, efectivo)
-        respuesta = _respuesta_revision(caso_dir, ing)
+        respuesta = _respuesta_revision(caso_dir, ing, cfg)
         if respaldo:
             respuesta["papelera"] = respaldo
         return respuesta
@@ -477,12 +484,12 @@ def revisar(caso_dir: str | Path, roles: dict[str, str] | None = None, auto: dic
             nuevo_auto = expediente.auto_con_cambios(caso_dir, ing.metadatos, auto) if auto is not None else None
             efectivo = expediente.auto_efectivo(caso_dir, ing.metadatos, nuevo_auto)
         except expediente.AutoIlegible as e:
-            respuesta = _respuesta_revision(caso_dir, guardada)
+            respuesta = _respuesta_revision(caso_dir, guardada, cfg)
             respuesta.update(ok=False, error=str(e))
             return respuesta
         except expediente.AutoInvalido as e:
             # Antes de escribir nada: unos roles que sí eran válidos tampoco se guardan con un auto rechazado.
-            respuesta = _respuesta_revision(caso_dir, guardada)
+            respuesta = _respuesta_revision(caso_dir, guardada, cfg)
             respuesta.update(ok=False, error=str(e), errores=e.errores)
             return respuesta
         except ValidationError as e:
@@ -495,7 +502,7 @@ def revisar(caso_dir: str | Path, roles: dict[str, str] | None = None, auto: dic
         _generar_previos(caso_dir, ing, cfg, efectivo, nuevo_auto)
         if roles:
             almacenamiento.escribir_atomico(caso_dir / "caso.json", ing.model_dump_json(indent=2))
-        return _respuesta_revision(caso_dir, ing)
+        return _respuesta_revision(caso_dir, ing, cfg)
     except Exception as e:
         return _fallo(caso_dir, e)
 
@@ -574,7 +581,10 @@ def estado(caso_dir: str | Path) -> dict:
             if respuesta["estado"] != "sin_iniciar":
                 return respuesta
         ing = _cargar_ingesta(caso_dir)
-        respuesta = _respuesta("sin_iniciar", caso_dir) if ing is None else _respuesta_revision(caso_dir, ing)
+        respuesta = (
+            _respuesta("sin_iniciar", caso_dir)
+            if ing is None else _respuesta_revision(caso_dir, ing, cfgmod.cargar(caso_dir))
+        )
         # Salidas o decisión sin un hilo que las respalde: el historial se perdió y «Iniciar redacción» las descartaría.
         perdido = descarte.trabajo_huerfano(caso_dir)
         if perdido:

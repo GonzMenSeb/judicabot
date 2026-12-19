@@ -42,6 +42,7 @@ const ETIQUETA_ROL: Record<string, string> = {
 const ETIQUETA_NODO: Record<string, string> = {
   ingesta: "Archivo",
   apertura: "Apertura",
+  lectura_apertura: "Lectura del borrador",
   apoderados: "Apoderados",
   consideraciones: "Consideraciones",
   caso_concreto: "Caso concreto",

@@ -28,6 +28,7 @@ const GRUPOS: { carpeta: string; titulo: string }[] = [
 const ETIQUETAS_ALERTA: Record<string, string> = {
   ingesta: "Documentos",
   apertura: "Apertura",
+  lectura_apertura: "Lectura del borrador",
   consideraciones: "Consideraciones",
   caso_concreto: "Caso concreto",
   documentos_caso: "Documentos del caso",

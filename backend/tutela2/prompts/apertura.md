@@ -8,7 +8,7 @@ No redactes encabezado, tabla de datos, fórmula de apertura ("Procede el Despac
 
 - Usa únicamente lo que consta en los documentos. Nombres, cifras, fechas, radicados y cédulas deben aparecer en ellos tal cual. Si un dato no consta, no lo escribas.
 - Los documentos vienen con el encabezado "### DOC <doc_id> | <rol> | <nombre>" y las páginas marcadas con "[p. N]". Los metadatos que el código ya extrajo se te entregan como ayuda; no los contradigas salvo error evidente en los documentos.
-- Si un fragmento de un documento está truncado o ilegible, no completes lo que falta.
+- Un marcador "[... TRUNCADO ...]" indica un salto entre fragmentos o que se omitió el final. DOCUMENTOS OMITIDOS identifica piezas cuyo texto no se envió por el límite de lectura. Si falta texto o es ilegible, no lo completes ni deduzcas que una decisión, firma, prueba o reparo falta en el expediente porque no aparece en la parte recibida.
 - Un documento cuyo texto empieza con "[AVISO: ...]" tiene un encabezado que corresponde a otro radicado aunque nombra a las partes: no afirmes como hecho del caso lo que solo conste en él; descríbelo únicamente si otro documento del expediente lo corrobora.
 
 # Estilo

@@ -148,6 +148,23 @@ afterEach(() => {
 });
 
 describe("Documentos", () => {
+  it("si guardar los cambios descubre otro recorte, muestra el aviso antes de iniciar", async () => {
+    const texto = "002.pdf: el modelo recibirá solo una parte del texto por el límite de lectura.";
+    const llamadas = base(estadoRevision(), {
+      "PUT /api/casos/c1/revision": () => ok(estadoRevision(ingesta(DOCS, { avisos_contexto: [texto] }))),
+      "POST /api/casos/c1/run": () => ok({ job_id: "j1" }),
+    });
+    render(<Documentos caso="c1" />);
+    fireEvent.change(await screen.findByRole("combobox", { name: "Rol de 004.pdf" }), { target: { value: "memorial" } });
+    const iniciar = screen.getByRole<HTMLButtonElement>("button", { name: "Iniciar redacción" });
+    fireEvent.click(iniciar);
+    expect(await screen.findByText(texto)).toBeTruthy();
+    expect(cuerpoDe(llamadas)).toEqual([]);
+    await waitFor(() => expect(iniciar.disabled).toBe(false));
+    fireEvent.click(iniciar);
+    await waitFor(() => expect(cuerpoDe(llamadas)).toEqual([{ cmd: "iniciar" }]));
+  });
+
   it("avisa que el auto está dañado, no permite iniciar y guarda todos los datos solo al confirmar la recuperación", async () => {
     const res = ingesta(DOCS, { auto_ilegible: true });
     const llamadas = base(estadoRevision(res), {
