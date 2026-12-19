@@ -12,16 +12,18 @@ import { Barra } from "./Barra";
 import { Cabeza } from "./Cabeza";
 import { DialogoClave } from "./DialogoClave";
 import { DialogoDescartar } from "./DialogoDescartar";
+import { DialogoReleer } from "./DialogoReleer";
 import { DialogoRevisar } from "./DialogoRevisar";
 import { FilaDoc } from "./FilaDoc";
 import { FormAuto } from "./FormAuto";
 import { Generados } from "./Generados";
 import { Progreso } from "./Progreso";
-import { DIAS_MAXIMO, conRepartoEditado, cuerpoTermino, errorTermino, terminoEditado, valoresTermino } from "./termino";
+import { conRepartoEditado, cuerpoTermino, errorTermino, motivoDelServidor, terminoEditado, valoresTermino } from "./termino";
 import type { EdicionTermino } from "./termino";
 import type { CampoTermino } from "./FormTermino";
-import { cambiosAuto, cuerpoRevision, hayCambios, obligatoriosSinTexto, sinConfirmar } from "./revision";
-import type { CambiosRoles, EdicionAuto } from "./revision";
+import { avisoPosteriorAHoy, ETIQUETA, hoyColombia } from "../../estado/fechas";
+import { avisosAuto, cambiosAuto, cuerpoRevision, erroresAuto, erroresDeRevision, hayCambios, obligatoriosSinTexto, sinConfirmar } from "./revision";
+import type { CambiosRoles, EdicionAuto, TextosAuto } from "./revision";
 import { OBLIGATORIOS, etiquetaRol, ingestaDe, salidasPrevias } from "./tipos";
 import type { ClaveAuto, DatosAuto, DocResumen, EstadoCaso, JobEstado, ResumenIngesta, RolDoc } from "./tipos";
 
@@ -64,6 +66,8 @@ function VistaDocumentos({ caso }: { caso: string }) {
   const [edicion, setEdicion] = useState<EdicionAuto>({});
   const [termino, setTermino] = useState<TerminoRespuesta | null>(null);
   const [edTermino, setEdTermino] = useState<EdicionTermino>({});
+  const [erroresServidor, setErroresServidor] = useState<TextosAuto>({});
+  const [fechaFuturaConfirmada, setFechaFuturaConfirmada] = useState<string | null>(null);
   const [abiertos, setAbiertos] = useState<ReadonlySet<string>>(new Set());
   const [aviso, setAviso] = useState<AvisoVista | null>(null);
   const [guardando, setGuardando] = useState(false);
@@ -72,6 +76,7 @@ function VistaDocumentos({ caso }: { caso: string }) {
   const [procesando, setProcesando] = useState(false);
   const [pidiendoClave, setPidiendoClave] = useState(false);
   const [confirmandoRevisar, setConfirmandoRevisar] = useState(false);
+  const [confirmandoReleer, setConfirmandoReleer] = useState(false);
   const [descarte, setDescarte] = useState<Descarte | null>(null);
   const nuevaSenal = useRef(cancelable()).current;
   const iniciandoAhora = useRef(false);
@@ -114,6 +119,8 @@ function VistaDocumentos({ caso }: { caso: string }) {
     setEdicion({});
     setTermino(null);
     setEdTermino({});
+    setErroresServidor({});
+    setFechaFuturaConfirmada(null);
     void cargar();
   }, [cargar]);
 
@@ -132,7 +139,17 @@ function VistaDocumentos({ caso }: { caso: string }) {
   const terminoBase = terminoVista?.termino ?? null;
   const terminoEditable = Boolean(estado && estado.estado !== "terminado" && !trabajo);
   const terminoSucio = terminoVista !== null && terminoEditado(terminoBase, edTermino);
-  const errTermino = terminoSucio ? errorTermino(valoresTermino(terminoBase, edTermino)) : null;
+  const valoresVigentes = valoresTermino(terminoBase, edTermino);
+  const errTermino = terminoSucio ? errorTermino(valoresVigentes) : null;
+  // Las fechas del auto se revisan aquí con la política del servidor; lo que él rechace después se suma por campo.
+  const erroresLocales = editable ? erroresAuto(autoBase, edicion) : {};
+  const erroresDelAuto = { ...erroresServidor, ...erroresLocales };
+  const avisosDelAuto = editable ? avisosAuto(autoBase, edicion, hoyColombia()) : {};
+  const errAuto = Object.values(erroresLocales)[0] ?? null;
+  // «Recibido el» posterior a hoy se avisa; guardarlo (o iniciar con el propuesto) pide confirmar que es correcto.
+  const avisoTermino = terminoVista ? avisoPosteriorAHoy(ETIQUETA.recibido, valoresVigentes.inicio, hoyColombia()) : null;
+  const pideConfirmarTermino = avisoTermino !== null && (terminoSucio || (editable && Boolean(terminoVista?.por_defecto)));
+  const faltaConfirmarTermino = pideConfirmarTermino && fechaFuturaConfirmada !== valoresVigentes.inicio;
   const partes = [
     nRoles ? plural(nRoles, "rol cambiado", "roles cambiados") : null,
     nAuto ? "datos del auto editados" : null,
@@ -140,7 +157,7 @@ function VistaDocumentos({ caso }: { caso: string }) {
   ].filter((p): p is string => p !== null);
   const resumenCambios = partes.length ? `${partes.length > 1 ? `${partes.slice(0, -1).join(", ")} y ${partes[partes.length - 1]}` : partes[0]}.` : null;
 
-  const avisarError = (error: unknown, porDefecto: string) => {
+  const avisarError = (error: unknown, porDefecto: string, prefijo = "") => {
     if (error instanceof ErrorApi && error.estado === 409) {
       setAviso({
         tipo: "alerta",
@@ -150,7 +167,17 @@ function VistaDocumentos({ caso }: { caso: string }) {
       void cargar();
       return;
     }
-    setAviso({ tipo: "error", texto: error instanceof ErrorApi ? error.message : porDefecto });
+    setAviso({ tipo: "error", texto: prefijo + (error instanceof ErrorApi ? error.message : porDefecto) });
+  };
+
+  /** Lo que impide guardar hoy, o null: un término o una fecha del auto inválidos, o una fecha de recibido futura sin confirmar. */
+  const bloqueo = (): AvisoVista | null => {
+    const motivo = errTermino ?? errAuto;
+    if (motivo) return { tipo: "error", texto: motivo };
+    if (faltaConfirmarTermino) {
+      return { tipo: "alerta", texto: "La fecha «Recibido el» es posterior a hoy: corríjala o marque que es correcta antes de guardar." };
+    }
+    return null;
   };
 
   /** El 409 «trabajo_previo»: la pestaña estaba desactualizada. Recarga lo que hay y pide confirmar antes de descartarlo. */
@@ -167,16 +194,18 @@ function VistaDocumentos({ caso }: { caso: string }) {
     return plazo;
   };
 
-  const guardarTermino = async (nuevo: Termino): Promise<boolean> => {
+  /** conAutoGuardado: la revisión ya se guardó, así que el aviso de que el término no lo dice (no hay guardados a medias en silencio). */
+  const guardarTermino = async (nuevo: Termino, conAutoGuardado = false): Promise<boolean> => {
+    const prefijo = conAutoGuardado ? "Los datos del auto sí se guardaron, pero el término no. " : "";
     try {
       setTermino(await api.put<TerminoRespuesta>(`${base}/termino`, nuevo));
       setEdTermino({});
       return true;
     } catch (error) {
       if (error instanceof ErrorApi && error.estado === 422 && typeof error.detalle !== "string") {
-        setAviso({ tipo: "error", texto: `El término no es válido: indique el día de recibido y un plazo de 1 a ${DIAS_MAXIMO} días.` });
+        setAviso({ tipo: "error", texto: prefijo + motivoDelServidor(error.detalle) });
       } else {
-        avisarError(error, "No se pudo guardar el término.");
+        avisarError(error, "No se pudo guardar el término.", prefijo);
       }
       return false;
     }
@@ -185,8 +214,9 @@ function VistaDocumentos({ caso }: { caso: string }) {
   /** Guarda lo editado. Con confirmar (al iniciar la redacción) también fija el término propuesto si el usuario no lo tocó. */
   const guardarRevision = async (confirmar = false): Promise<EstadoCaso | null> => {
     if (!estado) return null;
-    if (errTermino) {
-      setAviso({ tipo: "error", texto: errTermino });
+    const impedido = bloqueo();
+    if (impedido) {
+      setAviso(impedido);
       return null;
     }
     let actual: EstadoCaso = estado;
@@ -200,7 +230,13 @@ function VistaDocumentos({ caso }: { caso: string }) {
         setEdicion({});
         revisionGuardada = true;
       } catch (error) {
-        avisarError(error, "No se pudo guardar la revisión.");
+        const campos = error instanceof ErrorApi && error.estado === 422 ? erroresDeRevision(error.detalle) : {};
+        if (Object.keys(campos).length) {
+          setErroresServidor(campos);
+          setAviso({ tipo: "error", texto: "No se guardó ningún cambio: corrija las fechas marcadas del auto." });
+        } else {
+          avisarError(error, "No se pudo guardar la revisión.");
+        }
         return null;
       }
     }
@@ -208,15 +244,24 @@ function VistaDocumentos({ caso }: { caso: string }) {
     let vigente = termino;
     // Los roles y la fecha de reparto cambian el término propuesto: se vuelve a pedir si el usuario no lo editó.
     if (!nuevoTermino && revisionGuardada) vigente = (await recargarTermino()) ?? termino;
-    if (!nuevoTermino && confirmar && vigente?.por_defecto && vigente.termino) nuevoTermino = vigente.termino;
-    if (nuevoTermino && !(await guardarTermino(nuevoTermino))) return null;
+    if (!nuevoTermino && confirmar && vigente?.por_defecto && vigente.termino) {
+      // Recalculado tras guardar los roles: el propuesto puede ser de una fecha futura que aún no se confirmó.
+      const futura = fechaFuturaConfirmada === vigente.termino.inicio ? null : avisoPosteriorAHoy(ETIQUETA.recibido, vigente.termino.inicio, hoyColombia());
+      if (futura) {
+        setAviso({ tipo: "alerta", texto: `Los cambios sí se guardaron, pero el término no. ${futura} Marque que es correcta y vuelva a iniciar.` });
+        return null;
+      }
+      nuevoTermino = vigente.termino;
+    }
+    if (nuevoTermino && !(await guardarTermino(nuevoTermino, revisionGuardada))) return null;
     return actual;
   };
 
   const guardarSoloTermino = async () => {
     setAviso(null);
-    if (errTermino) {
-      setAviso({ tipo: "error", texto: errTermino });
+    const impedido = bloqueo();
+    if (impedido) {
+      setAviso(impedido);
       return;
     }
     const nuevoTermino = cuerpoTermino(terminoBase, edTermino);
@@ -337,6 +382,13 @@ function VistaDocumentos({ caso }: { caso: string }) {
 
   const alTerminarLectura = (job: JobEstado | null) => {
     setTrabajo(null);
+    if (job?.estado !== "error") {
+      setCambios({});
+      setEdicion({});
+      setEdTermino({});
+      setErroresServidor({});
+      setFechaFuturaConfirmada(null);
+    }
     const copia = job?.resultado?.papelera;
     if (job?.estado === "error") setAviso({ tipo: "error", texto: job.error || "La lectura del expediente falló." });
     else if (copia) {
@@ -372,8 +424,16 @@ function VistaDocumentos({ caso }: { caso: string }) {
     });
   };
 
-  const cambiarAuto = (clave: ClaveAuto, valor: string) => setEdicion((previo) => ({ ...previo, [clave]: valor }));
-  const cambiarTermino = (campo: CampoTermino, valor: string) => setEdTermino((previo) => ({ ...previo, [campo]: valor }));
+  // Un aviso de validación o de rechazo no se queda pegado mientras se corrige.
+  const cambiarAuto = (clave: ClaveAuto, valor: string) => {
+    setAviso(null);
+    setErroresServidor({});
+    setEdicion((previo) => ({ ...previo, [clave]: valor }));
+  };
+  const cambiarTermino = (campo: CampoTermino, valor: string) => {
+    setAviso(null);
+    setEdTermino((previo) => ({ ...previo, [campo]: valor }));
+  };
 
   const cabeza = <Cabeza caso={caso} info={info} nDocs={ingesta?.documentos.length} />;
   // El diálogo del descarte va aquí y no en una rama: tras el 409 la pantalla se recarga y puede cambiar de rama.
@@ -546,11 +606,25 @@ function VistaDocumentos({ caso }: { caso: string }) {
         ))}
       </ul>
       {nRoles > 0 && <p class="docs-ayuda">Los roles cambiados se aplican al guardar; entonces se vuelve a revisar si están las piezas obligatorias.</p>}
+      {editable && (
+        <p class="docs-ayuda docs-releer">
+          Si Jev no respondió o cambió su modo después de crear el caso, la lectura no lo refleja hasta que se repita. Se conservan los roles que usted fijó.{" "}
+          <Boton variante="fantasma" onClick={() => setConfirmandoReleer(true)} cargando={procesando}>
+            Volver a leer el expediente
+          </Boton>
+        </p>
+      )}
       <FormAuto
         base={autoBase}
         edicion={edicion}
         editable={editable}
         onCambio={cambiarAuto}
+        errores={erroresDelAuto}
+        avisos={avisosDelAuto}
+        avisoTermino={avisoTermino}
+        pideConfirmarTermino={pideConfirmarTermino}
+        terminoConfirmado={!faltaConfirmarTermino}
+        onConfirmarTermino={(marcado) => setFechaFuturaConfirmada(marcado ? valoresVigentes.inicio : null)}
         termino={terminoVista}
         edicionTermino={edTermino}
         onCambioTermino={cambiarTermino}
@@ -580,6 +654,15 @@ function VistaDocumentos({ caso }: { caso: string }) {
         onGuardada={() => {
           setPidiendoClave(false);
           void iniciar();
+        }}
+      />
+      <DialogoReleer
+        abierto={confirmandoReleer}
+        sinGuardar={resumenCambios ? resumenCambios.replace(/\.$/, "") : null}
+        onCancelar={() => setConfirmandoReleer(false)}
+        onConfirmar={() => {
+          setConfirmandoReleer(false);
+          void procesar();
         }}
       />
       <DialogoRevisar

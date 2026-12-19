@@ -60,6 +60,7 @@
  *                                    opción que no sea la que enciende.
  */
 import type { CasoResumen } from "../../api/contrato";
+import { fechaValida, errorDeFecha, ETIQUETA } from "../../estado/fechas";
 import { diaIso, fechaCorta } from "../../estado/formato";
 import { coincideBusqueda } from "./agrupar";
 import {
@@ -193,18 +194,29 @@ export function enRango(caso: CasoResumen, { desde, hasta }: Rango): boolean {
   return dia !== "" && (!desde || dia >= desde) && (!hasta || dia <= hasta);
 }
 
-/** Texto de la pastilla Trabajado: la etiqueta del preset, "19 oct. – 3 nov.", "Desde …" o "" sin filtro. */
-export function textoFecha(f: Filtros): string {
+/**
+ * Texto de la pastilla Trabajado: la etiqueta del preset, "19 oct. – 3 nov.", "Desde …" o "" sin filtro. Si alguna
+ * fecha no es del año de `hoy` se escribe el año ("17 nov. 2025"), para que un año mal tecleado no pase inadvertido.
+ */
+export function textoFecha(f: Filtros, hoy: Date): string {
   if (f.fecha !== "rango") return f.fecha === "todo" ? "" : (FECHAS.find((p) => p.id === f.fecha)?.etiqueta ?? "");
   const { desde: d, hasta: h } = f;
-  if (d && h) return d === h ? fechaCorta(d) : `${fechaCorta(d)} – ${fechaCorta(h)}`;
-  if (d) return `Desde ${fechaCorta(d)}`;
-  return h ? `Hasta ${fechaCorta(h)}` : "";
+  const conAnio = [d, h].some((dia) => dia && Number(dia.slice(0, 4)) !== hoy.getFullYear());
+  const corta = (dia: string) => fechaCorta(dia, conAnio);
+  if (d && h) return d === h ? corta(d) : `${corta(d)} – ${corta(h)}`;
+  if (d) return `Desde ${corta(d)}`;
+  return h ? `Hasta ${corta(h)}` : "";
 }
 
 export const elegirPreset = (f: Filtros, id: "todo" | PresetFecha): Filtros => ({ ...f, fecha: id, desde: "", hasta: "" });
 
+/** El motivo por el que un texto no puede ser el «Desde» o el «Hasta» del rango (la política de fechas del servidor), o null. */
+export const errorDeRango = (valor: string, lado: "desde" | "hasta"): string | null => errorDeFecha(valor, ETIQUETA[lado]);
+
+/** Fija el rango; un lado que no es una fecha válida (año fuera de 2000–2100, día inexistente) no se aplica: queda sin fijar. */
 export function fijarRango(f: Filtros, desde: string, hasta: string): Filtros {
+  if (!fechaValida(desde)) desde = "";
+  if (!fechaValida(hasta)) hasta = "";
   if (!desde && !hasta) return elegirPreset(f, "todo");
   if (desde && hasta && desde > hasta) [desde, hasta] = [hasta, desde];
   return { ...f, fecha: "rango", desde, hasta };
@@ -384,10 +396,10 @@ export interface Activo {
 }
 
 /** Filtros aplicados en orden: estado, fecha, facetas (en el orden de `facetas`), búsqueda. El proceso no cuenta. */
-export function activos(f: Filtros, defaults: Filtros, facetas: readonly Faceta[]): Activo[] {
+export function activos(f: Filtros, defaults: Filtros, facetas: readonly Faceta[], hoy: Date): Activo[] {
   const r: Activo[] = [];
   if (!mismoConjunto(f.estado, defaults.estado)) r.push({ clave: "estado", texto: "Estado" });
-  const fecha = textoFecha(f);
+  const fecha = textoFecha(f, hoy);
   if (fecha) r.push({ clave: "fecha", texto: `Trabajado: ${fecha}` });
   const claves = [...facetas.map((x) => x.clave), ...Object.keys(f.sel).filter((k) => !facetas.some((x) => x.clave === k))];
   for (const clave of claves) {
@@ -417,7 +429,7 @@ export function sugerencia(
   hoy: Date,
 ): (Activo & { n: number }) | null {
   let mejor: (Activo & { n: number }) | null = null;
-  for (const a of activos(f, defaults, facetas)) {
+  for (const a of activos(f, defaults, facetas, hoy)) {
     const n = contar(casos, predicados(quitarFiltro(f, a.clave, defaults), hoy));
     if (n > 0 && (!mejor || n > mejor.n)) mejor = { ...a, n };
   }
@@ -527,16 +539,47 @@ const decodificar = (texto: string) => {
   }
 };
 
+/** Los pares clave=valor de la consulta, con la clave decodificada y el valor tal cual (aún codificado). */
+const partesDe = (consulta: string): [string, string][] =>
+  consulta
+    .replace(/^\?/, "")
+    .split("&")
+    .filter(Boolean)
+    .map((parte) => {
+      const i = parte.indexOf("=");
+      return [decodificar(i < 0 ? parte : parte.slice(0, i)), i < 0 ? "" : parte.slice(i + 1)];
+    });
+
+export interface FechaDescartada {
+  lado: "desde" | "hasta";
+  /** Lo que traía el enlace. */
+  valor: string;
+  motivo: string;
+}
+
+/**
+ * Las fechas «Desde»/«Hasta» de la consulta que `deserializar` no aplica por no cumplir la política (año de dos cifras,
+ * día inexistente…), para avisarlo en lugar de perder el filtro en silencio. Un preset (f=) manda sobre d/h y no avisa.
+ */
+export function fechasDescartadas(consulta: string): FechaDescartada[] {
+  const partes = partesDe(consulta);
+  if (partes.some(([clave]) => clave === "f")) return [];
+  const descartadas: FechaDescartada[] = [];
+  for (const [clave, crudo] of partes) {
+    const lado = clave === "d" ? "desde" : clave === "h" ? "hasta" : null;
+    const valor = decodificar(crudo);
+    const motivo = lado && valor ? errorDeRango(valor, lado) : null;
+    if (lado && motivo) descartadas.push({ lado, valor, motivo });
+  }
+  return descartadas;
+}
+
 export function deserializar(consulta: string, contexto: Contexto): Filtros {
   const f = { ...contexto.defaults, sel: {} as Record<string, string[]> };
   let preset: string | null = null;
   let desde = "";
   let hasta = "";
-  for (const parte of consulta.replace(/^\?/, "").split("&")) {
-    if (!parte) continue;
-    const i = parte.indexOf("=");
-    const clave = decodificar(i < 0 ? parte : parte.slice(0, i));
-    const crudo = i < 0 ? "" : parte.slice(i + 1);
+  for (const [clave, crudo] of partesDe(consulta)) {
     const ids = crudo.split(",").map(decodificar).filter(Boolean);
     if (clave === "q") f.q = decodificar(crudo);
     else if (clave === "p") f.proceso = decodificar(crudo) as ProcesoFiltro;
@@ -554,11 +597,6 @@ export function deserializar(consulta: string, contexto: Contexto): Filtros {
   return validar(f, contexto);
 }
 
-const diaValido = (texto: string) => {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(texto);
-  return !!m && diaIso(new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]))) === texto;
-};
-
 const texto = (x: unknown) => (typeof x === "string" ? x : "");
 
 export function validar(f: Filtros, { defaults, casos }: Contexto): Filtros {
@@ -567,8 +605,8 @@ export function validar(f: Filtros, { defaults, casos }: Contexto): Filtros {
   const pedidos = Array.isArray(f.estado) ? f.estado.filter((e) => esEstado(texto(e))) : [];
   const estado = pedidos.length ? ESTADOS.map((e) => e.id).filter((e) => pedidos.includes(e)) : defaults.estado;
   let fecha: ModoFecha = f.fecha === "rango" || FECHAS.some((p) => p.id === f.fecha) ? f.fecha : "todo";
-  let desde = fecha === "rango" && diaValido(texto(f.desde)) ? f.desde : "";
-  let hasta = fecha === "rango" && diaValido(texto(f.hasta)) ? f.hasta : "";
+  let desde = fecha === "rango" && fechaValida(texto(f.desde)) ? f.desde : "";
+  let hasta = fecha === "rango" && fechaValida(texto(f.hasta)) ? f.hasta : "";
   if (fecha === "rango" && !desde && !hasta) fecha = "todo";
   if (desde && hasta && desde > hasta) [desde, hasta] = [hasta, desde];
   // Las claves propias solo valen para el proceso cuyo carril se ve (la misma regla que al cambiar de pestaña).

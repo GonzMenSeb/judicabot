@@ -1,5 +1,6 @@
 import type { Termino, TerminoRespuesta, UnidadTermino } from "../../api/contrato";
 import { textoDiasRestantes } from "../../estado";
+import { diaLocal, errorDeFecha, ETIQUETA, fechaValida } from "../../estado/fechas";
 
 export const DIAS_POR_DEFECTO = 20;
 export const DIAS_MAXIMO = 365;
@@ -43,10 +44,20 @@ export function terminoEditado(base: Termino | null, edicion: EdicionTermino): b
   return actual.inicio !== original.inicio || actual.unidad !== original.unidad || actual.dias.trim() !== original.dias;
 }
 
+const MSG_DIAS = `El plazo debe ser un número entero de 1 a ${DIAS_MAXIMO} días.`;
+
+/** El motivo de cada campo del término que no se puede guardar. «Recibido el» usa la política de fechas del servidor. */
+export function erroresDeTermino(valores: ValoresTermino): { inicio?: string; dias?: string } {
+  const errores: { inicio?: string; dias?: string } = {};
+  const inicio = valores.inicio ? errorDeFecha(valores.inicio, ETIQUETA.recibido) : "Indique el día en que se recibió el expediente.";
+  if (inicio) errores.inicio = inicio;
+  if (diasDe(valores.dias) === null) errores.dias = MSG_DIAS;
+  return errores;
+}
+
 export function errorTermino(valores: ValoresTermino): string | null {
-  if (!valores.inicio) return "Indique el día en que se recibió el expediente.";
-  if (diasDe(valores.dias) === null) return `El plazo debe ser un número entero de 1 a ${DIAS_MAXIMO} días.`;
-  return null;
+  const errores = erroresDeTermino(valores);
+  return errores.inicio ?? errores.dias ?? null;
 }
 
 /** El término que se guarda, o null si no se editó o lo editado no es válido (ver errorTermino). */
@@ -54,17 +65,19 @@ export function cuerpoTermino(base: Termino | null, edicion: EdicionTermino): Te
   if (!terminoEditado(base, edicion)) return null;
   const valores = valoresTermino(base, edicion);
   const dias = diasDe(valores.dias);
-  return valores.inicio && dias !== null ? { inicio: valores.inicio, dias, unidad: valores.unidad } : null;
+  return fechaValida(valores.inicio) && dias !== null ? { inicio: valores.inicio, dias, unidad: valores.unidad } : null;
 }
 
-/** Una fecha AAAA-MM-DD real entre 2000 y 2100 (lo que el servidor acepta como inicio del término), o null. */
+/** Una fecha AAAA-MM-DD que cumple la política de fechas (lo que el servidor acepta como inicio del término), o null. */
 export function fechaDeInicio(texto: string | undefined): string | null {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(texto ?? "");
-  if (!m) return null;
-  const [a, mes, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
-  if (a < 2000 || a > 2100) return null;
-  const dia = new Date(a, mes - 1, d);
-  return dia.getFullYear() === a && dia.getMonth() === mes - 1 && dia.getDate() === d ? (texto as string) : null;
+  return texto !== undefined && fechaValida(texto) ? texto : null;
+}
+
+/** El motivo de un 422 de PUT /termino: lo que el servidor dice de «Recibido el» (detail de FastAPI: [{loc, msg}]); si no, un texto general. */
+export function motivoDelServidor(detalle: unknown): string {
+  const lista = Array.isArray(detalle) ? (detalle as { loc?: unknown; msg?: unknown }[]) : [];
+  const inicio = lista.find((e) => Array.isArray(e?.loc) && e.loc.at(-1) === "inicio" && typeof e.msg === "string")?.msg as string | undefined;
+  return inicio ?? `El término no es válido: indique el día de recibido y un plazo de 1 a ${DIAS_MAXIMO} días.`;
 }
 
 /**
@@ -87,10 +100,8 @@ export function conRepartoEditado(respuesta: TerminoRespuesta, reparto: string |
 
 /** "miércoles 18 de noviembre de 2026", con la fecha como día de calendario local para que no la corra la zona horaria. */
 export function fechaLarga(iso: string): string | null {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
-  if (!m) return null;
-  const dia = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
-  return `${SEMANA[dia.getDay()]} ${dia.getDate()} de ${MESES[dia.getMonth()]} de ${dia.getFullYear()}`;
+  const dia = diaLocal(iso);
+  return dia ? `${SEMANA[dia.getDay()]} ${dia.getDate()} de ${MESES[dia.getMonth()]} de ${dia.getFullYear()}` : null;
 }
 
 /**

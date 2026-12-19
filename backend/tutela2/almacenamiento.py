@@ -1,0 +1,106 @@
+from __future__ import annotations
+
+import errno
+import os
+import sqlite3
+import tempfile
+from pathlib import Path
+
+SIN_PERMISO = frozenset({errno.EACCES, errno.EPERM})
+SIN_ESPACIO = frozenset({errno.ENOSPC, errno.EDQUOT, errno.EFBIG})
+
+
+class ErrorAlmacenamiento(OSError):
+    """Una carpeta del servidor (casos o caché) no se puede usar; el mensaje ya está en español y dice qué revisar."""
+
+
+def usuario() -> str:
+    getuid = getattr(os, "getuid", None)
+    return f"uid={getuid()}" if getuid else "el usuario del servidor"
+
+
+def _motivo(e: OSError) -> str:
+    if e.errno in SIN_PERMISO:
+        return f"no es escribible por {usuario()}; revise los permisos de la carpeta o del volumen"
+    if e.errno == errno.EROFS:
+        return "está en un disco de solo lectura; monte el volumen con permiso de escritura"
+    if e.errno == errno.ENOSPC:
+        return "no tiene espacio libre en el disco"
+    if e.errno == errno.EDQUOT:
+        return "agotó la cuota de disco"
+    if e.errno in (errno.ENOTDIR, errno.EEXIST):
+        return "no es una carpeta"
+    return f"no se puede usar ({e.strerror or e})"
+
+
+def _es_del_disco(e: BaseException) -> bool:
+    """Un ``OSError`` de permisos o de solo lectura solo es del disco si nombra un archivo: sin él puede ser de un socket."""
+    if not isinstance(e, OSError):
+        return False
+    if e.errno in SIN_ESPACIO:
+        return True
+    return e.errno in SIN_PERMISO | {errno.EROFS} and e.filename is not None
+
+
+def describir(e: BaseException, ruta: str | Path | None = None) -> str | None:
+    """Texto accionable en español para un fallo del disco que el operador puede corregir; ``None`` si es otra cosa."""
+    if isinstance(e, ErrorAlmacenamiento):
+        return str(e)
+    if isinstance(e, sqlite3.OperationalError):
+        mensaje = str(e).lower()
+        donde = f" ({ruta})" if ruta else ""
+        if "database or disk is full" in mensaje:
+            return f"No hay espacio libre en el disco para guardar el historial del caso{donde}. Libere espacio e intente de nuevo."
+        if "disk i/o error" in mensaje:
+            return f"Error de lectura o escritura en el disco al usar el historial del caso{donde}. Revise el estado del disco y su espacio libre."
+        if "readonly database" in mensaje:
+            return f"El servidor no puede escribir el historial del caso{donde} ({usuario()}). Revise los permisos de la carpeta."
+        return None
+    if not _es_del_disco(e):
+        return None
+    donde = e.filename or ruta or "el disco"
+    if e.errno in SIN_PERMISO:
+        return f"El servidor no tiene permiso de acceso a {donde} ({usuario()}). Revise los permisos de la carpeta o del volumen."
+    if e.errno == errno.EROFS:
+        return f"{donde} está en un disco de solo lectura. Monte el volumen con permiso de escritura."
+    if e.errno == errno.ENOSPC:
+        return f"No hay espacio libre en el disco para escribir en {donde}. Libere espacio e intente de nuevo."
+    if e.errno == errno.EDQUOT:
+        return f"Se agotó la cuota de disco al escribir en {donde}. Libere espacio e intente de nuevo."
+    if e.errno == errno.EFBIG:
+        return f"El archivo que se escribía en {donde} excede el tamaño máximo que permite el sistema."
+    return None
+
+
+def codigo_http(e: BaseException) -> int | None:
+    """503 si el servidor no puede escribir por permisos o configuración; 507 si no hay espacio; ``None`` si no aplica."""
+    if isinstance(e, ErrorAlmacenamiento):
+        return 503
+    if _es_del_disco(e):
+        return 507 if e.errno in SIN_ESPACIO else 503
+    return None
+
+
+def preparar_carpeta(ruta: Path, nombre: str) -> None:
+    """Crea la carpeta si falta y comprueba que se puede escribir en ella (un archivo de prueba que se borra)."""
+    try:
+        ruta.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryFile(dir=ruta) as prueba:
+            prueba.write(b"x")
+            prueba.flush()
+    except OSError as e:
+        raise ErrorAlmacenamiento(f"{nombre}={ruta} {_motivo(e)}.") from e
+
+
+def problema_carpeta(ruta: Path, *, solo_si_existe: bool = False) -> str | None:
+    """Motivo, en español, por el que no se puede escribir en la carpeta (o no se podría crear); no crea nada."""
+    actual = ruta
+    while not os.path.lexists(actual):
+        if solo_si_existe or actual == actual.parent:
+            return None
+        actual = actual.parent
+    if not os.path.isdir(actual):
+        return f"{actual} no es una carpeta."
+    if not os.access(actual, os.W_OK | os.X_OK):
+        return f"{actual} no es escribible por {usuario()}; revise los permisos de la carpeta o del volumen."
+    return None

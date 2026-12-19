@@ -28,12 +28,13 @@ export function diaIso(d: Date): string {
   return `${d.getFullYear()}-${dos(d.getMonth() + 1)}-${dos(d.getDate())}`;
 }
 
-/** "19 oct." para un día "AAAA-MM-DD" (sin desfase de zona) o una marca de tiempo ISO (en hora local); "" si no es fecha. */
-export function fechaCorta(iso: string): string {
+/** "19 oct." (o "19 oct. 2025" con `conAnio`) para un día "AAAA-MM-DD" (sin desfase de zona) o una marca de tiempo ISO (en hora local); "" si no es fecha. */
+export function fechaCorta(iso: string, conAnio = false): string {
   const dia = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
   const fecha = dia ? new Date(Number(dia[1]), Number(dia[2]) - 1, Number(dia[3])) : new Date(iso);
   if (!iso || Number.isNaN(fecha.getTime())) return "";
-  return `${fecha.getDate()} ${MESES_CORTOS[fecha.getMonth()]}`;
+  const corta = `${fecha.getDate()} ${MESES_CORTOS[fecha.getMonth()]}`;
+  return conAnio ? `${corta} ${dia ? dia[1] : fecha.getFullYear()}` : corta;
 }
 
 function pluralAutomatico(palabra: string): string {

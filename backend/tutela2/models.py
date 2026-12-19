@@ -15,6 +15,9 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+from pydantic_core import PydanticCustomError
+
+from tutela2 import fechas
 
 Rol = Literal[
     "acta_reparto_1a",
@@ -526,23 +529,18 @@ class DatosAuto(_SinControl):
 
     @field_validator("fecha", "fecha_reparto", mode="before")
     @classmethod
-    def _fecha_iso(cls, v: Any) -> Any:
+    def _fecha_valida(cls, v: Any, info: ValidationInfo) -> Any:
         if isinstance(v, str):
             v = v.strip() or None
-        if v is not None and (not isinstance(v, str) or not _iso_valida(v)):
-            raise ValueError(f"no es una fecha ISO válida: {v!r}")
+        if v is None:
+            return None
+        motivo = fechas.error_de_fecha(v, fechas.AUTO if info.field_name == "fecha" else fechas.REPARTO)
+        if motivo is not None:
+            raise PydanticCustomError("fecha_invalida", "{motivo}", {"motivo": motivo})
         return v
 
 
 CLAVES_NUMERAL = ("resultado", "sustitutiva", "negacion", "prevenir", "desvincular", "compulsa", "notificar", "remitir")
-
-
-def _iso_valida(v: str) -> bool:
-    try:
-        date.fromisoformat(v)
-    except ValueError:
-        return False
-    return True
 
 
 class NumeralesEstandar(BaseModel):
@@ -705,11 +703,48 @@ class Decision(_SinControl):
                 e.append(f"Clave de numeral inválida en el orden: {k!r}.")
         if any(not t.strip() for t in self.numerales_libres):
             e.append("Hay un numeral libre vacío.")
-        for campo in ("fecha_fallo", "fecha_oficio"):
-            v = getattr(self, campo)
-            if v is not None and not _iso_valida(v):
-                e.append(f"{campo} no es una fecha ISO válida: {v!r}.")
+        e += [m for _, m in self.errores_de_fechas()]
         return e
+
+    def errores_de_fechas(self) -> list[tuple[str, str]]:
+        """Las fechas del fallo y del oficio que no cumplen la política (fechas.py); una fecha por defecto no se revisa."""
+        hallazgos = []
+        for campo, etiqueta in (("fecha_fallo", fechas.FALLO), ("fecha_oficio", fechas.OFICIO)):
+            v = getattr(self, campo)
+            motivo = None if v is None else fechas.error_de_fecha(v, etiqueta)
+            if motivo is not None:
+                hallazgos.append((campo, motivo))
+        return hallazgos
+
+    def advertencias_de_fechas(self, md: Metadatos, hoy: date | None = None) -> list[tuple[str, str]]:
+        """(campo, mensaje) de las fechas válidas pero dudosas frente a lo que se sabe del caso. No impiden enviar la decisión.
+
+        Sin `hoy` no se compara con el día de hoy.
+        """
+        if self.accion != "decidir":
+            return []
+        avisos: list[tuple[str, str]] = []
+        fallo = fechas.dia(self.fecha_fallo)
+        oficio = fechas.dia(self.fecha_oficio)
+        if fallo is not None:
+            referencias = [
+                (dia, nombre)
+                for dia, nombre in (
+                    (fechas.dia(str(md.fechas.reparto_2a)[:10]), "a la fecha de reparto"),
+                    (fechas.dia(str(md.fechas.fallo_a_quo)[:10]), "al fallo de primera instancia"),
+                )
+                if dia is not None
+            ]
+            piso, nombre = max(referencias, key=lambda r: r[0], default=(None, ""))
+            if piso is not None and fallo < piso:
+                avisos.append(("fecha_fallo", fechas.msg_anterior_a(fechas.FALLO, fallo, nombre, piso)))
+            elif hoy is not None and fallo > hoy:
+                avisos.append(("fecha_fallo", fechas.msg_posterior_a_hoy(fechas.FALLO, fallo, hoy)))
+        if oficio is not None:
+            efectiva = fallo or hoy
+            if efectiva is not None and oficio < efectiva:
+                avisos.append(("fecha_oficio", fechas.msg_anterior_a(fechas.OFICIO, oficio, "a la fecha del fallo", efectiva)))
+        return avisos
 
 
 class LlamadaIA(BaseModel):
@@ -745,6 +780,7 @@ class Estado(TypedDict, total=False):
     bitacora: Annotated[list[dict[str, Any]], operator.add]
     salidas: dict[str, str]
     jev_metadatos: Optional[dict[str, Any]]
+    jev_fallo_apertura: Optional[str]
     apoderados: Optional[dict[str, Any]]
     ediciones_humanas: list[str]
     decision_previa_correccion: Optional[dict[str, Any]]

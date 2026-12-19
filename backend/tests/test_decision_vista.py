@@ -415,6 +415,41 @@ def test_la_fecha_por_defecto_sigue_a_date_today(monkeypatch):
     assert salida["fecha_fallo"] == "2031-01-02" and salida["fecha_por_defecto"] is True
 
 
+@pytest.mark.parametrize(("campo", "etiqueta"), [("fecha_fallo", "del fallo"), ("fecha_oficio", "del oficio")])
+@pytest.mark.parametrize("valor", ["0026-11-17", "0001-01-01", "9999-12-31", "20266-11-17", "2026-13-01"])
+def test_una_fecha_con_el_anio_fuera_de_rango_o_invalida_es_un_faltante_de_su_campo(campo, etiqueta, valor):
+    salida = _vista(**{campo: valor})
+    [faltante] = salida["faltantes"]
+    assert faltante["campo"] == campo
+    assert f"fecha {etiqueta}" in faltante["mensaje"] and salida["errores"] == [faltante["mensaje"]]
+    assert decision_vista.faltantes_de({**BASE, campo: valor}) == [faltante]
+    assert _vista(**{campo: "2026-10-20"})["faltantes"] == []
+
+
+def test_las_fechas_dudosas_avisan_en_su_campo_sin_bloquear_y_se_conservan():
+    md = ingesta_sintetica().metadatos
+    decision = {**BASE, "fecha_fallo": "2026-09-30", "fecha_oficio": "2026-09-29"}
+    salida = decision_vista.decision_vista(decision, md, HOY)
+    assert salida["faltantes"] == [] and salida["errores"] == []
+    assert salida["fecha_fallo"] == "2026-09-30" and salida["fecha_por_defecto"] is False
+    assert [(a["campo"], a["mensaje"]) for a in salida["advertencias"]] == [
+        ("fecha_fallo", "La fecha del fallo (30 de septiembre de 2026) es anterior a la fecha de reparto (5 de octubre de 2026): revise que sea correcta."),
+        ("fecha_oficio", "La fecha del oficio (29 de septiembre de 2026) es anterior a la fecha del fallo (30 de septiembre de 2026): revise que sea correcta."),
+    ]
+    assert decision_vista.faltantes_de(decision) == []
+    sin_avisos = decision_vista.decision_vista({**BASE, "fecha_fallo": "2026-10-20"}, md, HOY)
+    assert sin_avisos["advertencias"] == [] and sin_avisos["fecha_fallo"] == "2026-10-20"
+
+
+def test_una_fecha_posterior_a_hoy_avisa_con_el_dia_de_colombia(monkeypatch):
+    monkeypatch.setattr(termino, "hoy", lambda: date(2026, 11, 4))
+    md = ingesta_sintetica().metadatos
+    salida = decision_vista.decision_vista({**BASE, "fecha_fallo": "2026-11-05"}, md)
+    [aviso] = salida["advertencias"]
+    assert aviso["campo"] == "fecha_fallo" and "posterior a hoy (4 de noviembre de 2026)" in aviso["mensaje"]
+    assert salida["faltantes"] == []
+
+
 def test_la_causal_alimenta_el_segundo_y_la_etiqueta():
     base = {"resultado": "REVOCAR", "sustitutiva": "IMPROCEDENTE", "ordenes": []}
     con = _vista(**base, causal="COSA_JUZGADA")

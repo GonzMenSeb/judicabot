@@ -1,3 +1,4 @@
+import { avisoAutoLejosDelReparto, avisoPosteriorAHoy, errorAutoAnteriorAlReparto, errorDeFecha, ETIQUETA } from "../../estado/fechas";
 import { CLAVES_AUTO, OBLIGATORIOS } from "./tipos";
 import type { ClaveAuto, DatosAuto, DocResumen, ResumenIngesta, RevisionCuerpo, RolDoc } from "./tipos";
 
@@ -13,6 +14,55 @@ export function cambiosAuto(base: DatosAuto, edicion: EdicionAuto): Partial<Dato
     if (limpio !== (base[clave] ?? "")) cambios[clave] = limpio || null;
   }
   return cambios;
+}
+
+export type TextosAuto = Partial<Record<ClaveAuto, string>>;
+
+const valorAuto = (base: DatosAuto, edicion: EdicionAuto, clave: ClaveAuto): string => (edicion[clave] ?? base[clave] ?? "").trim();
+
+/**
+ * Lo que impide guardar las fechas del auto que el usuario editó (el servidor aplica lo mismo y es quien decide).
+ * Solo se revisan las fechas editadas: las demás vienen del servidor ya válidas. La fecha del auto solo se compara con el
+ * reparto si se editó: si no, el servidor la deriva del reparto al guardar.
+ */
+export function erroresAuto(base: DatosAuto, edicion: EdicionAuto): TextosAuto {
+  const errores: TextosAuto = {};
+  for (const [clave, etiqueta] of [
+    ["fecha_reparto", ETIQUETA.reparto],
+    ["fecha", ETIQUETA.auto],
+  ] as const) {
+    const valor = valorAuto(base, edicion, clave);
+    const motivo = edicion[clave] !== undefined && valor ? errorDeFecha(valor, etiqueta) : null;
+    if (motivo) errores[clave] = motivo;
+  }
+  if (!errores.fecha && !errores.fecha_reparto && edicion.fecha !== undefined) {
+    const orden = errorAutoAnteriorAlReparto(valorAuto(base, edicion, "fecha"), valorAuto(base, edicion, "fecha_reparto"));
+    if (orden) errores.fecha = orden;
+  }
+  return errores;
+}
+
+/** Fechas del auto que valen pero conviene revisar: un reparto posterior a hoy o un auto muy posterior al reparto. No impiden guardar. */
+export function avisosAuto(base: DatosAuto, edicion: EdicionAuto, hoy: string): TextosAuto {
+  const avisos: TextosAuto = {};
+  const [fecha, reparto] = [valorAuto(base, edicion, "fecha"), valorAuto(base, edicion, "fecha_reparto")];
+  const deReparto = avisoPosteriorAHoy(ETIQUETA.reparto, reparto, hoy);
+  if (deReparto) avisos.fecha_reparto = deReparto;
+  const deAuto = avisoAutoLejosDelReparto(fecha, reparto);
+  if (deAuto) avisos.fecha = deAuto;
+  return avisos;
+}
+
+/** El motivo por campo de un 422 de PUT /revision con `errores: [{campo: "auto.fecha", mensaje}]`; vacío si el detalle no los trae. */
+export function erroresDeRevision(detalle: unknown): TextosAuto {
+  const lista = typeof detalle === "object" && detalle !== null && "errores" in detalle && Array.isArray(detalle.errores) ? (detalle.errores as unknown[]) : [];
+  const errores: TextosAuto = {};
+  for (const e of lista) {
+    if (typeof e !== "object" || e === null || !("campo" in e) || typeof e.campo !== "string" || !("mensaje" in e) || typeof e.mensaje !== "string") continue;
+    const clave = e.campo.replace(/^auto\./, "");
+    if ((CLAVES_AUTO as readonly string[]).includes(clave)) errores[clave as ClaveAuto] = e.mensaje;
+  }
+  return errores;
 }
 
 export function cuerpoRevision(roles: CambiosRoles, base: DatosAuto, edicion: EdicionAuto): RevisionCuerpo {

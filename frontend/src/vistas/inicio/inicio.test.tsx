@@ -64,6 +64,18 @@ describe("Inicio", () => {
     expect(within(seccion).queryByRole("heading", { level: 3, name: /Por decidir/ })).toBeNull();
   });
 
+  it("el saludo dice el día de Colombia aunque la zona del navegador ya esté en el día siguiente", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-19T03:00:00Z"));
+    try {
+      simularFetch({ "GET /api/casos": () => json(casosMock), "GET /api/formato": () => json(formato) });
+      render(<Inicio />);
+      expect(await screen.findByText("Juzgado Tercero Penal del Circuito, viernes, 18 de diciembre")).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("sigue funcionando sin el formato y sin casos", async () => {
     simularFetch({ "GET /api/casos": () => json([]), "GET /api/formato": () => json({ detail: "x" }, 500) });
     render(<Inicio />);

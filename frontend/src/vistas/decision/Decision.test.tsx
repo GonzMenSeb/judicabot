@@ -413,6 +413,7 @@ describe("Decisión: clave del proveedor activo", () => {
     api_key: true,
     gemini_key: false,
     jev_key: false,
+    jev_key_invalida: false,
     modelo: "claude-sonnet-5-5",
     modelos: [],
     modelos_gemini: [],
@@ -700,6 +701,72 @@ describe("Decisión: fecha del fallo", () => {
     fireEvent.click(screen.getByRole("button", { name: "Usar la de hoy" }));
     expect(screen.getByText("hoy (por defecto)")).toBeTruthy();
     await waitFor(() => expect(ultimaVista(llamadas)?.fecha_fallo).toBeNull());
+  });
+});
+
+describe("Decisión: política de fechas", () => {
+  const MOTIVO_FALLO = "El año de la fecha del fallo debe estar entre 2000 y 2100 (indicó 0026).";
+
+  it("marca al instante un año de dos cifras (0026) en la fecha del fallo, sin esperar a enviar, y no deja enviar", async () => {
+    const llamadas = servidor();
+    await montar();
+    elegir("Confirmar");
+    escribir("Por qué, en pocas líneas", "Se confirma.");
+    escribir("Fecha del fallo", "0026-11-17");
+    const campo = screen.getByLabelText("Fecha del fallo") as HTMLInputElement;
+    expect(await screen.findByText(MOTIVO_FALLO)).toBeTruthy();
+    expect(campo.getAttribute("aria-invalid")).toBe("true");
+    expect(campo.min).toBe("2000-01-01");
+    expect(campo.max).toBe("2100-12-31");
+    expect(estadoBarra()).toContain("Para enviar falta: una fecha del fallo válida");
+    fireEvent.click(screen.getByRole("button", { name: "Enviar decisión y redactar" }));
+    expect(screen.queryByRole("heading", { name: "¿Enviar la decisión?" })).toBeNull();
+    expect(llamadas.some((l) => l.url.endsWith("/run"))).toBe(false);
+    escribir("Fecha del fallo", "2026-11-17");
+    await waitFor(() => expect(screen.queryByText(MOTIVO_FALLO)).toBeNull());
+    await waitFor(() => expect(estadoBarra()).toContain("Listo para enviar."));
+  });
+
+  it("abre «Más opciones» y marca el año fuera de rango de la fecha del oficio", async () => {
+    servidor();
+    await montar();
+    elegir("Confirmar");
+    escribir("Por qué, en pocas líneas", "Se confirma.");
+    escribir("Fecha del oficio a la Corte", "20266-01-01");
+    expect(await screen.findByText("El año de la fecha del oficio debe estar entre 2000 y 2100 (indicó 20266).")).toBeTruthy();
+    expect(document.querySelector("details.dec-mas:last-of-type")?.hasAttribute("open")).toBe(true);
+    expect(estadoBarra()).toContain("una fecha del oficio válida");
+  });
+
+  it("el diálogo muestra la fecha completa que se imprimirá y las fechas válidas no se tocan", async () => {
+    const llamadas = servidor();
+    await montar();
+    elegir("Confirmar");
+    escribir("Por qué, en pocas líneas", "Se confirma.");
+    escribir("Fecha del fallo", "2026-11-17");
+    escribir("Fecha del oficio a la Corte", "2026-11-18");
+    await waitFor(() => expect(ultimaVista(llamadas)?.fecha_fallo).toBe("2026-11-17"));
+    const dialogo = await abrirDialogo();
+    expect((await dialogo.findByText(/Fecha del fallo:/)).textContent).toContain("17 de noviembre de 2026");
+    fireEvent.click(dialogo.getByRole("button", { name: "Enviar decisión" }));
+    await waitFor(() => expect(llamadas.some((l) => l.url.endsWith("/run"))).toBe(true));
+    const envio = llamadas.find((l) => l.url.endsWith("/run"))!;
+    expect(envio.cuerpo.decision).toMatchObject({ fecha_fallo: "2026-11-17", fecha_oficio: "2026-11-18" });
+  });
+
+  it("muestra el aviso del servidor sobre una fecha dudosa junto a los demás avisos y deja enviar", async () => {
+    const aviso = "La fecha del fallo (30 de septiembre de 2026) es anterior a la fecha de reparto (5 de octubre de 2026): revise que sea correcta.";
+    servidor({ vista: (c) => ({ ...numeralesDe(c), advertencias: [{ campo: "fecha_fallo", mensaje: aviso }] }) });
+    await montar();
+    elegir("Confirmar");
+    escribir("Por qué, en pocas líneas", "Se confirma.");
+    escribir("Fecha del fallo", "2026-09-30");
+    const visible = await screen.findByText(aviso);
+    expect(visible.closest("#dec-avisos")).toBeTruthy();
+    expect(estadoBarra()).toContain("Listo para enviar.");
+    const dialogo = await abrirDialogo();
+    expect(dialogo.getByText(aviso)).toBeTruthy();
+    expect(dialogo.getByRole("button", { name: "Enviar decisión" })).toBeTruthy();
   });
 });
 

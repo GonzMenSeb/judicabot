@@ -1,5 +1,6 @@
 import type { ComponentChildren } from "preact";
 import { useState } from "preact/hooks";
+import { FECHA_MAX, FECHA_MIN } from "../../estado/fechas";
 import { Boton, Chip } from "../../ui";
 import {
   admiteOrdenes,
@@ -424,7 +425,7 @@ export function Salida({ f, cambiar, err, fechaHoy, avisaDecididoPor }: PropsSec
       <div class="dec-fila-2">
         <Campo id="dec-fecha-fallo" etiqueta="Fecha del fallo" ayuda={ayudaFecha} error={eFecha}>
           <div class="dec-fecha">
-            <input {...atributos("dec-fecha-fallo", eFecha, true)} type="date" value={f.fechaFallo} onInput={(e) => cambiar((x) => ({ ...x, fechaFallo: e.currentTarget.value }))} />
+            <input {...atributos("dec-fecha-fallo", eFecha, true)} type="date" min={FECHA_MIN} max={FECHA_MAX} value={f.fechaFallo} onInput={(e) => cambiar((x) => ({ ...x, fechaFallo: e.currentTarget.value }))} />
             {porDefecto ? (
               <Chip tono="alerta">hoy (por defecto)</Chip>
             ) : (
@@ -448,11 +449,11 @@ export function Salida({ f, cambiar, err, fechaHoy, avisaDecididoPor }: PropsSec
       <Casilla id="dec-formato" checked={f.generarFormato} onChange={(v) => cambiar((x) => ({ ...x, generarFormato: v }))}>
         Generar el Formato Factor Calidad
       </Casilla>
-      <details class="dec-mas">
+      <details class="dec-mas" open={Boolean(eOficio)}>
         <summary>Más opciones</summary>
         <div class="dec-fila-2 dec-hijo">
           <Campo id="dec-fecha-oficio" etiqueta="Fecha del oficio a la Corte" ayuda="Opcional." error={eOficio}>
-            <input {...atributos("dec-fecha-oficio", eOficio, true)} type="date" value={f.fechaOficio} onInput={(e) => cambiar((x) => ({ ...x, fechaOficio: e.currentTarget.value }))} />
+            <input {...atributos("dec-fecha-oficio", eOficio, true)} type="date" min={FECHA_MIN} max={FECHA_MAX} value={f.fechaOficio} onInput={(e) => cambiar((x) => ({ ...x, fechaOficio: e.currentTarget.value }))} />
           </Campo>
           <Campo id="dec-etiqueta" etiqueta="Etiqueta del encabezado" ayuda="Opcional. Reemplaza la etiqueta calculada de la decisión.">
             <input id="dec-etiqueta" aria-describedby="dec-etiqueta-ayuda" type="text" value={f.etiqueta} onInput={(e) => cambiar((x) => ({ ...x, etiqueta: e.currentTarget.value }))} />

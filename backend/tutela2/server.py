@@ -7,18 +7,19 @@ import logging
 import os
 import re
 import shutil
+import sys
 import threading
 import unicodedata
 import uuid
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from pathlib import Path
-from typing import Any, AsyncIterator, Callable, Literal
+from typing import Any, AsyncIterator, Callable, Literal, NoReturn
 
 import uvicorn
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.exception_handlers import http_exception_handler
-from fastapi.responses import FileResponse, PlainTextResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -26,11 +27,12 @@ from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import Receive, Scope, Send
 
-from tutela2 import acceso
+from tutela2 import acceso, almacenamiento
 from tutela2 import config as cfgmod
-from tutela2 import fallos, festivos, termino
+from tutela2 import fallos, festivos, termino, validacion
 from tutela2.config import Config
 from tutela2.estaticos import SIN_GZIP, CabecerasEstaticas
+from tutela2 import jev
 from tutela2.jev import clave_valida
 from tutela2.preferencias import Preferencias
 
@@ -74,7 +76,8 @@ async def _ciclo_de_vida(aplicacion: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(title="Tutela 2ª instancia", lifespan=_ciclo_de_vida)
-ALLOWED_HOSTS = [h.strip() for h in os.environ.get("ALLOWED_HOSTS", "127.0.0.1,localhost").split(",") if h.strip()]
+HOSTS_LOCALES = ("127.0.0.1", "localhost", "::1")
+ALLOWED_HOSTS = [h.strip() for h in os.environ.get("ALLOWED_HOSTS", "127.0.0.1,localhost,[::1]").split(",") if h.strip()]
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=ALLOWED_HOSTS)
 app.add_middleware(GZipMiddleware, minimum_size=500, exclude_content_types=SIN_GZIP)
 app.middleware("http")(acceso.compuerta)
@@ -117,6 +120,7 @@ class EstadoServidor(BaseModel):
     api_key: bool
     gemini_key: bool
     jev_key: bool
+    jev_key_invalida: bool
     modelo: str
     modelos: list[str]
     modelos_gemini: list[str]
@@ -162,10 +166,21 @@ def quitar_carpeta_raiz(rutas: list[tuple[str, ...]]) -> list[tuple[str, ...]]:
     return rutas
 
 
+MAX_BYTES_NOMBRE = 255
+
+
 def _dir_caso(caso_id: str) -> Path:
+    from tutela2 import resumen_caso
+
     raiz = casos_dir().resolve()
-    d = (raiz / caso_id).resolve()
-    if caso_id.startswith(".") or d.parent != raiz or not d.is_dir():
+    if "\x00" in caso_id or len(caso_id.encode("utf-8")) > MAX_BYTES_NOMBRE or not resumen_caso.es_nombre_de_caso(caso_id):
+        raise HTTPException(404, "Caso no encontrado.")
+    try:
+        d = (raiz / caso_id).resolve()
+        existe = d.parent == raiz and d.is_dir()
+    except (OSError, ValueError):
+        existe = False
+    if not existe:
         raise HTTPException(404, "Caso no encontrado.")
     return d
 
@@ -249,6 +264,7 @@ def _ejecutar(job: dict[str, Any], fn: Callable[[], dict[str, Any]]) -> None:
     logger.addHandler(handler)
     token = _JOB_ACTUAL.set(job["id"])
     token_eventos = eventos.activar(buffer)
+    _, token_omision = jev.abrir_omision(job["id"])
     estado, error, resultado = "terminado", None, None
     try:
         eventos.emitir("sistema", "sistema", f"Inicio de «{job['cmd']}» en el caso {job['caso']}.", {"cmd": job["cmd"], "caso": job["caso"]})
@@ -262,6 +278,7 @@ def _ejecutar(job: dict[str, Any], fn: Callable[[], dict[str, Any]]) -> None:
         log.exception("Falló %s: %s", job["cmd"], detalle)
         estado, error = "error", detalle or type(exc).__name__
     finally:
+        jev.cerrar_omision(job["id"], token_omision)
         eventos.desactivar(token_eventos)
         _JOB_ACTUAL.reset(token)
         logger.removeHandler(handler)
@@ -294,44 +311,42 @@ def _comando(
     return api.decidir(caso_dir, decision)
 
 
-_MENSAJES_CONFIG = {
-    "int_parsing": "debe ser un número entero.",
-    "int_from_float": "debe ser un número entero, sin decimales.",
-    "float_parsing": "debe ser un número.",
-    "bool_parsing": "debe ser Sí o No.",
-    "missing": "es obligatorio.",
-    "string_type": "debe ser texto.",
-    "list_type": "debe ser una lista.",
-    "dict_type": "debe ser un objeto.",
-    "extra_forbidden": "no es un campo reconocido.",
-    "literal_error": "no es una de las opciones permitidas.",
-    "enum": "no es una de las opciones permitidas.",
-}
-
-
-def _mensaje_config(e: Any) -> str:
-    tipo = e["type"]
-    if tipo in _MENSAJES_CONFIG:
-        return _MENSAJES_CONFIG[tipo]
-    ctx = e.get("ctx") or {}
-    if tipo in ("greater_than", "greater_than_equal") and ctx.get("gt", ctx.get("ge")) is not None:
-        return f"debe ser {'mayor que' if tipo == 'greater_than' else 'al menos'} {ctx.get('gt', ctx.get('ge'))}."
-    if tipo in ("string_too_long", "too_long") and ctx.get("max_length") is not None:
-        return f"debe tener como máximo {ctx['max_length']} {'caracteres' if tipo == 'string_too_long' else 'elementos'}."
-    if tipo in ("less_than", "less_than_equal") and ctx.get("lt", ctx.get("le")) is not None:
-        return f"debe ser {'menor que' if tipo == 'less_than' else 'como máximo'} {ctx.get('lt', ctx.get('le'))}."
-    return "tiene un valor no válido."
+_mensaje_config = validacion.mensaje_campo
 
 
 def _errores_config(exc: ValidationError) -> dict[str, Any]:
-    return {"errores": [{"campo": ".".join(str(p) for p in e["loc"]), "mensaje": _mensaje_config(e)} for e in exc.errors()]}
+    return {"errores": validacion.errores_por_campo(exc)}
 
 
-@app.get("/healthz")
-def healthz() -> dict[str, str]:
+_problema_de_casos: list[str | None] = [None]
+
+
+def _registrar_salud_de_casos(problema: str | None) -> None:
+    """Deja una línea en el registro cuando CASOS_DIR deja de poder escribirse o se recupera; no una por cada chequeo."""
+    if problema == _problema_de_casos[0]:
+        return
+    _problema_de_casos[0] = problema
+    if problema:
+        log.error("CASOS_DIR no se puede usar: %s", problema)
+    else:
+        log.info("CASOS_DIR vuelve a poder escribirse.")
+
+
+@app.get(
+    "/healthz",
+    response_model=dict[str, str],
+    responses={503: {"description": "La carpeta de casos (CASOS_DIR) no se puede escribir; el detalle va en `almacenamiento`."}},
+)
+def healthz() -> Any:
     estado = {"status": "ok"}
     if revision := os.environ.get("JUDICABOT_REVISION"):
         estado["revision"] = revision
+    problema = almacenamiento.problema_carpeta(casos_dir(), solo_si_existe=True)
+    _registrar_salud_de_casos(problema)
+    if problema:
+        return JSONResponse({**estado, "status": "error", "almacenamiento": f"CASOS_DIR: {problema}"}, status_code=503)
+    if problema := almacenamiento.problema_carpeta(Config().cache_dir_path(), solo_si_existe=True):
+        estado["cache"] = problema
     return estado
 
 
@@ -403,11 +418,13 @@ def estado_servidor() -> dict[str, Any]:
     from tutela2 import preferencias
 
     efectivas = preferencias_efectivas()
+    jev_key, jev_key_invalida = jev.estado_clave()
     return {
         "proveedor": preferencias.proveedor_activo(efectivas),
         "api_key": _clave_lista("ANTHROPIC_API_KEY"),
         "gemini_key": _clave_lista("GEMINI_API_KEY"),
-        "jev_key": bool(os.environ.get("JEV_API_KEY", "").strip()),
+        "jev_key": jev_key,
+        "jev_key_invalida": jev_key_invalida,
         "modelo": preferencias.modelo_activo(efectivas),
         "modelos": list(cfgmod.modelos_permitidos()),
         "modelos_gemini": list(cfgmod.modelos_permitidos("gemini")),
@@ -629,6 +646,25 @@ def leer_job(job_id: str) -> dict[str, Any]:
     return {**job, "log": list(job["log"])[-200:]}
 
 
+@app.post(
+    "/api/jobs/{job_id}/omitir-jev",
+    responses={404: {"description": "Job no encontrado."}, 409: {"description": "La ejecución ya terminó."}},
+)
+def omitir_jev(job_id: str) -> dict[str, bool]:
+    from tutela2 import eventos
+
+    if job_id not in JOBS:
+        raise HTTPException(404, "Job no encontrado.")
+    if not jev.omitir_jev(job_id):
+        raise HTTPException(409, "La ejecución ya terminó.")
+    buffer = eventos.buffer(job_id)
+    if buffer is not None:
+        buffer.agregar(
+            "sistema", "sistema", "Se sigue sin la segunda opinión de Jev por decisión del usuario.", {"jev": "omitido"}
+        )
+    return {"omitida": True}
+
+
 @app.put("/api/casos/{caso_id}/revision")
 def revisar(caso_id: str, body: RevisionBody) -> dict[str, Any]:
     caso_dir = _dir_caso(caso_id)
@@ -644,7 +680,10 @@ def revisar(caso_id: str, body: RevisionBody) -> dict[str, Any]:
             raise HTTPException(500, f"No se pudo guardar la revisión: {exc}") from exc
     if resultado.get("ok") is False:
         con_hilo = resultado.get("estado") in ("esperando_decision", "error", "terminado")
-        raise HTTPException(409 if con_hilo else 422, resultado.get("error") or "No se pudo guardar la revisión.")
+        mensaje = resultado.get("error") or "No se pudo guardar la revisión."
+        if errores := resultado.get("errores"):
+            raise HTTPException(422, {"mensaje": mensaje, "errores": errores})
+        raise HTTPException(409 if con_hilo else 422, mensaje)
     return resultado
 
 
@@ -723,6 +762,15 @@ def _respuesta_spa(ruta: str) -> FileResponse | None:
     return None if Path(ruta).suffix else FileResponse(shell)
 
 
+@app.exception_handler(OSError)
+async def error_de_disco(request: Request, exc: OSError) -> Response:
+    codigo = almacenamiento.codigo_http(exc)
+    if codigo is None:
+        raise exc
+    log.error("%s %s: %s", request.method, request.url.path, almacenamiento.describir(exc))
+    return JSONResponse({"detail": almacenamiento.describir(exc)}, status_code=codigo)
+
+
 @app.exception_handler(StarletteHTTPException)
 async def http_o_spa(request: Request, exc: StarletteHTTPException) -> Response:
     if exc.status_code == 404 and request.method in ("GET", "HEAD"):
@@ -732,12 +780,36 @@ async def http_o_spa(request: Request, exc: StarletteHTTPException) -> Response:
     return await http_exception_handler(request, exc)
 
 
+def _salir(mensaje: str) -> NoReturn:
+    print(f"tutela2-ui: error: {mensaje}", file=sys.stderr)
+    raise SystemExit(2)
+
+
+def _puerto(crudo: str) -> int:
+    texto = crudo.strip()
+    if not texto:
+        return 8000
+    if not (texto.isascii() and texto.isdigit() and 1 <= int(texto) <= 65535):
+        _salir(f"PORT debe ser un entero entre 1 y 65535; valor recibido: {crudo!r}.")
+    return int(texto)
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    host = os.environ.get("HOST", "127.0.0.1")
-    if host not in ("127.0.0.1", "localhost", "::1") and not acceso.password():
-        raise SystemExit("JUDICABOT_PASSWORD es obligatoria cuando HOST no es local")
-    uvicorn.run(app, host=host, port=int(os.environ.get("PORT", "8000")))
+    host = os.environ.get("HOST", "").strip() or "127.0.0.1"
+    puerto = _puerto(os.environ.get("PORT", ""))
+    if host not in HOSTS_LOCALES and not acceso.password():
+        _salir(f"JUDICABOT_PASSWORD es obligatoria cuando HOST no es local (HOST={host}).")
+    try:
+        almacenamiento.preparar_carpeta(casos_dir(), "CASOS_DIR")
+    except almacenamiento.ErrorAlmacenamiento as e:
+        _salir(str(e))
+    cache = Config().cache_dir_path()
+    try:
+        almacenamiento.preparar_carpeta(cache, cfgmod.VARIABLE_CACHE if os.environ.get(cfgmod.VARIABLE_CACHE, "").strip() else "cache_dir")
+    except almacenamiento.ErrorAlmacenamiento as e:
+        log.warning("%s Se sigue sin caché: el OCR se repetirá en cada lectura y no se podrá guardar el dataset de sentencias.", e)
+    uvicorn.run(app, host=host, port=puerto)
 
 
 if __name__ == "__main__":

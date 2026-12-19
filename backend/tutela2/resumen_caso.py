@@ -304,9 +304,17 @@ def resumen_de_error(caso_dir: Path) -> dict[str, Any]:
     )
 
 
+NO_SON_CASOS = frozenset({"lost+found"})
+
+
+def es_nombre_de_caso(nombre: str) -> bool:
+    """Carpetas que viven en CASOS_DIR sin ser un caso: las ocultas (``.papelera``, ``.cache``) y ``lost+found`` de un ext4 nuevo."""
+    return not nombre.startswith(".") and nombre not in NO_SON_CASOS
+
+
 def nombres_de_casos(raiz: Path) -> list[str]:
     with os.scandir(raiz) as entradas:
-        return sorted(e.name for e in entradas if not e.name.startswith(".") and e.is_dir())
+        return sorted(e.name for e in entradas if es_nombre_de_caso(e.name) and e.is_dir())
 
 
 def calentar(raiz: Path) -> None:

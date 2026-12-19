@@ -77,7 +77,7 @@ function simularRed({
     const cuerpo: unknown = init?.body instanceof FormData ? init.body : init?.body ? JSON.parse(String(init.body)) : undefined;
     llamadas.push({ url, metodo, cuerpo });
     if (url === "/api/estado-servidor" && servidor) {
-      return responder({ proveedor: "anthropic", gemini_key: false, jev_key: false, modelo: "claude-sonnet-5-5", modelos: [], modelos_gemini: [], festivos: [], ...servidor });
+      return responder({ proveedor: "anthropic", gemini_key: false, jev_key: false, jev_key_invalida: false, modelo: "claude-sonnet-5-5", modelos: [], modelos_gemini: [], festivos: [], ...servidor });
     }
     if (url.endsWith("/vista/borrador")) return responder(typeof vista === "function" ? vista() : vista);
     if (metodo === "GET" && url.endsWith("/ediciones")) return responder(typeof ediciones === "function" ? ediciones() : ediciones);
