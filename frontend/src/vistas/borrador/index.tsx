@@ -5,6 +5,7 @@ import type { AjusteCuerpo, EdicionesRespuesta, Vista } from "../../api/contrato
 import { casoActual, jobActual, mostrarToast, useTitulo } from "../../estado";
 import { navegar } from "../../rutas";
 import { Aviso, Boton, Cargando, CasoNoEncontrado, Chip, cx, Dialogo, Migas, Pasos, Vacio } from "../../ui";
+import { limiteCaso } from "../avanceCaso";
 import { useGuardiaSalida } from "../formato/guardia";
 import type { PropsVista } from "../tipos";
 import "./estilos.css";
@@ -34,7 +35,6 @@ import {
   irA,
   leerCorreccionVista,
   leerRevisados,
-  limitePasos,
   marcasDelIndice,
   redaccionPorNodo,
   resumirInstruccion,
@@ -574,7 +574,7 @@ export default function Borrador({ caso }: PropsVista) {
           </div>
         )}
       </div>
-      <Pasos caso={caso} actual="borrador" limite={limitePasos(estado)} detalles={{ borrador: "Revise antes de decidir" }} />
+      <Pasos caso={caso} actual="borrador" limite={limiteCaso(null, estado)} detalles={{ borrador: "Revise antes de decidir" }} />
     </>
   );
 
@@ -598,6 +598,7 @@ export default function Borrador({ caso }: PropsVista) {
 
   if (fase === "no_existe" || fase === "error" || !vista) {
     const sinBorrador = fase === "no_existe";
+    const sinIniciar = estado && !estado.job_activo && (estado.estado === "sin_iniciar" || estado.estado === "revision" || estado.estado === "incompleto");
     return (
       <div data-vista="borrador" class="borrador">
         {cabecera}
@@ -605,15 +606,23 @@ export default function Borrador({ caso }: PropsVista) {
           <Vacio
             titulo="El borrador aún no está listo"
             accion={
-              <>
-                <Boton variante="primario" href={enlaceEtapa(caso, "proceso")}>
-                  Ver el proceso
+              sinIniciar ? (
+                <Boton variante="primario" href={enlaceEtapa(caso, "documentos")}>
+                  Ir a documentos
                 </Boton>
-                <Boton href={enlaceEtapa(caso, "documentos")}>Volver a documentos</Boton>
-              </>
+              ) : (
+                <>
+                  <Boton variante="primario" href={enlaceEtapa(caso, "proceso")}>
+                    Ver el proceso
+                  </Boton>
+                  <Boton href={enlaceEtapa(caso, "documentos")}>Volver a documentos</Boton>
+                </>
+              )
             }
           >
-            Se genera cuando termina la redacción de las secciones I a V.
+            {sinIniciar
+              ? "Todavía no se ha iniciado la redacción. Primero revise los documentos y use «Iniciar redacción»: el borrador se genera cuando termina la redacción de las secciones I a V."
+              : "Se genera cuando termina la redacción de las secciones I a V."}
           </Vacio>
         ) : (
           <Aviso
