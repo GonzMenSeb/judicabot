@@ -22,5 +22,6 @@ export interface InfoJob {
 export interface Carga {
   estado: EstadoCaso;
   jobId: string | null;
-  cmd: string | null;
+  /** El servidor ya no tiene el trabajo que la pestaña recordaba (se reinició): no hay nada que seguir, solo el estado guardado. */
+  jobPerdido: boolean;
 }

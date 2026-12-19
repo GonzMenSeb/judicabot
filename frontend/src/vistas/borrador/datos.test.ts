@@ -17,7 +17,6 @@ import {
   leerRevisados,
   marcasDelIndice,
   redaccionPorNodo,
-  resumirInstruccion,
   seccionesDeCitas,
   tituloDelCaso,
   unidadesDe,
@@ -679,23 +678,6 @@ describe("redaccionPorNodo", () => {
     expect(redaccionPorNodo(undefined)).toEqual([]);
     expect(redaccionPorNodo(null)).toEqual([]);
     expect(redaccionPorNodo([])).toEqual([]);
-  });
-});
-
-describe("resumirInstruccion", () => {
-  it("colapsa espacios y saltos de línea", () => {
-    expect(resumirInstruccion("  El a quo\n\n declaró   improcedente.  ")).toBe("El a quo declaró improcedente.");
-  });
-
-  it("deja intacto lo que cabe", () => {
-    expect(resumirInstruccion("a".repeat(140))).toBe("a".repeat(140));
-  });
-
-  it("corta lo que pasa del máximo y añade «…» sin superarlo", () => {
-    const resumen = resumirInstruccion("palabra ".repeat(40));
-    expect(resumen.endsWith("…")).toBe(true);
-    expect(resumen.length).toBeLessThanOrEqual(140);
-    expect(resumirInstruccion("abcdefghij", 5)).toBe("abcd…");
   });
 });
 

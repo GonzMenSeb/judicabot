@@ -658,6 +658,65 @@ describe("Documentos", () => {
     expect(llamadas.find((l) => l.metodo === "POST")?.cuerpo).toEqual({ cmd: "nuevo" });
   });
 
+  it("dice «Expediente leído.» una sola vez, cuando el servidor confirma que el trabajo terminó", async () => {
+    let leido = false;
+    base(
+      { ok: true, estado: "sin_iniciar", salidas: [], resumen: {}, error: null, job_activo: null },
+      {
+        "GET /api/casos/c1/estado": () => ok(leido ? estadoRevision() : { ok: true, estado: "sin_iniciar", salidas: [], resumen: {}, error: null, job_activo: null }),
+        "POST /api/casos/c1/run": () => ok({ job_id: "j3" }),
+        "GET /api/jobs/j3": () => {
+          leido = true;
+          return ok({ id: "j3", caso: "c1", cmd: "nuevo", estado: "terminado", error: null, resultado: { ok: true } });
+        },
+      },
+    );
+    render(<Documentos caso="c1" />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Procesar los documentos" }));
+    expect(await screen.findByLabelText("Rol de 001.pdf")).toBeTruthy();
+    expect(toasts.value.map((t) => t.texto)).toEqual(["Expediente leído."]);
+    expect(screen.queryByText(/No se pudo confirmar la lectura/)).toBeNull();
+  });
+
+  it("si el servidor ya no tiene el trabajo de lectura no dice que el expediente se leyó y muestra lo guardado", async () => {
+    const llamadas = base(
+      { ok: true, estado: "sin_iniciar", salidas: [], resumen: {}, error: null, job_activo: null },
+      {
+        "POST /api/casos/c1/run": () => ok({ job_id: "j3" }),
+        "GET /api/jobs/j3": () => fallo(404, "Job no encontrado."),
+      },
+    );
+    render(<Documentos caso="c1" />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Procesar los documentos" }));
+    expect(await screen.findByText(/No se pudo confirmar la lectura del expediente: el servidor ya no tiene ese trabajo/)).toBeTruthy();
+    expect(toasts.value).toEqual([]);
+    expect(screen.queryByText("Expediente leído.")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Los documentos aún no se han leído" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Procesar los documentos" })).toBeTruthy();
+    expect(cuerpoDe(llamadas)).toEqual([{ cmd: "nuevo" }]);
+  });
+
+  it("si se pierde el trabajo de una nueva lectura conserva lo que había sin guardar", async () => {
+    base(estadoRevision(), {
+      "POST /api/casos/c1/run": () => ok({ job_id: "j8" }),
+      "GET /api/jobs/j8": () => fallo(404, "Job no encontrado."),
+    });
+    render(<Documentos caso="c1" />);
+
+    await screen.findByLabelText("Rol de 004.pdf");
+    fireEvent.click(screen.getByRole("button", { name: /Aceptar Memorial como rol de 004\.pdf/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Volver a leer el expediente" }));
+    const dialogo = (await screen.findByRole("heading", { name: "¿Volver a leer el expediente?" })).closest("dialog") as HTMLElement;
+    fireEvent.click(within(dialogo).getByRole("button", { name: "Volver a leer" }));
+
+    expect(await screen.findByText(/No se pudo confirmar la lectura del expediente/)).toBeTruthy();
+    expect(toasts.value).toEqual([]);
+    expect((screen.getByLabelText("Rol de 004.pdf") as HTMLSelectElement).value).toBe("memorial");
+    expect(screen.getByText(/1 rol cambiado/)).toBeTruthy();
+  });
+
   const SIN_LEER: EstadoCaso = { ok: true, estado: "sin_iniciar", salidas: [], resumen: {}, error: null, job_activo: null };
   const TRABAJO = ["el borrador", "la decisión del juez", "el fallo con sus documentos"];
   const MENSAJE_NUEVO =
@@ -2119,10 +2178,11 @@ const avanzar = (ms: number) =>
 
 async function montarProgreso(job: () => Salida = () => ok({ id: "j1", caso: "c1", cmd: "nuevo", estado: "corriendo", error: null })) {
   const alTerminar = vi.fn();
+  const alPerderse = vi.fn();
   const llamadas = instalar({ "GET /api/jobs/j1": job });
-  render(<Progreso jobId="j1" onFin={alTerminar} />);
+  render(<Progreso jobId="j1" onFin={alTerminar} onPerdido={alPerderse} />);
   await avanzar(0);
-  return { alTerminar, llamadas };
+  return { alTerminar, alPerderse, llamadas };
 }
 
 describe("Progreso de la lectura", () => {
@@ -2335,11 +2395,70 @@ describe("Progreso de la lectura", () => {
     expect(consultas).toBe(3);
   });
 
-  it("avisa con null si el sondeo falla", async () => {
-    const { alTerminar } = await montarProgreso(() => fallo(500, "boom"));
+  it("si el sondeo falla no da la lectura por terminada: avisa que no pudo comprobarla y sigue intentando", async () => {
+    let consultas = 0;
+    let respuesta: Salida = fallo(500, "boom");
+    const { alTerminar, alPerderse } = await montarProgreso(() => {
+      consultas += 1;
+      return respuesta;
+    });
 
+    expect(screen.queryByText("No se pudo comprobar si el expediente se leyó")).toBeNull();
+    await avanzar(1200);
+    await avanzar(2400);
+    expect(consultas).toBe(3);
+    expect(screen.getByText("No se pudo comprobar si el expediente se leyó")).toBeTruthy();
+    expect(screen.getByText(/no se da por leída hasta que el servidor lo confirme/)).toBeTruthy();
+    expect(alTerminar).not.toHaveBeenCalled();
+    expect(alPerderse).not.toHaveBeenCalled();
+
+    await avanzar(4800);
+    expect(consultas).toBe(4);
+    respuesta = ok({ id: "j1", caso: "c1", cmd: "nuevo", estado: "terminado", error: null });
+    await avanzar(5000);
     expect(alTerminar).toHaveBeenCalledTimes(1);
-    expect(alTerminar).toHaveBeenCalledWith(null);
+    expect(alTerminar.mock.calls[0]![0]).toMatchObject({ estado: "terminado" });
+  });
+
+  it("«Comprobar de nuevo» consulta el trabajo al instante y quita el aviso si responde que sigue corriendo", async () => {
+    let consultas = 0;
+    let respuesta: Salida = fallo(500, "boom");
+    const { alTerminar } = await montarProgreso(() => {
+      consultas += 1;
+      return respuesta;
+    });
+    await avanzar(1200);
+    await avanzar(2400);
+    expect(screen.getByText("No se pudo comprobar si el expediente se leyó")).toBeTruthy();
+
+    respuesta = ok({ id: "j1", caso: "c1", cmd: "nuevo", estado: "corriendo", error: null });
+    const antes = consultas;
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Comprobar de nuevo" }));
+    });
+    await avanzar(0);
+    expect(consultas).toBe(antes + 1);
+    expect(screen.queryByText("No se pudo comprobar si el expediente se leyó")).toBeNull();
+    expect(alTerminar).not.toHaveBeenCalled();
+  });
+
+  it("si el servidor ya no tiene el trabajo lo avisa como perdido, no como terminado, y deja de sondear", async () => {
+    const { alTerminar, alPerderse, llamadas } = await montarProgreso(() => fallo(404, "Job no encontrado."));
+
+    expect(alPerderse).toHaveBeenCalledTimes(1);
+    expect(alTerminar).not.toHaveBeenCalled();
+    const antes = llamadas.length;
+    await avanzar(10_000);
+    expect(llamadas.length).toBe(antes);
+  });
+
+  it("un 404 que no es del trabajo cuenta como una comprobación fallida", async () => {
+    const { alPerderse, alTerminar } = await montarProgreso(() => fallo(404, "No encontrado."));
+
+    await avanzar(10_000);
+    expect(alPerderse).not.toHaveBeenCalled();
+    expect(alTerminar).not.toHaveBeenCalled();
+    expect(screen.getByText("No se pudo comprobar si el expediente se leyó")).toBeTruthy();
   });
 
   it("al desmontar deja de sondear y cierra el flujo de eventos", async () => {

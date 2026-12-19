@@ -387,17 +387,27 @@ function VistaDocumentos({ caso }: { caso: string }) {
     setDescarte(null);
   };
 
-  const alTerminarLectura = (job: JobEstado | null) => {
+  const alPerderseLectura = () => {
     setTrabajo(null);
-    if (job?.estado !== "error") {
+    setAviso({
+      tipo: "alerta",
+      texto:
+        "No se pudo confirmar la lectura del expediente: el servidor ya no tiene ese trabajo (probablemente se reinició). Esta pantalla muestra lo que quedó guardado; si faltan documentos, vuelva a procesarlos.",
+    });
+    void cargar();
+  };
+
+  const alTerminarLectura = (job: JobEstado) => {
+    setTrabajo(null);
+    if (job.estado !== "error") {
       setCambios({});
       setEdicion({});
       setEdTermino({});
       setErroresServidor({});
       setFechaFuturaConfirmada(null);
     }
-    const copia = job?.resultado?.papelera;
-    if (job?.estado === "error") setAviso({ tipo: "error", texto: job.error || "La lectura del expediente falló." });
+    const copia = job.resultado?.papelera;
+    if (job.estado === "error") setAviso({ tipo: "error", texto: job.error || "La lectura del expediente falló." });
     else if (copia) {
       mostrarToast(`Expediente leído. Lo anterior se descartó y una copia del caso quedó en la papelera durante 30 días (${copia}).`, { tipo: "ok", ms: 12000 });
     } else mostrarToast("Expediente leído.", { tipo: "ok" });
@@ -492,7 +502,7 @@ function VistaDocumentos({ caso }: { caso: string }) {
     return raiz(
       <>
         {avisoActual}
-        <Progreso jobId={trabajo.id} onFin={alTerminarLectura} />
+        <Progreso jobId={trabajo.id} onFin={alTerminarLectura} onPerdido={alPerderseLectura} />
       </>,
     );
   }

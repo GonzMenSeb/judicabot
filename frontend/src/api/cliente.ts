@@ -30,6 +30,10 @@ export const esSesionVencida = (error: unknown): boolean => error instanceof Err
 export const esCasoNoEncontrado = (error: unknown): boolean =>
   error instanceof ErrorApi && error.estado === 404 && typeof error.detalle === "string" && /^Caso no encontrado/i.test(error.detalle);
 
+/** Los trabajos viven en la memoria del servidor: un 404 «Job no encontrado» es que ya no lo tiene (se reinició), no un corte de red. */
+export const esTrabajoNoEncontrado = (error: unknown): boolean =>
+  error instanceof ErrorApi && error.estado === 404 && typeof error.detalle === "string" && /^Job no encontrado/i.test(error.detalle);
+
 function mensajeDe(detalle: unknown, estado: number): string {
   if (typeof detalle === "string" && detalle.trim() !== "") return detalle;
   if (typeof detalle === "object" && detalle !== null && "mensaje" in detalle && typeof detalle.mensaje === "string" && detalle.mensaje.trim() !== "") return detalle.mensaje;

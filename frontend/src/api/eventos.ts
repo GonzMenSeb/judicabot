@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { comprobarSesion } from "./cliente";
+import { comprobarSesion, esTrabajoNoEncontrado, peticion } from "./cliente";
 import { sesionVencida } from "./sesion";
 
 export interface Evento {
@@ -16,7 +16,7 @@ export interface Fin {
   error: string | null;
 }
 
-export type Conexion = "conectando" | "abierto" | "cerrado" | "fallido";
+export type Conexion = "conectando" | "abierto" | "cerrado" | "fallido" | "perdido";
 
 export interface FuenteEventos {
   eventos: Evento[];
@@ -46,6 +46,19 @@ function leer<T>(ev: Event): T | null {
   } catch {
     return null;
   }
+}
+
+const SUFIJO_EVENTOS = /\/eventos(?:\?.*)?$/;
+
+/** Si el servidor responde que ya no tiene el trabajo de estos eventos; un corte de red o un error del servidor no lo prueban. */
+async function trabajoPerdido(url: string): Promise<boolean> {
+  if (!SUFIJO_EVENTOS.test(url)) return false;
+  try {
+    await peticion("GET", url.replace(SUFIJO_EVENTOS, ""));
+  } catch (error) {
+    return esTrabajoNoEncontrado(error);
+  }
+  return false;
 }
 
 export function conectarEventos(url: string, alCambiar: (cambio: Cambio) => void): () => void {
@@ -98,6 +111,11 @@ export function conectarEventos(url: string, alCambiar: (cambio: Cambio) => void
           alCambiar({ conexion: "conectando" });
           abrir();
         });
+      });
+      void trabajoPerdido(url).then((perdido) => {
+        if (!perdido || cerrado || fuente !== actual) return;
+        alCambiar({ conexion: "perdido" });
+        cerrar();
       });
       fallos += 1;
       if (fallos > MAX_FALLOS) {
