@@ -37,7 +37,7 @@ export function PopoverCita({ cita, motivos, ancla, contenedor, titulo, onCerrar
   const caja = useRef<HTMLElement>(null);
   const nombre = cita.fuente ? mayuscula(cita.fuente) : cita.id;
   const tono = TONO[cita.estado];
-  const relatoria = cita.estado === "verificada" && cita.url ? cita.url : null;
+  const relatoria = cita.estado !== "rechazada" && cita.url ? cita.url : null;
   const arriba = usePosicionPopover(caja, ancla, contenedor, cita.id);
 
   const cobertura = cita.cobertura;

@@ -273,7 +273,7 @@ describe("PopoverCita", () => {
     expect(screen.getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Primero.", "Segundo."]);
   });
 
-  it("el enlace a la relatoría aparece solo si está verificada y hay url", () => {
+  it("el enlace a la relatoría aparece si la cita está verificada o con alerta y hay url, no si está rechazada", () => {
     const { unmount } = render(<Montado cita={CITAS[0]!} />);
     const enlace = screen.getByRole("link", { name: /Abrir en la relatoría/ });
     expect(enlace.getAttribute("href")).toBe("https://relatoria.example/t-123-20.htm");
@@ -282,8 +282,26 @@ describe("PopoverCita", () => {
     expect(enlace.textContent).toContain("se abre en una pestaña nueva");
     unmount();
 
-    render(<Montado cita={CITAS[1]!} />);
+    const { unmount: cerrar } = render(<Montado cita={CITAS[1]!} />);
+    const paraRevisar = screen.getByRole("link", { name: /Abrir en la relatoría/ });
+    expect(paraRevisar.getAttribute("href")).toBe("https://relatoria.example/t-456-21.htm");
+    expect(paraRevisar.getAttribute("target")).toBe("_blank");
+    expect(paraRevisar.getAttribute("rel")).toBe("noopener noreferrer");
+    cerrar();
+
+    render(<Montado cita={{ ...CITAS[2]!, url: "https://relatoria.example/t-999-19.htm" }} />);
     expect(screen.queryByRole("link", { name: /relatoría/ })).toBeNull();
+  });
+
+  it("con alerta pero sin url no muestra enlace", () => {
+    render(<Montado cita={{ ...CITAS[1]!, url: null }} />);
+    expect(screen.queryByRole("link")).toBeNull();
+  });
+
+  it("la cita rechazada se rotula «Rechazada», no «No verificada»", () => {
+    render(<Montado cita={CITAS[2]!} />);
+    expect(screen.getByText("Rechazada")).toBeTruthy();
+    expect(screen.queryByText(/No verificada/)).toBeNull();
   });
 
   it("verificada sin url no muestra enlace", () => {

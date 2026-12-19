@@ -159,7 +159,7 @@ function Detalle({ detalle, umbral, alVerEnTexto, acciones }: PropsDetalle) {
           <Boton variante="fantasma" onClick={(e) => alVerEnTexto({ tipo: "cita", id: cita.id }, e.currentTarget)}>
             Ver en el texto <IconoIr />
           </Boton>
-          {cita.estado === "verificada" && cita.url && (
+          {cita.estado !== "rechazada" && cita.url && (
             <a class="btn fantasma" href={cita.url} target="_blank" rel="noopener noreferrer">
               Abrir en la relatoría <IconoExterno />
               <span class="solo-lectura"> (se abre en una pestaña nueva)</span>
@@ -374,6 +374,7 @@ export function PanelRevision({
   const pendientes = NIVELES.flatMap((nivel) => citas.filter((i) => i.nivel === nivel.id));
   const comprobados = citas.filter((i) => i.nivel === "ok");
   const hechos = pendientes.filter((i) => revisados.has(i.clave)).length;
+  const lecturas = new Set(citas.map((i) => i.detalle?.tipo));
   const datosApoderados = apoderados.datos;
   const bloqueos = (datosApoderados?.apoderados ?? []).filter((a) => a.bloquea).length;
   const cuentaApoderados = datosApoderados?.identificacion === "lista" ? datosApoderados.apoderados.length : null;
@@ -422,7 +423,10 @@ export function PanelRevision({
             {alertasLeidas ? (
               <>
                 <b>Todo salió bien</b>
-                <span>Las citas se encontraron en la relatoría y Jev coincide con el borrador.</span>
+                <span>
+                  {lecturas.has("cita") && "Las citas se encontraron en la relatoría. "}
+                  {lecturas.has("jev") ? "Jev coincide con el borrador." : "Jev no hizo una segunda lectura de este borrador."}
+                </span>
               </>
             ) : (
               <>

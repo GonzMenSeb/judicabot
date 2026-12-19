@@ -19,7 +19,7 @@ function cita(id: string, estado: CitaVista["estado"], extra: Partial<CitaVista>
 }
 
 const C1 = cita("c1", "verificada", { cobertura: 0.97, url: "https://www.corteconstitucional.gov.co/relatoria/2020/T-001-20.htm" });
-const C2 = cita("c2", "revisar", { detalle: "La cobertura es baja. Verifique el pasaje.", url: "https://example.org/no-debe-aparecer" });
+const C2 = cita("c2", "revisar", { detalle: "La cobertura es baja. Verifique el pasaje.", url: "https://www.corteconstitucional.gov.co/relatoria/2020/T-002-20.htm" });
 const C3 = cita("c3", "rechazada", { cobertura: null, detalle: "No se encontró en la relatoría; revise el número." });
 const C4 = cita("c4", "verificada", { url: null });
 
@@ -312,9 +312,27 @@ describe("PanelRevision: detalle por tipo", () => {
     expect(alVerEnTexto).toHaveBeenCalledWith({ tipo: "cita", id: "c3" }, expect.any(HTMLElement));
   });
 
-  it("cita con alerta y url: no enlaza a la relatoría porque no está verificada", () => {
+  it("cita con alerta y url: enlaza a la relatoría en pestaña nueva para comprobarla a mano", () => {
     render(<PanelRevision {...props({ abierta: "cita-c2" })} />);
     expect(screen.getByText(patron(porcentaje(0.61)))).toBeTruthy();
+    const enlace = screen.getByRole("link", { name: /Abrir en la relatoría/ });
+    expect(enlace.getAttribute("href")).toBe(C2.url);
+    expect(enlace.getAttribute("target")).toBe("_blank");
+    expect(enlace.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(enlace.textContent).toContain("se abre en una pestaña nueva");
+  });
+
+  it("cita con alerta sin url: sin enlace", () => {
+    const sinUrl = { ...C2, url: null };
+    const items = ITEMS.map((i) => (i.clave === "cita-c2" ? { ...i, detalle: { tipo: "cita" as const, cita: sinUrl, motivos: ["La cobertura es baja."] } } : i));
+    render(<PanelRevision {...props({ items, abierta: "cita-c2" })} />);
+    expect(screen.queryByRole("link")).toBeNull();
+  });
+
+  it("cita rechazada: no enlaza a la relatoría aunque el servidor mande una url", () => {
+    const conUrl = { ...C3, url: "https://www.corteconstitucional.gov.co/relatoria/2019/T-999-19.htm" };
+    const items = ITEMS.map((i) => (i.clave === "cita-c3" ? { ...i, detalle: { tipo: "cita" as const, cita: conUrl, motivos: ["No existe."] } } : i));
+    render(<PanelRevision {...props({ items, abierta: "cita-c3" })} />);
     expect(screen.queryByRole("link")).toBeNull();
   });
 
@@ -406,6 +424,40 @@ describe("PanelRevision: vacío y aviso", () => {
     const { container } = render(<PanelRevision {...props({ items: ITEMS.filter((i) => i.nivel === "ok") })} />);
     expect(container.querySelector(".bor-panel-resumen")?.textContent).toBe("Nada pendiente en lo que el sistema pudo comprobar.");
     expect(screen.getByText("Todo salió bien")).toBeTruthy();
+  });
+
+  it("sin pendientes y sin lectura de Jev afirma lo de las citas y dice que Jev no leyó, sin decir que coincide", () => {
+    const items = ITEMS.filter((i) => i.nivel === "ok" && !i.origen.startsWith("Jev"));
+    expect(items.length).toBeGreaterThan(0);
+    render(<PanelRevision {...props({ items })} />);
+    expect(screen.getByText("Todo salió bien")).toBeTruthy();
+    expect(screen.getByText("Las citas se encontraron en la relatoría. Jev no hizo una segunda lectura de este borrador.")).toBeTruthy();
+    expect(screen.queryByText(/Jev coincide/)).toBeNull();
+  });
+
+  it("sin pendientes y con Jev que coincide dice que las citas se encontraron y que Jev coincide", () => {
+    const jev: ItemRevision = {
+      clave: "jev-sentido",
+      marca: null,
+      grupo: "citas",
+      nivel: "ok",
+      origen: "Jev · coincide",
+      titulo: "Sentido del fallo de primera instancia",
+      linea: "Borrador: Niega el amparo · Jev: Niega el amparo",
+      lineaCompleta: false,
+      detalle: { tipo: "jev", fila: { ...FILA_DIFIERE, estado: "coincide", motivo: null } },
+    };
+    const items = [...ITEMS.filter((i) => i.nivel === "ok" && !i.origen.startsWith("Jev")), jev];
+    render(<PanelRevision {...props({ items })} />);
+    expect(screen.getByText("Todo salió bien")).toBeTruthy();
+    expect(screen.getByText("Las citas se encontraron en la relatoría. Jev coincide con el borrador.")).toBeTruthy();
+  });
+
+  it("sin citas ni lectura de Jev no afirma que las citas se encontraron ni que Jev coincida", () => {
+    render(<PanelRevision {...props({ items: [] })} />);
+    expect(screen.getByText("Jev no hizo una segunda lectura de este borrador.")).toBeTruthy();
+    expect(screen.queryByText(/Las citas se encontraron/)).toBeNull();
+    expect(screen.queryByText(/Jev coincide/)).toBeNull();
   });
 
   it("sin alertas leídas no afirma que Jev coincida", () => {

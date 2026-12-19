@@ -140,13 +140,10 @@ def _indexar(texto: str) -> dict[str, dict]:
     return {f["sentencia"].strip(): f for f in lector if f.get("sentencia")}
 
 
-def guardar_dataset(datos: bytes, destino: Path) -> None:
-    _indexar(datos.decode("utf-8-sig"))
-    tmp = destino.with_name(destino.name + ".tmp")
+def _guardar(datos: bytes, destino: Path) -> None:
     try:
         destino.parent.mkdir(parents=True, exist_ok=True)
-        tmp.write_bytes(datos)
-        tmp.replace(destino)
+        almacenamiento.escribir_atomico(destino, datos)
     except OSError as e:
         motivo = almacenamiento.describir(e, destino.parent) or f"No se pudo guardar {destino} ({e.strerror or e})."
         raise almacenamiento.ErrorAlmacenamiento(
@@ -154,11 +151,15 @@ def guardar_dataset(datos: bytes, destino: Path) -> None:
         ) from e
 
 
-def _descargar_dataset(url: str, destino: Path) -> None:
+def guardar_dataset(datos: bytes, destino: Path) -> None:
+    _indexar(datos.decode("utf-8-sig"))
+    _guardar(datos, destino)
+
+
+def _descargar_dataset(url: str) -> bytes:
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     with urllib.request.urlopen(req, timeout=TIMEOUT_S) as r:
-        datos = r.read()
-    guardar_dataset(datos, destino)
+        return r.read()
 
 
 def ruta_dataset(cfg: Config) -> Path:
@@ -174,7 +175,7 @@ def dataset_vigente(cfg: Config) -> bool:
 
 
 def motivo_sin_dataset(cfg: Config) -> str | None:
-    """Por qué ``cargar_dataset`` fallaría sin remedio (ninguna copia local y la caché no se puede escribir); ``None`` si puede seguir."""
+    """Por qué el servidor no podría guardar el dataset que le sube el navegador (ninguna copia local y la caché no se puede escribir); ``None`` si puede."""
     ruta = ruta_dataset(cfg)
     try:
         if ruta.is_file():
@@ -189,16 +190,21 @@ def cargar_dataset(cfg: Config) -> dict[str, dict]:
     ruta = ruta_dataset(cfg)
     if not dataset_vigente(cfg):
         try:
-            _descargar_dataset(cfg.dataset_csv_url, ruta)
-        except almacenamiento.ErrorAlmacenamiento as e:
-            if not ruta.is_file():
-                raise ErrorDataset(f"No se pudo guardar el dataset de sentencias: {e}") from e
-            log.warning("No se pudo actualizar el dataset (%s); se usa la copia local %s", e, ruta)
-        except (OSError, ValueError, csv.Error) as e:
+            datos = _descargar_dataset(cfg.dataset_csv_url)
+            indice = _indexar(datos.decode("utf-8-sig"))
+        except (OSError, HTTPException, ValueError, csv.Error) as e:
             if not ruta.is_file():
                 log.error("No se pudo descargar el dataset de sentencias (%s) y no hay copia local en %s.", e, ruta)
-                raise ErrorDataset(MENSAJE_SIN_DATASET if isinstance(e, OSError) else MENSAJE_DATASET_INVALIDO) from e
+                raise ErrorDataset(
+                    MENSAJE_SIN_DATASET if isinstance(e, (OSError, HTTPException)) else MENSAJE_DATASET_INVALIDO
+                ) from e
             log.warning("No se pudo actualizar el dataset (%s); se usa la copia local %s", e, ruta)
+        else:
+            try:
+                _guardar(datos, ruta)
+            except almacenamiento.ErrorAlmacenamiento as e:
+                log.warning("No se pudo guardar el dataset descargado (%s); se usa sin guardarlo y se volverá a descargar.", e)
+            return indice
     try:
         return _indexar(ruta.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError, csv.Error) as e:
@@ -265,6 +271,7 @@ class Relatoria(NamedTuple):
     estado: Literal["ok", "no_publicada", "inaccesible"]
     detalle: str = ""
     extension: Literal["no_conectada", "sin_respuesta", "rechazo"] | None = None
+    ajena: bool = False
 
 
 def _bajar_pagina(url: str) -> tuple[bytes | None, str]:
@@ -288,6 +295,11 @@ def _clasificar_pagina(crudo: bytes) -> tuple[Literal["ok", "no_publicada", "ina
     return "ok", ""
 
 
+def _clave_de_url(url: str) -> str:
+    partes = normalizar_sentencia(Path(urlparse(url).path).stem)
+    return clave_dataset(*partes) if partes else url
+
+
 def _es_pagina_de(url: str, texto: str) -> bool:
     partes = normalizar_sentencia(Path(urlparse(url).path).stem)
     return partes is None or _pagina_corresponde(normalizar_texto(texto), *partes)
@@ -296,12 +308,33 @@ def _es_pagina_de(url: str, texto: str) -> bool:
 def consultar_relatoria(url: str, cfg: Config) -> Relatoria:
     destino = cfg.cache_dir_path() / "relatoria" / Path(urlparse(url).path).name
     en_cache = destino.is_file()
-    crudo, error = (destino.read_bytes(), "") if en_cache else _bajar_pagina(url)
+    sentencia = _clave_de_url(url)
+    if en_cache:
+        crudo, error = destino.read_bytes(), ""
+    else:
+        with eventos.esperando(
+            "verificacion",
+            "lee",
+            f"Consultando la relatoría de la Corte para {sentencia} (puede tardar hasta {TIMEOUT_S:g} s).",
+            lambda s: f"Sigue esperando la respuesta de la relatoría para {sentencia}: {s} s de hasta {TIMEOUT_S:g}.",
+            {"sentencia": sentencia, "origen": "servidor", "espera_max_s": TIMEOUT_S},
+        ):
+            crudo, error = _bajar_pagina(url)
     por_extension = crudo is None
     if por_extension:
         from tutela2 import extension
 
-        entrega = extension.pedir_pagina(url)
+        if extension.conectada():
+            with eventos.esperando(
+                "verificacion",
+                "lee",
+                f"Pidiendo la relatoría de {sentencia} a la extensión de judicabot (puede tardar hasta {extension.ESPERA_S / 60:g} minutos).",
+                lambda s: f"Sigue esperando a la extensión de judicabot por {sentencia}: {s} s de hasta {extension.ESPERA_S:g}.",
+                {"sentencia": sentencia, "origen": "extension", "espera_max_s": extension.ESPERA_S},
+            ):
+                entrega = extension.pedir_pagina(url)
+        else:
+            entrega = extension.pedir_pagina(url)
         if entrega.estado != "ok":
             detalle = error if entrega.estado == "no_conectada" else entrega.detalle
             return Relatoria(None, "inaccesible", detalle, entrega.estado)
@@ -312,12 +345,12 @@ def consultar_relatoria(url: str, cfg: Config) -> Relatoria:
     if estado != "ok":
         return Relatoria(None, estado, detalle)
     texto = _html_a_texto(_decodificar(crudo))
-    if not en_cache and _es_pagina_de(url, texto):
+    if not _es_pagina_de(url, texto):
+        return Relatoria(None, "inaccesible", f"la página recibida no es la providencia {sentencia}", "rechazo" if por_extension else None, ajena=True)
+    if not en_cache:
         try:
             destino.parent.mkdir(parents=True, exist_ok=True)
-            tmp = destino.with_name(destino.name + ".tmp")
-            tmp.write_bytes(crudo)
-            tmp.replace(destino)
+            almacenamiento.escribir_atomico(destino, crudo)
         except OSError as e:
             log.warning("No se pudo guardar la relatoría en la caché %s: %s", destino.parent, e)
     return Relatoria(texto, "ok")
@@ -1177,15 +1210,23 @@ def verificar_citas(
         sin_acceso = sorted({
             cv.sentencia_norm
             for cv in verificadas
-            if cv.relatoria == "inaccesible" and cv.sentencia_norm and paginas[cv.url].extension == clave
+            if cv.relatoria == "inaccesible" and cv.sentencia_norm and _causa_sin_acceso(paginas[cv.url]) == clave
         })
         if sin_acceso:
             eventos.emitir("verificacion", "verifica", aviso.format(lista=", ".join(sin_acceso)), {"sin_acceso": sin_acceso, "extension": clave})
     return verificadas
 
 
+def _causa_sin_acceso(relatoria: Relatoria) -> str | None:
+    return "ajena" if relatoria.ajena else relatoria.extension
+
+
 _AVISO_SIN_ACCESO = {
     None: "La relatoría de la Corte no respondió desde el servidor para {lista}: esas citas quedan para revisar, no rechazadas.",
+    "ajena": (
+        "La relatoría respondió con una página que no es la providencia para {lista} (puede ser el bloqueo de un filtro "
+        "de red o una página de mantenimiento de la Corte): esas citas quedan para revisar, no rechazadas."
+    ),
     "no_conectada": (
         "La relatoría de la Corte no respondió desde el servidor para {lista} y la extensión de judicabot no estaba "
         "conectada: esas citas quedan para revisar, no rechazadas."
@@ -1321,6 +1362,13 @@ def _motivo_sin_relatoria(cv: CitaVerificada, relatoria: Relatoria) -> str:
             f"La sentencia {cv.sentencia_norm} figura en el dataset oficial, pero la relatoría de la Corte aún no "
             f"publica su texto ({cv.url}); la cita no se pudo verificar."
         )
+    if relatoria.ajena:
+        a_quien = "a la extensión de judicabot" if relatoria.extension == "rechazo" else "al servidor"
+        return (
+            f"La relatoría respondió {a_quien} con una página que no es la providencia {cv.sentencia_norm}; puede ser el "
+            "bloqueo de un filtro de red o una página de mantenimiento de la Corte. La cita no se pudo verificar y esto "
+            f"no indica que la sentencia no exista. Verifique el pasaje en {cv.url}."
+        )
     if relatoria.extension == "rechazo":
         if relatoria.detalle == "HTTP 404":
             return (
@@ -1403,9 +1451,6 @@ def _contrastar(c: CitaPropuesta, cfg: Config, dataset: dict[str, dict], pagina)
         cv.estado = "alerta"
         cv.relatoria = relatoria.estado
         cv.motivos.append(_motivo_sin_relatoria(cv, relatoria))
-        return cv
-    if not _pagina_corresponde(normalizar_texto(texto), tipo, numero, anio):
-        cv.motivos.append(f"La página de la relatoría ({cv.url}) no corresponde a la sentencia {cv.sentencia_norm}.")
         return cv
     cv.pagina_ok = True
 

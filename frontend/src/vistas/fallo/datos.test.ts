@@ -92,7 +92,7 @@ describe("avisos", () => {
     ]);
   });
 
-  it("Revise combina citas sin verificar y con alerta y menciona el informe solo si existe", () => {
+  it("Revise combina citas rechazadas y con alerta y menciona el informe solo si existe", () => {
     const citas = citasDeEstado([
       { id: "c2", sentencia_original: "sentencia SU-508 de 2020", sentencia_norm: "SU-508 de 2020", estado: "alerta" },
       { id: "c3", sentencia_original: "sentencia T-999 de 2019", estado: "rechazada" },
@@ -101,7 +101,7 @@ describe("avisos", () => {
     const con = calcularAvisos({ citas, alertas: {}, archivos: ARCHIVOS });
     expect(con.revise).toHaveLength(1);
     expect(con.revise[0]?.texto).toBe(
-      "Quedó una cita sin verificar (sentencia T-999 de 2019) y una con alerta (SU-508 de 2020). El informe de verificación las detalla.",
+      "Quedó una cita rechazada (sentencia T-999 de 2019) y una con alerta (SU-508 de 2020). El informe de verificación las detalla.",
     );
     const sin = calcularAvisos({ citas, alertas: {}, archivos: [] });
     expect(sin.revise[0]?.texto).not.toContain("informe");

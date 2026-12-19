@@ -549,9 +549,6 @@ def iniciar(caso_dir: str | Path, descartar: bool = False, confirmar_sin_texto: 
         if aviso := ingest.aviso_sin_texto(ing, confirmar_sin_texto):
             return _respuesta("revision", caso_dir, ok=False, resumen=_resumen_ingesta(caso_dir, ing), error=aviso)
         cfg = cfgmod.cargar(caso_dir)
-        # Antes de la primera llamada a la IA: sin dataset ni dónde guardarlo, la verificación de citas fallaría después de pagarlas.
-        if motivo := citas.motivo_sin_dataset(cfg):
-            return _respuesta("revision", caso_dir, ok=False, resumen=_resumen_ingesta(caso_dir, ing), error=motivo)
         cliente = llm.cliente_para(cfg)
         respaldo = None
         if perdido:
