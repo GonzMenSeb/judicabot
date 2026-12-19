@@ -44,7 +44,9 @@ mark.falta { padding: 0 0.15em; border-radius: 2px; background: #fff200; color: 
 .cita.rechazada { background: rgba(168, 40, 31, 0.12); text-decoration: underline wavy var(--mal); text-underline-offset: 2px; }
 .nota-visor { max-width: 40rem; margin: 1rem auto 0; font-size: 0.85rem; }
 
-.res-lat { position: sticky; top: 4.8rem; display: grid; gap: 1.4rem; min-width: 0; }
+.res-lat { position: sticky; top: 4.8rem; display: grid; gap: 1.4rem; min-width: 0; max-height: calc(100vh - 6.3rem); margin: -0.3rem; padding: 0.3rem; overflow-y: auto; overscroll-behavior: contain; }
+.res-lat .aviso { flex-wrap: wrap; }
+.res-lat .aviso > div { flex: 1 1 12rem; }
 .res-lat h2 { margin: 0.4rem 0 0.2rem; font-size: 1.3rem; font-weight: 600; }
 .res-lat .otros h2 { margin: 0; font-size: 1rem; }
 .archivo-principal { font-size: 0.9rem; overflow-wrap: anywhere; }
@@ -64,7 +66,7 @@ mark.falta { padding: 0 0.15em; border-radius: 2px; background: #fff200; color: 
 
 @media (max-width: 960px) {
   .fallo .dos { grid-template-columns: minmax(0, 1fr); gap: 2rem; }
-  .res-lat { position: static; }
+  .res-lat { position: static; max-height: none; overflow: visible; }
   .paginas-nav { top: 3.5rem; }
 }
 @media (max-width: 640px) {

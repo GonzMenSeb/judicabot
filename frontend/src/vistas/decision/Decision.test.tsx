@@ -1196,6 +1196,29 @@ describe("Decisión: vista previa fallida", () => {
     expect(dialogo.getByText("No se pudo calcular el encabezado ni la fecha efectiva.")).toBeTruthy();
     expect(dialogo.queryByText(/Encabezado:/)).toBeNull();
   });
+
+  it("con la vista previa caída no sigue exigiendo lo que faltaba en la última vista buena", async () => {
+    let falla = false;
+    const faltantes = [
+      { campo: "sustitutiva", mensaje: "Falta la decisión sustitutiva (AMPARAR, NEGAR, ...)." },
+      { campo: "eje", mensaje: "Falta el eje: 2 a 5 líneas con el porqué de la decisión." },
+    ];
+    const llamadas = servidor({ vista: (c) => (falla ? json({ detail: "Servidor caído" }, 502) : { ...numeralesDe(c), faltantes }) });
+    await montar();
+    elegir("Revocar");
+    await waitFor(() => expect(ultimaVista(llamadas)?.resultado).toBe("REVOCAR"));
+    await waitFor(() => expect(estadoBarra()).toContain("Para enviar falta: la decisión sustitutiva, el porqué"));
+    falla = true;
+    elegir("Amparar");
+    escribir("Por qué, en pocas líneas", "El a quo omitió la orden médica.");
+    escribir("Destinatario", "la EPS HORIZONTE");
+    escribir("Qué debe hacer", "autorice el medicamento");
+    expect(await screen.findByText(/No se pudo actualizar la vista previa/)).toBeTruthy();
+    await waitFor(() => expect(estadoBarra()).toBe("Listo para enviar."));
+    fireEvent.click(screen.getByRole("button", { name: "Enviar decisión y redactar" }));
+    expect(await screen.findByRole("heading", { name: "¿Enviar la decisión?" })).toBeTruthy();
+    expect(screen.queryByText("Revise la decisión antes de enviarla")).toBeNull();
+  });
 });
 
 describe("Decisión: la compuerta del servidor y la vista previa tardía", () => {
