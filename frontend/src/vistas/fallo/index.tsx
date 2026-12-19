@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
-import { api, cancelable, ErrorApi, esAbortado, esCasoNoEncontrado } from "../../api";
+import { api, cancelable, ErrorApi, esAbortado, esCasoNoEncontrado, mensajeDeError } from "../../api";
 import type { CasoResumen, Vista } from "../../api/contrato";
 import { useTitulo } from "../../estado";
 import { Aviso, Boton, Cargando, CasoNoEncontrado, LimiteError, Migas, Pasos } from "../../ui";
@@ -44,7 +44,7 @@ const capturar = <T,>(promesa: Promise<T>): Promise<Resultado<T>> =>
 
 const esEstado = (error: unknown, estado: number) => error instanceof ErrorApi && error.estado === estado;
 
-const mensajeDe = (error: unknown) => (error instanceof Error && error.message ? error.message : "Error desconocido.");
+const mensajeDe = (error: unknown) => mensajeDeError(error, "Ocurrió un error inesperado en la pantalla. Recargue la página e intente de nuevo.");
 
 function infoDe(resumen: CasoResumen | null, caso: string, estado: EstadoCaso | null): InfoCaso | null {
   if (resumen) return resumen;

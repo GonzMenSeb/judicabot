@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "preact/hooks";
-import { api, ErrorApi } from "../../api";
+import { api, ErrorApi, mensajeDeError } from "../../api";
 import type { ApoderadosRespuesta, CasoResumen, JobInicio, ProveedorCaso } from "../../api/contrato";
 import { interrupcionDe, limiteCaso } from "../avanceCaso";
 import { DATOS_PROVEEDOR, estadoServidor, jobActual, proveedorSinClave, useTitulo } from "../../estado";
@@ -51,9 +51,7 @@ function enfocar(id: string | null): boolean {
   return true;
 }
 
-function mensajeDe(e: unknown): string {
-  return e instanceof Error && e.message ? e.message : "No se pudo completar la operación.";
-}
+const mensajeDe = (e: unknown): string => mensajeDeError(e, "No se pudo completar la operación.");
 
 const CAMPOS_DE_FECHA: ReadonlySet<string> = new Set(["fecha_fallo", "fecha_oficio"]);
 const EN_CURSO = "Ya hay una ejecución en curso para este caso.";

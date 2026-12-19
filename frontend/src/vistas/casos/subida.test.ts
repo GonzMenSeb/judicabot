@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ErrorApi, MENSAJE_SESION_VENCIDA, sesionVencida } from "../../api";
+import { ErrorApi, mensajeSinTexto, MENSAJE_SESION_VENCIDA, sesionVencida } from "../../api";
 import { archivoDe, XhrFalso } from "./utilesPrueba";
 import { buscarRepetidos, consejoOmitidos, cuerpoCaso, MENSAJE_RED, mensajeArchivoIlegible, mensajeError, primerArchivoIlegible, resumenOmitidos, subirCaso } from "./subida";
 import { json, simularFetch } from "./utilesPrueba";
@@ -45,11 +45,19 @@ describe("subirCaso", () => {
 
   it("rechaza con ErrorApi y el detalle del servidor", async () => {
     const promesa = subirCaso(cuerpoCaso(lista, ""), vi.fn());
-    XhrFalso.ultimo!.responder(422, { detail: [{ msg: "Campo requerido" }] });
+    XhrFalso.ultimo!.responder(422, { detail: { mensaje: "Campo requerido" } });
     const error = await promesa.catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ErrorApi);
     expect((error as ErrorApi).estado).toBe(422);
     expect(mensajeError(error, "x")).toBe("Campo requerido");
+  });
+
+  it("un 422 de validación de FastAPI no deja pasar su texto en inglés", async () => {
+    const promesa = subirCaso(cuerpoCaso(lista, ""), vi.fn());
+    XhrFalso.ultimo!.responder(422, { detail: [{ type: "missing", loc: ["body", "files"], msg: "Field required" }] });
+    const error = await promesa.catch((e: unknown) => e);
+    expect(mensajeError(error, "x")).toBe(mensajeSinTexto(422));
+    expect(mensajeError(error, "x")).not.toMatch(/Field required/);
   });
 
   it("rechaza con el aviso de sesión vencida ante un 401 y marca la sesión", async () => {

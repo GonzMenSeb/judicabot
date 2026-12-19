@@ -691,6 +691,12 @@ def omitir_jev(job_id: str) -> dict[str, bool]:
     return {"omitida": True}
 
 
+FALLO_REVISION = (
+    "No se pudo guardar la revisión por un error del servidor: sus cambios no se guardaron. "
+    "Intente de nuevo; si persiste, avise a quien administra la herramienta."
+)
+
+
 @app.put("/api/casos/{caso_id}/revision")
 def revisar(caso_id: str, body: RevisionBody) -> dict[str, Any]:
     caso_dir = _dir_caso(caso_id)
@@ -709,6 +715,8 @@ def revisar(caso_id: str, body: RevisionBody) -> dict[str, Any]:
         mensaje = resultado.get("error") or "No se pudo guardar la revisión."
         if errores := resultado.get("errores"):
             raise HTTPException(422, {"mensaje": mensaje, "errores": errores})
+        if codigo := resultado.get("codigo_http"):
+            raise HTTPException(codigo, mensaje if codigo != 500 else FALLO_REVISION)
         raise HTTPException(409 if con_hilo else 422, mensaje)
     return resultado
 

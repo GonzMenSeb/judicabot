@@ -484,6 +484,40 @@ describe("campos obligatorios, líneas largas y avisos de guardado", () => {
     expect(barra()).not.toBeNull();
   });
 
+  it("el error de guardado sale dentro de la barra fija, junto a «Guardar formato», y los cambios siguen ahí", async () => {
+    simular((l) => (l.metodo === "PUT" ? json({ detail: "No se pudo guardar el formato: disco lleno." }, 500) : json(respuestaBase())));
+    await montar();
+    escribir("Ciudad", "Cali");
+    fireEvent.click(screen.getByRole("button", { name: "Guardar formato" }));
+
+    const alerta = await within(barra() as HTMLElement).findByRole("alert");
+    expect(alerta.textContent).toContain("No se pudo guardar el formato: disco lleno.");
+    expect(alerta.textContent).toContain("Sus cambios siguen aquí.");
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    expect(within(barra() as HTMLElement).getByRole("button", { name: "Guardar formato" })).toBeTruthy();
+    expect(caja("Ciudad").value).toBe("Cali");
+  });
+
+  it("el error de guardado desaparece al descartar los cambios y no se queda para el siguiente intento", async () => {
+    let falla = true;
+    simular((l) => {
+      if (l.metodo !== "PUT") return json(respuestaBase());
+      return falla ? json({ detail: "No se pudo guardar el formato: disco lleno." }, 500) : json({ ...respuestaBase(), valores: l.cuerpo?.valores });
+    });
+    await montar();
+    escribir("Ciudad", "Cali");
+    fireEvent.click(screen.getByRole("button", { name: "Guardar formato" }));
+    await screen.findByRole("alert");
+    fireEvent.click(screen.getByRole("button", { name: "Descartar" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    falla = false;
+    escribir("Ciudad", "Pereira");
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Guardar formato" }));
+    await waitFor(() => expect(barra()).toBeNull());
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("un 5xx sin cuerpo explica qué hacer en vez de «Error 500»", async () => {
     simular((l) => (l.metodo === "PUT" ? new Response("Internal Server Error", { status: 500 }) : json(respuestaBase())));
     await montar();

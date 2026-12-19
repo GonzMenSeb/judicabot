@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
-import { api, ErrorApi, esAbortado } from "../../api";
+import { api, ErrorApi, esAbortado, mensajeDeError } from "../../api";
 import type { CampoFormato, Despacho, FormatoRespuesta } from "../../api/contrato";
 import { mostrarToast } from "../../estado";
-import { Aviso, Boton, Cargando, Dialogo } from "../../ui";
+import { Aviso, Boton, Cargando, DialogoSalida } from "../../ui";
 import { Formulario } from "./Formulario";
 import { Previa } from "./Previa";
 import { useGuardiaSalida } from "./guardia";
@@ -22,7 +22,7 @@ const aCarga = (r: FormatoRespuesta): Carga => ({
   guardado: { valores: r.valores, plantilla: r.plantilla_gen },
 });
 
-const mensajeDe = (e: unknown) => (e instanceof Error ? e.message : "Error desconocido");
+const mensajeDe = (e: unknown) => mensajeDeError(e, "Ocurrió un error inesperado en la pantalla. Recargue la página e intente de nuevo.");
 
 const mismoEstado = (a: EstadoFormato, b: EstadoFormato): boolean => !esSucio(a, b);
 
@@ -79,10 +79,10 @@ export default function Formato() {
     objetivo?.focus();
   }, [errores, carga]);
 
-  const hayErrorGeneral = errorGuardado !== null || errores.generales.length > 0;
+  const hayErrorGeneral = errores.generales.length > 0;
   useEffect(() => {
     if (hayErrorGeneral) document.getElementById("fmt-error-guardado")?.scrollIntoView?.({ block: "nearest" });
-  }, [hayErrorGeneral, errorGuardado]);
+  }, [hayErrorGeneral]);
 
   if (errorCarga !== null) {
     return (
@@ -192,11 +192,6 @@ export default function Formato() {
             {nErrores > 0 && <p>Revise los campos marcados: cada uno dice qué corregir.</p>}
           </Aviso>
         )}
-        {errorGuardado !== null && (
-          <Aviso tipo="error" titulo="No se pudo guardar el formato" class="fmt-aviso">
-            {errorGuardado}
-          </Aviso>
-        )}
       </div>
       <div class="fmt-dos">
         <Formulario
@@ -222,6 +217,11 @@ export default function Formato() {
       </div>
       {sucio && (
         <div class="fmt-barra" role="region" aria-label="Cambios sin guardar">
+          {errorGuardado !== null && (
+            <Aviso tipo="error" titulo="No se pudo guardar el formato" class="fmt-aviso-barra">
+              {errorGuardado} Sus cambios siguen aquí.
+            </Aviso>
+          )}
           <div>
             <p role="status">
               <b>Hay cambios sin guardar.</b> Se aplican a los casos nuevos.
@@ -235,23 +235,9 @@ export default function Formato() {
           </div>
         </div>
       )}
-      <Dialogo
-        abierto={guardia.destino !== null}
-        titulo="Hay cambios sin guardar"
-        onCerrar={guardia.quedarse}
-        acciones={
-          <>
-            <Boton data-enfoque onClick={guardia.quedarse}>
-              Seguir editando
-            </Boton>
-            <Boton variante="peligro" onClick={guardia.salir}>
-              Salir sin guardar
-            </Boton>
-          </>
-        }
-      >
+      <DialogoSalida abierto={guardia.destino !== null} onQuedarse={guardia.quedarse} onSalir={guardia.salir}>
         <p>Si sale ahora, pierde los cambios que hizo en el formato de los documentos.</p>
-      </Dialogo>
+      </DialogoSalida>
     </div>
   );
 }

@@ -45,18 +45,16 @@ export function DialogoCorrecciones({ abierto, caso, previo, proveedor, onRecarg
   const [intentado, setIntentado] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [obsoleto, setObsoleto] = useState(false);
-  const [conservar, setConservar] = useState(false);
   const [previoAbierto, setPrevioAbierto] = useState(previo);
+
+  useEffect(() => {
+    setAccion(null);
+    setInstruccion("");
+  }, [caso]);
 
   useEffect(() => {
     if (!abierto || obsoleto) return;
     setPrevioAbierto(previo);
-    if (conservar) {
-      setConservar(false);
-      return;
-    }
-    setAccion(null);
-    setInstruccion("");
     setEnviando(false);
     setIntentado(false);
     setError(null);
@@ -177,7 +175,6 @@ export function DialogoCorrecciones({ abierto, caso, previo, proveedor, onRecarg
           tipo="error"
           class="bor-dialogo-error"
           acciones={obsoleto ? <Boton onClick={() => {
-            setConservar(true);
             onCerrar();
             void onRecargar().then(() => {
               setObsoleto(false);

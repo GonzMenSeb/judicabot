@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ErrorApi, MENSAJE_RED } from "../../api/cliente";
+import { ErrorApi, MENSAJE_NO_DISPONIBLE, MENSAJE_RED, MENSAJE_RESPUESTA } from "../../api/cliente";
 import type { PreferenciasIa } from "../../api/contrato";
 import { aCuerpo, aFormulario, avisoTokens, enteroConMiles, igual, leerErrorServidor, nivelAjustado, validar } from "./formulario";
 
@@ -136,7 +136,8 @@ describe("formulario", () => {
     expect(gemini.campos).toEqual({ razonamiento: "Con gemini-4-argon debe ser uno de: low, medium o high.", proveedor: "No." });
     expect(leerErrorServidor(new ErrorApi(422, { errores: [{ campo: "gemini.modelo", mensaje: "m." }] }, "Error 422"), "x").campos).toEqual({ gemini_modelo: "M." });
     expect(leerErrorServidor(new ErrorApi(422, "Clave inválida.", "Clave inválida."), "x").generales).toEqual(["Clave inválida."]);
-    expect(leerErrorServidor(new ErrorApi(502, null, "Error 502"), "x").generales[0]).toMatch(/servidor/);
+    expect(leerErrorServidor(new ErrorApi(502, null, "Error 502"), "x").generales).toEqual([MENSAJE_NO_DISPONIBLE]);
+    expect(leerErrorServidor(new ErrorApi(200, null, MENSAJE_RESPUESTA), "No se pudo conectar.").generales).toEqual([MENSAJE_RESPUESTA]);
     expect(leerErrorServidor(new ErrorApi(400, null, "Error 400"), "No se pudo.").generales).toEqual(["No se pudo."]);
     expect(leerErrorServidor(new TypeError("Failed to fetch"), "Sin conexión.").generales).toEqual(["Sin conexión."]);
     expect(leerErrorServidor(new ErrorApi(0, null, MENSAJE_RED), "x").generales).toEqual([MENSAJE_RED]);

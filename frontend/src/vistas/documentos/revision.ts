@@ -42,7 +42,7 @@ export function erroresAuto(base: DatosAuto, edicion: EdicionAuto): TextosAuto {
   return errores;
 }
 
-/** Fechas del auto que valen pero conviene revisar: un reparto posterior a hoy o un auto muy posterior al reparto. No impiden guardar. */
+/** Lo que vale pero conviene revisar: un reparto posterior a hoy, un auto muy posterior al reparto, o un accionante o accionada vaciados (se repone el nombre leído). No impide guardar. */
 export function avisosAuto(base: DatosAuto, edicion: EdicionAuto, hoy: string): TextosAuto {
   const avisos: TextosAuto = {};
   const [fecha, reparto] = [valorAuto(base, edicion, "fecha"), valorAuto(base, edicion, "fecha_reparto")];
@@ -50,7 +50,29 @@ export function avisosAuto(base: DatosAuto, edicion: EdicionAuto, hoy: string): 
   if (deReparto) avisos.fecha_reparto = deReparto;
   const deAuto = avisoAutoLejosDelReparto(fecha, reparto);
   if (deAuto) avisos.fecha = deAuto;
+  for (const [clave] of PARTES) {
+    const leido = (base[clave] ?? "").trim();
+    if (leido && edicion[clave] !== undefined && edicion[clave].trim() === "") {
+      avisos[clave] = `Vacío: al guardar se usará el nombre leído del expediente (${leido}); este campo no se puede dejar en blanco.`;
+    }
+  }
   return avisos;
+}
+
+const PARTES: readonly (readonly ["accionante" | "accionada", string])[] = [
+  ["accionante", "Accionante"],
+  ["accionada", "Accionada"],
+];
+
+/** Accionante o accionada que el usuario vació y el servidor repuso con el nombre leído del expediente (vaciarlos no los deja en blanco). */
+export function textoPartesRestauradas(enviado: Partial<DatosAuto> | undefined, guardado: DatosAuto | undefined): string | null {
+  const textos = PARTES.flatMap(([clave, etiqueta]) => {
+    const leido = guardado?.[clave]?.trim();
+    return enviado && enviado[clave] === null && leido
+      ? [`«${etiqueta}» quedó con el nombre leído del expediente (${leido}): este campo no se puede dejar vacío. Si no es correcto, escriba el nombre correcto.`]
+      : [];
+  });
+  return textos.length ? textos.join(" ") : null;
 }
 
 /** El motivo por campo de un 422 de PUT /revision con `errores: [{campo: "auto.fecha", mensaje}]`; vacío si el detalle no los trae. */
