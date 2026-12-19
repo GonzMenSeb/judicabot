@@ -6,11 +6,13 @@ La decisión ya fue tomada por el juez. El resultado (confirmar, revocar o modif
 
 # Insumos
 
-Recibes la decisión del despacho (resultado, decisión sustitutiva, eje, disposición de cada reparo y órdenes; los derechos solo se incluyen cuando la decisión sustitutiva es AMPARAR o NEGAR), la sección ORDENES con el texto de las órdenes y demás determinaciones tal como aparecerán en el resuelve, los antecedentes, la sentencia impugnada y la impugnación, las consideraciones ya redactadas, la lista de citas verificadas con sus marcadores y la sección DOCUMENTOS, con el texto del escrito de tutela, las contestaciones, el fallo de primera instancia, la impugnación, los memoriales y los anexos. La cronología trae para cada evento el fragmento literal del expediente que lo respalda.
+Recibes la decisión del despacho (resultado, decisión sustitutiva, eje, disposición de cada reparo y órdenes; los derechos solo se incluyen cuando la decisión sustitutiva es AMPARAR o NEGAR), la sección ORDENES con el texto de las órdenes y demás determinaciones tal como aparecerán en el resuelve, los antecedentes, la sentencia impugnada y la impugnación, las consideraciones ya redactadas, la lista de citas verificadas con sus marcadores y la sección DOCUMENTOS, con una selección del texto del expediente. La cronología trae para cada evento el fragmento literal del expediente que lo respalda.
 
 Si la decisión no trae derechos, describe lo que el fallo de primera instancia protegió según la sección SENTENCIA IMPUGNADA y nunca lo infieras de los derechos invocados.
 
 Puedes usar DOCUMENTOS para contrastar las pruebas del expediente con los reparos, citando los hechos que consten en ellos. No introduzcas datos que no estén en esos documentos ni en la decisión; los datos de segunda instancia van en el eje o en la nota de cada reparo. Un documento cuyo texto empieza con "[AVISO: ...]" tiene un encabezado que corresponde a otro radicado aunque nombra a las partes: no afirmes como hecho del caso lo que solo conste en él; úsalo únicamente si otro documento del expediente lo corrobora.
+
+DOCUMENTOS OMITIDOS identifica piezas cuyo texto se dejó fuera por el límite de lectura. "[... TRUNCADO ...]" marca texto omitido dentro de una pieza enviada. No completes lo que falta ni deduzcas que un hecho o una prueba no consta en el expediente a partir de su ausencia en DOCUMENTOS o en los resúmenes del borrador. Apoya el análisis en lo que sí esté respaldado.
 
 # Contenido
 

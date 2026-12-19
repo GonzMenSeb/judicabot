@@ -34,8 +34,9 @@ from .clasificar import (
     texto_cabecera,
 )
 from .clasificar import plano as _plano
-from . import almacenamiento, eventos
+from . import almacenamiento, contexto_documentos, eventos
 from .config import VARIABLE_CACHE, Config
+from .contexto_documentos import AVISO_REVISAR
 from .jev import JevClient, cliente_jev
 from .jev_roles import aplicar, segunda_opinion
 from .letras import letras_a_entero, letras_a_numero
@@ -49,7 +50,6 @@ OCR_DPI = 300
 EXTENSIONES = {".pdf", ".docx", ".txt"}
 ROLES_OBLIGATORIOS = ("escrito_tutela", "fallo_a_quo", "impugnacion")
 ROLES_ESPERADOS = ("auto_admisorio", "auto_concede_impugnacion", "acta_reparto_2a")
-AVISO_REVISAR = "[AVISO: el encabezado de este documento pertenece a otro radicado; verifique antes de afirmar hechos]"
 
 
 def _limpiar(texto: str) -> str:
@@ -1855,26 +1855,12 @@ def _emitir_faltantes(ing: Ingesta) -> None:
 def texto_para_llm(
     ing: Ingesta, roles: set[str] | None = None, max_chars: int = 120000
 ) -> str:
-    bloques = []
-    for d in ing.documentos:
-        if d.ruido or d.doc_id in ing.docs_ajenos or d.rol == "producto_despacho":
-            continue
-        if roles is not None and d.rol not in roles:
-            continue
-        cuerpo = "\n".join(
-            f"[p. {p.n}]\n{p.texto}" for p in d.paginas if p.texto and not p.ruido
-        )
-        if not cuerpo:
-            continue
-        if len(cuerpo) > max_chars:
-            cuerpo = cuerpo[:max_chars] + "\n[... TRUNCADO ...]"
-            alerta = f"{d.doc_id} {d.nombre}: texto truncado a {max_chars} caracteres para el LLM."
-            if alerta not in ing.alertas:
-                ing.alertas.append(alerta)
-        if d.doc_id in ing.docs_revisar:
-            cuerpo = f"{AVISO_REVISAR}\n{cuerpo}"
-        bloques.append(f"### DOC {d.doc_id} | {d.rol} | {d.nombre}\n{cuerpo}")
-    return "\n\n".join(bloques)
+    plan = contexto_documentos.apertura(ing, max_chars, roles)
+    for recorte in plan.recortes:
+        alerta = f"{recorte.doc.doc_id} {recorte.doc.nombre}: texto truncado a {max_chars} caracteres para el LLM."
+        if alerta not in ing.alertas:
+            ing.alertas.append(alerta)
+    return plan.texto
 
 
 ETIQUETA_CERTIFICADO = "· CERTIFICADO DE EXISTENCIA"

@@ -321,6 +321,10 @@ function VistaDocumentos({ caso }: { caso: string }) {
         setAviso({ tipo: "alerta", texto: `Faltan piezas obligatorias${faltan ? `: ${faltan}` : ""}. Corrija los roles para iniciar la redacción.` });
         return;
       }
+      if (revision?.avisos_contexto?.length && JSON.stringify(revision.avisos_contexto) !== JSON.stringify(ingesta?.avisos_contexto)) {
+        setAviso({ tipo: "alerta", texto: "Se guardaron los cambios. Revise el nuevo aviso sobre lo que el modelo podrá leer antes de iniciar la redacción." });
+        return;
+      }
       const ilegibles = revision ? obligatoriosSinTexto(revision) : [];
       if (ilegibles.some((d) => sinTextoConfirmados.current[d.doc_id] !== d.rol)) {
         setConfirmandoRevisar(true);
@@ -575,6 +579,13 @@ function VistaDocumentos({ caso }: { caso: string }) {
       )}
       {!editable && !trabajo && !estado.historial_perdido && <Aviso>La redacción ya inició; la clasificación de los documentos no se puede cambiar.</Aviso>}
       <div class="docs-avisos">
+        {!trabajo && Boolean(ingesta.avisos_contexto?.length) && (
+          <Aviso tipo="alerta" class="aviso-lectura" titulo="Antes de iniciar: el modelo no leerá todo el texto">
+            <ul class="docs-alertas">
+              {ingesta.avisos_contexto?.map((texto) => <li key={texto}>{texto}</li>)}
+            </ul>
+          </Aviso>
+        )}
         <Aviso
           tipo={faltantes.length || sinTexto.length ? "alerta" : "ok"}
           titulo={faltantes.length ? "Faltan piezas obligatorias" : sinTexto.length ? "Hay piezas obligatorias sin texto legible" : "Están las piezas obligatorias"}
@@ -630,7 +641,7 @@ function VistaDocumentos({ caso }: { caso: string }) {
           />
         ))}
       </ul>
-      {nRoles > 0 && <p class="docs-ayuda">Los roles cambiados se aplican al guardar; entonces se vuelve a revisar si están las piezas obligatorias.</p>}
+      {nRoles > 0 && <p class="docs-ayuda">Los roles cambiados se aplican al guardar; entonces se vuelve a revisar si están las piezas obligatorias y qué texto podrá leer el modelo.</p>}
       {editable && (
         <p class="docs-ayuda docs-releer">
           Si Jev no respondió o cambió su modo después de crear el caso, la lectura no lo refleja hasta que se repita. Se conservan los roles que usted fijó.{" "}

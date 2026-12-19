@@ -8,7 +8,8 @@ import pytest
 from docx import Document
 from fastapi.testclient import TestClient
 from langgraph.types import Command
-from test_graph import AUTO, DECISION, FALLO_DOCX, Verificador, ingesta_sintetica
+from test_contexto_documentos import piezas_largas
+from test_graph import AUTO, DECISION, FALLO_DOCX, Verificador, _doc, ingesta_sintetica
 
 from tutela2 import (
     api,
@@ -85,6 +86,59 @@ def test_flujo_nuevo_revisar_iniciar_decidir(caso):
     r = api.revisar(caso, {"1a-003": "contestacion"}, None)
     assert not r["ok"] and r["error"]
     assert api.iniciar(caso)["ok"] is False
+
+
+@pytest.mark.parametrize("personalizado", [False, True])
+def test_avisos_documentos_anticipan_exactamente_los_recortes_de_cada_fase(caso, monkeypatch, personalizado):
+    ing = piezas_largas()
+    for n, rol in enumerate(["memorial", "anexo", "otro"], 10):
+        ing.documentos.append(_doc("1a", n, rol, f"{n:03}.pdf", [f"ZZPIEZA{n} " + "Hecho sintético. " * 5700]))
+    monkeypatch.setattr(ingest, "ingerir", lambda *_: ing)
+    llamadas = {}
+    if personalizado:
+        cfg = cfgmod.cargar(caso)
+        cfg.prompts_override = {"apertura": "Redacta el borrador.", "caso_concreto": "Aplica la decisión judicial."}
+        cfgmod.guardar(caso, cfg)
+
+    class Captura(llm.FakeClient):
+        def estructurado(self, nodo, system, user, schema, cfg):
+            llamadas[nodo] = (system, llm.leer_secciones(user))
+            return super().estructurado(nodo, system, user, schema, cfg)
+
+    monkeypatch.setattr(llm, "cliente_para", lambda *_: Captura())
+    preapertura = api.nuevo(caso)["resumen"]["avisos_contexto"]
+    assert len(preapertura) == 2
+    assert "sección III" in preapertura[0] and "reparos y las peticiones" in preapertura[1]
+    assert api.estado(caso)["resumen"]["avisos_contexto"] == preapertura
+    assert llamadas == {}
+
+    invocado = api.iniciar(caso)
+    assert invocado["estado"] == "esperando_decision", invocado.get("error")
+    assert "caso_concreto" not in llamadas
+    _, apertura = llamadas["apertura"]
+    assert all(m in apertura["DOCUMENTOS"] for m in ("ZZCOLA005", "ZZJUEZ", "ZZREPARO3", "ZZPETICION", "ZZPIEZA12"))
+    assert invocado["resumen"]["alertas"]["lectura_apertura"] == [
+        v.replace("recibirá", "recibió").replace("quedará", "quedó") for v in preapertura
+    ]
+
+    (caso / "caso.json").write_text(ing.model_copy(update={"documentos": []}).model_dump_json(), encoding="utf-8")
+    predecision = api.estado(caso)["resumen"]["avisos_contexto"]
+    assert len(predecision) == 5
+    assert "010.pdf" in predecision[2] and "recibirá solo una parte" in predecision[2]
+    assert "011.pdf" in predecision[3] and "no recibirá ningún texto" in predecision[3]
+    assert "012.pdf" in predecision[4] and "no recibirá ningún texto" in predecision[4]
+
+    terminado = api.decidir(caso, DECISION)
+    assert terminado["estado"] == "terminado", terminado.get("error")
+    system, concreto = llamadas["caso_concreto"]
+    assert system.startswith("Aplica la decisión judicial.") is personalizado
+    assert "ni deduzcas que un hecho o una prueba no consta" in system
+    assert all(m in concreto["DOCUMENTOS"] for m in ("ZZCOLA005", "ZZJUEZ", "ZZREPARO3", "ZZPETICION", "ZZPIEZA10"))
+    assert all(m not in concreto["DOCUMENTOS"] for m in ("ZZPIEZA11", "ZZPIEZA12"))
+    assert concreto["DOCUMENTOS OMITIDOS"] == "1a-011, 1a-012"
+    assert terminado["resumen"]["alertas"]["documentos_caso"] == [
+        v.replace("recibirá", "recibió").replace("quedará", "quedó") for v in predecision
+    ]
 
 
 @pytest.mark.parametrize("anterior,avisar", [("EPS A, IPS B", False), ("EPS EJEMPLO, SEDE NORTE", True)])
