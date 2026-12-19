@@ -24,6 +24,7 @@ from tutela2 import (
     correcciones,
     descarte,
     estado_apoderados,
+    eventos,
     expediente,
     fallos,
     graph,
@@ -855,6 +856,77 @@ def continuar(caso_dir: str | Path, forzar: bool = False) -> dict:
                 g.invoke(None, hilo, durability="sync")
             sin_previo = actual == "esperando_decision" and not (salidas.trabajo(caso_dir) / "previo.docx").is_file()
             return _leer_estado(g, hilo, cfg, caso_dir, regenerar_previo=actual == "error" or sin_previo)
+    except Exception as e:
+        return _fallo(caso_dir, e)
+
+
+def _motivo_regeneracion(e: Exception, caso_dir: Path) -> str:
+    if isinstance(e, (ValidationError, KeyError)):
+        return "los datos que guardó el caso no están completos o no tienen la forma que espera esta versión de la aplicación."
+    detalle = almacenamiento.describir(e, caso_dir) or (str(e.args[0]) if e.args and isinstance(e.args[0], str) else str(e))
+    detalle = detalle.strip() or type(e).__name__
+    return detalle if detalle[-1] in ".!?" else f"{detalle}."
+
+
+@resumen_caso.tras_transicion
+def regenerar_fallo(caso_dir: str | Path) -> dict:
+    """Vuelve a armar el fallo, su vista previa y los documentos finales de un caso terminado con lo que el caso ya guardó.
+
+    No llama al proveedor de IA y no cambia la decisión: usa la decisión, los textos y las citas del historial del caso, y sus
+    archivos y configuración de ahora. Es una acción pedida por quien revisa y reemplaza lo generado antes. Si algo falla, devuelve
+    ``salidas/`` a como estaba y el caso sigue terminado, con el mismo fallo.
+    """
+    caso_dir = Path(caso_dir).resolve()
+    try:
+        if not (caso_dir / "hilo.sqlite").exists():
+            return _respuesta("sin_iniciar", caso_dir, ok=False, error="El caso no tiene un historial de redacción: no hay con qué regenerar el fallo.")
+        cfg = cfgmod.cargar(caso_dir)
+        with _grafo(caso_dir, cfg) as (g, hilo):
+            snap = g.get_state(hilo)
+            actual, _, _ = _clasificar(snap)
+            if actual != "terminado":
+                return _respuesta(
+                    actual, caso_dir, ok=False, error=f"Solo se puede regenerar el fallo de un caso terminado (estado: {actual})."
+                )
+            valores = dict(snap.values)
+            if not any((d or {}).get("accion") == "decidir" for d in valores.get("decisiones") or []):
+                return _respuesta(actual, caso_dir, ok=False, error="El caso no tiene una decisión registrada: no hay con qué regenerar el fallo.")
+            try:
+                ing = Ingesta.model_validate(valores["ingesta"])
+                con_acta = any(salidas.principal(caso_dir).glob("*ActaRepartoSegunda*"))
+                if con_acta and not expediente.hay_acta(caso_dir, ing):
+                    return _respuesta(
+                        actual,
+                        caso_dir,
+                        ok=False,
+                        error="El expediente anterior incluye el acta de reparto, pero ya no está entre los documentos del caso: "
+                        "regenerarlo la dejaría fuera. No se cambió nada.",
+                    )
+                eventos.emitir(
+                    "documentos",
+                    "sistema",
+                    "Se vuelve a generar el fallo con la decisión y los textos que ya tiene el caso; no se llama a la IA.",
+                )
+                with salidas.conservando(caso_dir):
+                    cambios = graph.nodo_ensamblar({**valores, "caso_dir": str(caso_dir)}, cfg)
+                    g.update_state(hilo, cambios, as_node="ensamblar")
+            except salidas.RestitucionFallida as e:
+                return _respuesta(
+                    actual,
+                    caso_dir,
+                    ok=False,
+                    error="No se pudo regenerar el fallo y tampoco devolver los archivos anteriores a su lugar. Avise a quien administra la "
+                    f"herramienta: la versión anterior quedó en la carpeta «{e.copia.name}» del caso.",
+                )
+            except Exception as e:
+                log.exception("No se pudo regenerar el fallo de %s", caso_dir.name)
+                return _respuesta(
+                    actual,
+                    caso_dir,
+                    ok=False,
+                    error=f"No se pudo regenerar el fallo: {_motivo_regeneracion(e, caso_dir)} Se conservaron el fallo y los documentos que ya tenía el caso.",
+                )
+            return _leer_estado(g, hilo, cfg, caso_dir)
     except Exception as e:
         return _fallo(caso_dir, e)
 

@@ -164,6 +164,10 @@ def _acta(caso_dir: Path, ing: Ingesta):
     return None
 
 
+def hay_acta(caso_dir: Path, ing: Ingesta) -> bool:
+    return _acta(Path(caso_dir), ing) is not None
+
+
 def _nombres_previos(origen: Path | None, md: Metadatos) -> list[str | None]:
     acta = f"ActaRepartoSegunda{origen.suffix.lower()}" if origen is not None else None
     return [acta, f"AutoAsumeSegunda{_corto(md)}.docx"]
