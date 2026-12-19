@@ -22,6 +22,6 @@ export function limiteCaso(resumen: CasoResumen | null, estado: EstadoAvance | n
   }
   if (resumen) return LIMITE[resumen.etapa];
   if (estado?.resumen?.decision?.accion === "decidir") return "decision";
-  if (estado?.estado === "corriendo" || (estado?.estado === "error" && estado.resumen)) return "proceso";
+  if (estado?.estado === "corriendo" || (estado?.estado === "error" && estado.resumen && Object.keys(estado.resumen).length > 0)) return "proceso";
   return "documentos";
 }

@@ -10,7 +10,8 @@ describe("avance real del caso", () => {
   it("distingue redacción previa, decisión y fallo aunque el resumen todavía no esté listo", () => {
     expect(limiteCaso(null, null)).toBe("documentos");
     expect(limiteCaso(null, { estado: "corriendo" })).toBe("proceso");
-    expect(limiteCaso(null, { estado: "error", resumen: {} })).toBe("proceso");
+    expect(limiteCaso(null, { estado: "error", resumen: {} })).toBe("documentos");
+    expect(limiteCaso(null, { estado: "error", resumen: { decision: null } })).toBe("proceso");
     expect(limiteCaso(null, { estado: "esperando_decision" })).toBe("decision");
     expect(limiteCaso(null, { estado: "error", resumen: { decision: { accion: "decidir" } } })).toBe("decision");
     expect(limiteCaso(null, { estado: "terminado" })).toBe("fallo");
