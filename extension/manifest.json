@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Judicabot: consultas públicas",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Hace para judicabot, desde este navegador, dos consultas públicas: la relatoría de la Corte y la vigencia de tarjetas de abogado.",
   "minimum_chrome_version": "120",
   "permissions": ["alarms", "storage"],

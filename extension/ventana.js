@@ -5,7 +5,11 @@ const TEXTOS = {
   conectando: (servidor) => `Conectando con ${servidor}…`,
   sin_contrasena: () => "Escriba la contraseña de judicabot para conectar.",
   rechazada: () => "El servidor rechazó la contraseña.",
+  ficha_vencida: () => "El servidor ya no acepta la ficha guardada. Vuelva a escribir la contraseña de judicabot.",
   bloqueada: () => "Demasiados intentos. Espere unos minutos.",
+  sin_permiso: () => "Falta permiso para leer la relatoría. En chrome://extensions → Detalles → Acceso al sitio, permita www.corteconstitucional.gov.co. Si el equipo no lo permite, consulte al administrador.",
+  host_no_permitido: (servidor) => `Judicabot no permite la dirección ${servidor}. Verifíquela o pida al administrador que la agregue a ALLOWED_HOSTS.`,
+  sin_conexion_inicial: (servidor) => `No se pudo conectar con ${servidor}. Revise la dirección y vuelva a escribir la contraseña.`,
   desconectada: (servidor) => `Sin conexión con ${servidor}; se reintenta sola.`,
 };
 
@@ -25,12 +29,15 @@ formulario.addEventListener("submit", async (evento) => {
   evento.preventDefault();
   boton.disabled = true;
   try {
-    await chrome.runtime.sendMessage({
+    const respuesta = await chrome.runtime.sendMessage({
       tipo: "configurar",
       servidor: new URL(campoServidor.value).origin,
       contrasena: campoContrasena.value,
     });
-    campoContrasena.value = "";
+    if (respuesta?.ok) campoContrasena.value = "";
+    else linea.textContent = "No se pudo guardar la configuración. Intente de nuevo.";
+  } catch {
+    linea.textContent = "No se pudo conectar. Revise la dirección de judicabot e intente de nuevo.";
   } finally {
     boton.disabled = false;
   }

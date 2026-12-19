@@ -36,6 +36,8 @@ def cliente(monkeypatch) -> TestClient:
     acceso._fallos.clear()
     extension._conexiones.clear()
     monkeypatch.setattr(extension, "_avisos", [])
+    monkeypatch.setattr(extension, "_ultima_desconexion_relatoria", None)
+    monkeypatch.setattr(extension, "ESPERA_RECONEXION_S", 0.25)
     return TestClient(server.app, base_url="http://127.0.0.1")
 
 
@@ -189,7 +191,24 @@ def test_codigo_http_de_error_es_rechazo(cliente):
 
 def test_error_de_la_extension_es_sin_respuesta(cliente):
     with _conectada(cliente) as ws:
-        assert _responder(ws, None, detalle="Failed to fetch") == Entrega("sin_respuesta", None, "Failed to fetch")
+        assert _responder(ws, None, detalle="Failed to fetch") == Entrega("sin_respuesta", None, extension.ERROR_RED)
+
+
+def test_extension_1_2_negocia_y_recibe_los_latidos(cliente):
+    with cliente.websocket_connect(SOCKET) as ws:
+        _hola(ws, contrasena=CLAVE, version="1.2.0")
+        assert ws.receive_json() == {"tipo": "listo", "ficha": acceso.ficha_extension(CLAVE), "latido": True}
+        ws.send_json({"tipo": "latido"})
+        assert ws.receive_json() == {"tipo": "latido"}
+
+
+@pytest.mark.parametrize(("detalle", "causa", "esperado"), [
+    ("signal timed out", None, extension.ERRORES_NAVEGADOR["tiempo"]),
+    ("", "permiso", extension.ERRORES_NAVEGADOR["permiso"]),
+    ("", "red", extension.ERROR_RED),
+])
+def test_diagnosticos_de_descarga_en_espanol(detalle, causa, esperado):
+    assert extension._entrega(None, b"", detalle, causa=causa) == Entrega("sin_respuesta", None, esperado)
 
 
 def test_sin_respuesta_a_tiempo_suelta_la_conexion(cliente):
@@ -261,6 +280,35 @@ def test_desconexion_de_la_mas_reciente_reintenta_en_otra(cliente):
         vieja.send_bytes(_entrega(pedido["id"], 200, b"pagina"))
         assert futuro.result(timeout=5) == Entrega("ok", b"pagina", "", 200)
         assert extension.conectada() is True
+
+
+@pytest.mark.parametrize("codigo", [403, None])
+def test_rechazo_o_fallo_de_red_reintenta_en_el_otro_navegador(cliente, codigo):
+    with _conectada(cliente) as vieja, _conectada(cliente) as nueva, ThreadPoolExecutor() as hilos:
+        futuro = hilos.submit(extension.pedir_pagina, URL)
+        pedido = nueva.receive_json()
+        nueva.send_bytes(_entrega(pedido["id"], codigo))
+        otro = vieja.receive_json()
+        assert otro["url"] == pedido["url"] == URL and otro["id"] != pedido["id"]
+        vieja.send_bytes(_entrega(otro["id"], 200, b"pagina"))
+        assert futuro.result(timeout=5) == Entrega("ok", b"pagina", "", 200)
+
+
+@pytest.mark.parametrize("pedido_pendiente", [True, False])
+def test_reconexion_breve_alcanza_a_recuperar_la_pagina(cliente, monkeypatch, pedido_pendiente):
+    monkeypatch.setattr(extension, "ESPERA_RECONEXION_S", 5)
+    with ThreadPoolExecutor() as hilos:
+        with _conectada(cliente) as primera:
+            if pedido_pendiente:
+                futuro = hilos.submit(extension.pedir_pagina, URL)
+                assert primera.receive_json()["url"] == URL
+        _esperar(lambda: not extension.conectada())
+        if not pedido_pendiente:
+            futuro = hilos.submit(extension.pedir_pagina, URL)
+        with _conectada(cliente) as segunda:
+            pedido = segunda.receive_json()
+            segunda.send_bytes(_entrega(pedido["id"], 200, b"reconectada"))
+            assert futuro.result(timeout=5) == Entrega("ok", b"reconectada", "", 200)
 
 
 def test_paginas_de_varios_megabytes_pasan(cliente):
@@ -370,8 +418,8 @@ def test_mensajes_exactos_de_vigencia_y_relatoria(cliente):
         (500, "", "text/html", Entrega("rechazo", None, "HTTP 500", 500, "text/html")),
         (429, "", None, Entrega("rechazo", None, "HTTP 429", 429)),
         (403, "", "text/html", Entrega("rechazo", None, "HTTP 403", 403, "text/html")),
-        (None, "signal timed out", None, Entrega("sin_respuesta", None, "signal timed out")),
-        (None, "", None, Entrega("sin_respuesta", None, "la extensión no pudo descargar la página")),
+        (None, "signal timed out", None, Entrega("sin_respuesta", None, extension.ERRORES_NAVEGADOR["tiempo"])),
+        (None, "", None, Entrega("sin_respuesta", None, extension.ERROR_RED)),
     ],
 )
 def test_la_entrega_de_vigencia_trae_codigo_y_tipo(cliente, codigo, detalle, tipo, esperada):
