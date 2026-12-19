@@ -494,6 +494,10 @@ def _impugnacion_escrito(v: _Vista) -> re.Match | None:
 _RADICADO = re.compile(r"(?<!\d)(?:\d[ \-]?){20,22}\d(?!\d)")
 _PIEZA_DE_RESPUESTA = r"contestaci|descargos|informe"
 _OTRA_PIEZA = rf"{_PIEZA_DE_RESPUESTA}|impugnaci|apelaci"
+_PREFIJO_DE_RESPUESTA = (
+    r"(?:(?:rad(?:icado)?\b[. \t:]*)?(?:\d{4}[ \t-]+\d{5}(?:-\d{2})?|\d{23})[. \t:–—-]+)?"
+    r"(?:(?:escrito|memorial)\s+de\s+)?"
+)
 
 
 def _titulo_de_otra_pieza(v: _Vista) -> re.Match | None:
@@ -504,7 +508,7 @@ def _titulo_de_otra_pieza(v: _Vista) -> re.Match | None:
     respuesta» o «no tramitar la impugnación de mi dictamen»."""
     for patron in (
         _REFERENCIA + _PALABRAS_DE_TITULO + rf"(?:{_OTRA_PIEZA})",
-        _REFERENCIA + r"respuesta\b",
+        _REFERENCIA + _PREFIJO_DE_RESPUESTA + r"respuesta\b",
         rf"(?m)^[ \t]*(?:(?:{_OTRA_PIEZA})\w*|respuesta(?=[ \t]*(?:[:.]?[ \t]*$|a[ \t]+(?:los[ \t]+hechos|la[ \t]+(?:accion|tutela))\b)))",
         rf"(?<!no )\b(?:rindo|presento|doy|damos|me\s+permito\s+(?:dar|rendir|presentar))\s+(?:\w+\s+){{0,3}}?(?:{_PIEZA_DE_RESPUESTA}|respuesta\b)",
     ):

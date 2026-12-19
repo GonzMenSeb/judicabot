@@ -497,6 +497,7 @@ def test_escrito_de_tutela_aunque_hable_de_respuesta_informe_o_impugnacion(motiv
     [
         "Referencia: ACCIÓN DE TUTELA - DERECHO DE PETICIÓN - FALTA DE RESPUESTA",
         "Asunto: Acción de tutela - Falta de respuesta",
+        "Referencia: Radicado 2027-00001. Acción de tutela - Sin respuesta a la petición",
     ],
 )
 def test_tutela_por_falta_de_respuesta_no_es_contestacion(titulo):
@@ -527,6 +528,9 @@ def test_el_escrito_de_tutela_no_arrastra_a_la_contestacion_ni_a_la_impugnacion(
         "Ref: Acción de tutela 2027-00001\nMe permito dar respuesta a la acción de tutela de la referencia.",
         "Ref: Acción de tutela 2027-00001\nPor medio del presente doy respuesta a la acción de tutela.",
         "Ref: Respuesta a la acción de tutela 2027-00001",
+        "Referencia: Escrito de respuesta a la acción de tutela",
+        "Referencia: Radicado 2027-00001. Respuesta a la acción de tutela",
+        "Asunto: Rad. 2027-00001-01 – Memorial de respuesta a la acción de tutela",
     ],
 )
 def test_respuesta_explicita_con_hechos_y_pretensiones_no_es_tutela(presentacion):
