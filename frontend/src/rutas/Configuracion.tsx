@@ -46,8 +46,8 @@ export function Configuracion() {
       encabezado={SECCIONES_CONFIGURACION.find((s) => s.id === seccion)?.titulo ?? ""}
       onCerrar={cerrar}
       retorno={`#${ID_CONFIGURACION}`}
+      aviso={sesionVencida.value && seccion !== null && <AvisoSesion />}
     >
-      {sesionVencida.value && seccion !== null && <AvisoSesion />}
       {seccion && seccionFallida.value === seccion ? (
         <p role="alert">
           No se pudo cargar la sección. <button onClick={() => location.reload()}>Recargar</button>

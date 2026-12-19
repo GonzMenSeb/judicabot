@@ -19,12 +19,13 @@ export interface PropsPanel {
   onCerrar: () => void;
   retorno?: string;
   class?: string;
+  aviso?: ComponentChildren;
   children?: ComponentChildren;
 }
 
 const enMinuscula = (texto: string) => texto.charAt(0).toLowerCase() + texto.slice(1);
 
-export function Panel({ abierto, titulo, items, encabezado, onCerrar, retorno, class: clase, children }: PropsPanel) {
+export function Panel({ abierto, titulo, items, encabezado, onCerrar, retorno, class: clase, aviso, children }: PropsPanel) {
   const ref = useRef<HTMLDialogElement>(null);
   const contenido = useRef<HTMLDivElement>(null);
   const desdeFondo = useRef(false);
@@ -54,7 +55,7 @@ export function Panel({ abierto, titulo, items, encabezado, onCerrar, retorno, c
       }}
     >
       {abierto && (
-        <div class="panel-caja">
+        <div class={cx("panel-caja", aviso && "panel-con-aviso")}>
           <p class="panel-titulo" id={idTitulo}>
             {titulo}
           </p>
@@ -75,6 +76,7 @@ export function Panel({ abierto, titulo, items, encabezado, onCerrar, retorno, c
               <path d="M6 6l12 12M18 6L6 18" />
             </svg>
           </button>
+          {aviso && <div class="panel-aviso">{aviso}</div>}
           <div class="panel-contenido" ref={contenido}>
             {children}
           </div>

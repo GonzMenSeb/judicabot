@@ -105,6 +105,7 @@ test("con la sesión vencida la interfaz lo dice, conserva la pantalla y se recu
   await expect(page.getByText("No autenticado")).toHaveCount(0);
   const volver = panel.getByRole("link", { name: "Entrar de nuevo" });
   await expect(volver).toHaveAttribute("target", "_blank");
+  await expect(volver).toBeInViewport({ ratio: 1 });
   await capturar(page, "22-sesion-vencida");
 
   const [otra] = await Promise.all([context.waitForEvent("page"), volver.click()]);
