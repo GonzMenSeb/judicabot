@@ -6,6 +6,7 @@ import unicodedata
 from bisect import bisect_right
 from collections import Counter
 from dataclasses import dataclass, field
+from functools import cached_property
 
 from .models import Doc, Rol
 
@@ -15,9 +16,10 @@ def plano(s: str) -> str:
     return "".join(c for c in s if not unicodedata.combining(c)).lower()
 
 
-def _plegar(s: str) -> str:
+def _plegar(s: str, saltos: bool = False) -> str:
     return "".join(
-        " " if c.isspace() else unicodedata.normalize("NFD", c)[0].lower() for c in s
+        c if saltos and c == "\n" else " " if c.isspace() else unicodedata.normalize("NFD", c)[0].lower()
+        for c in s
     )
 
 
@@ -48,6 +50,7 @@ class _Vista:
     nombre: str
     original: str
     f: str
+    g: str
     npag: int
     limites: list[int] = field(default_factory=list)
 
@@ -59,9 +62,18 @@ class _Vista:
         )
 
     def cita(self, m: re.Match) -> str:
-        a = max(0, m.start() - 20)
-        trozo = " ".join(self.original[a : m.end() + 60].split())
-        return trozo[:MAX_EVIDENCIA]
+        return self.cita_rango(max(0, m.start() - 20), m.end() + 60)
+
+    def cita_rango(self, a: int, b: int) -> str:
+        return " ".join(self.original[a:b].split())[:MAX_EVIDENCIA]
+
+    @cached_property
+    def correo(self) -> _Correo | None:
+        return _correo(self)
+
+    @cached_property
+    def autoria(self) -> str | None:
+        return _autoria(self)
 
 
 def _vista(doc: Doc) -> _Vista:
@@ -74,77 +86,220 @@ def _vista(doc: Doc) -> _Vista:
         pos += len(t) + 1
         limites.append(pos)
     original = "\n".join(trozos)
-    return _Vista(doc.nombre, original, _plegar(original), len(doc.paginas), limites)
+    return _Vista(
+        doc.nombre, original, _plegar(original), _plegar(original, saltos=True), len(doc.paginas), limites
+    )
+
+
+# Las señales de abajo las comparten varias reglas. `f` es el texto sin tildes ni mayúsculas y con los saltos de línea
+# convertidos en espacios; `g` es lo mismo conservando los saltos, para las reglas que miran el comienzo de un renglón;
+# ambos tienen un carácter por cada carácter de `original`, así que un índice vale para los tres.
+_DOMINIO_JUZGADO = "cendoj.ramajudicial.gov.co"
+_IMPUG = re.compile(r"impugn|apelaci")
+# El asunto de un correo que habla de la impugnación de otro (o del trámite del juzgado) no es el escrito que la interpone.
+_OTRO_TRAMITE = re.compile(
+    r"pronunci|oposici|opong|alegat|traslado|descorr|respuesta|contest|descargos|notific|concesi|concede"
+)
+
+# Quien interpone o sustenta una impugnación lo dice en primera persona («impugno», «presento impugnación», «me permito
+# impugnar»); el que solo la menciona («la impugnación presentada por…») no. Se busca sobre el texto con tildes porque
+# «presento» (yo) y «presentó» (él) solo se distinguen por ella.
+_PROVIDENCIA = r"[^.]{0,60}?\b(?:fallo|sentencia|decisi[oó]n|providencia)\b"
+_ACTO_IMPUGNA = re.compile(
+    r"\b(?:interpongo|interponemos|presento|presentamos|formulo|formulamos|sustento|sustentamos)\b[^.\n]{0,60}?\b(?:impugnaci|apelaci|recurso)"
+    rf"|\b(?:impugno|impugnamos|apelo|apelamos)\b{_PROVIDENCIA}"
+    rf"|\b(?:me\s+permito|vengo\s+a|acudo\s+a|procedo\s+a)\s+(?:\w+\s+){{0,2}}?(?:impugnar|apelar)\b{_PROVIDENCIA}"
+    r"|\b(?:me\s+permito|vengo\s+a|acudo\s+a|procedo\s+a)\s+(?:\w+\s+){0,2}?(?:interponer|sustentar)\b[^.\n]{0,40}?\b(?:impugnaci|apelaci|recurso)",
+    re.I,
+)
+
+
+def _acto_impugna(v: _Vista, ini: int = 0, fin: int = ENCABEZADO) -> re.Match | None:
+    """El verbo en primera persona que impugna, en la presentación del escrito: no cuenta el que viene tras «Hechos» o
+    «Antecedentes», donde una tutela cuenta que la persona impugnó otra decisión (la de una junta, la de una entidad)."""
+    if hechos := re.compile(r"\b(?:hechos|antecedentes)\b").search(v.f, ini, fin):
+        fin = hechos.start()
+    return _ACTO_IMPUGNA.search(v.original, ini, fin)
+
+
+@dataclass
+class _Correo:
+    remitente: str
+    direccion: str
+    asunto: str
+    cuerpo_ini: int
+    cita: str
+    remitente_original: str
+    asunto_ini: int = 0
 
 
 _ENCABEZADO_CORREO = re.compile(
     r"desde\s+(.{1,200}?)\s*<([^>\s]+(?:@|[o0©]\s)[^>\s]*\.[^>\s]+)>\s*fecha\b"
 )
-_DOMINIO_JUZGADO = "cendoj.ramajudicial.gov.co"
+_ETIQUETA_CORREO = re.compile(
+    r"^[ \t]*(de|from|para|to|cc|asunto|subject|enviado(?:[ \t]+el)?|sent|fecha|date|datos[ \t]+adjuntos)[ \t]*:[ \t]*([^\n]*)",
+    re.M,
+)
+_GRUPO_ETIQUETA = {
+    "de": "de", "from": "de", "para": "para", "to": "para", "asunto": "asunto", "subject": "asunto",
+    "enviado": "fecha", "enviado el": "fecha", "sent": "fecha", "fecha": "fecha", "date": "fecha",
+}
 _CITADO = re.compile(r"\b(?:de|from):\s*(.{1,120}?)<([^>\s]+@[^>\s]+)>")
-_IMPUG = re.compile(r"impugn|apelaci")
+
+
+def _correo(v: _Vista) -> _Correo | None:
+    """Encabezado de un correo impreso, en cualquiera de sus formatos.
+
+    «Desde <nombre> <dirección> Fecha …» (Outlook en la web, con el asunto antes) y las líneas «De: / Enviado el: / Para:
+    / Asunto:» de Outlook de escritorio, o «Asunto: / De: / Fecha: / Para:» de Thunderbird, con al menos tres de ellas y una
+    dirección: una nota interna con «De: / Para: / Asunto:» no tiene dirección y no es un correo."""
+    if m := _ENCABEZADO_CORREO.search(v.f, 0, 1500):
+        return _Correo(
+            m.group(1), m.group(2), v.f[: m.start()], m.end(), v.cita(m), v.original[m.start(1) : m.end(1)].strip()
+        )
+    etiquetas: dict[str, re.Match] = {}
+    ultima: re.Match | None = None
+    for m in _ETIQUETA_CORREO.finditer(v.g, 0, 1500):
+        if ultima is None:
+            if m.start() > 400:
+                return None
+        elif m.start() - ultima.end() > 160:
+            break
+        ultima = m
+        if grupo := _GRUPO_ETIQUETA.get(" ".join(m.group(1).split())):
+            etiquetas.setdefault(grupo, m)
+    if ultima is None or "de" not in etiquetas or len(etiquetas) < 3:
+        return None
+    de = etiquetas["de"].group(2)
+    if "@" not in de and "@" not in (etiquetas["para"].group(2) if "para" in etiquetas else ""):
+        return None
+    direccion = re.search(r"<([^>\s]+)>", de) or re.search(r"(\S+@\S+)", de)
+    quien = etiquetas["de"]
+    remitente = de.split("<")[0].strip()
+    asunto = etiquetas["asunto"].group(2) if "asunto" in etiquetas else ""
+    inicio_cita = (etiquetas.get("asunto") or quien).start()
+    return _Correo(
+        remitente,
+        direccion.group(1) if direccion else "",
+        asunto,
+        ultima.end(),
+        v.cita_rango(inicio_cita, ultima.end() + 40),
+        v.original[quien.start(2) : quien.end(2)].split("<")[0].strip(),
+        etiquetas["asunto"].start(2) if "asunto" in etiquetas else 0,
+    )
 
 
 def _es_juzgado(remitente: str, direccion: str) -> bool:
     return _DOMINIO_JUZGADO in direccion or remitente.strip().startswith("juzgado")
 
 
-def _clasificar_correo(v: _Vista, m: re.Match) -> tuple[Rol, str]:
-    asunto = v.f[: m.start()]
-    cuerpo_ini = m.end()
-    resto = v.f[cuerpo_ini : cuerpo_ini + 2500]
-    de_juzgado = _es_juzgado(m.group(1), m.group(2))
-    cita_encabezado = v.cita(m)
-    if de_juzgado:
+def _interpone(v: _Vista, asunto: str, asunto_ini: int, ini: int, fin: int) -> str | None:
+    """Evidencia de que quien escribe interpone o sustenta una impugnación; None si solo la menciona.
+
+    Vale un verbo en primera persona en el comienzo del cuerpo (`ini`:`fin`) o un asunto que trata de la impugnación
+    sin ser de otro trámite («Pronunciamiento sobre la impugnación», «Oposición a la impugnación», «RE: Notifica
+    concesión de impugnación» son de quien responde o recibe la impugnación de otro)."""
+    if (m := _acto_impugna(v, ini, fin)) and not re.search(r"contest|respuesta|descargos", asunto):
+        return v.cita_rango(m.start(), m.end() + 40)
+    if (m := _IMPUG.search(asunto)) and not _OTRO_TRAMITE.search(asunto):
+        return v.cita_rango(max(0, asunto_ini + m.start() - 20), asunto_ini + m.end() + 60)
+    if m := re.search(r"\b(?:adjunto|anexo|allego|allegamos|remito)\b[^.]{0,60}?(?:impugnaci|apelaci)", v.f[ini:fin]):
+        return v.cita_rango(ini + m.start(), ini + m.end() + 40)
+    return None
+
+
+def _clasificar_correo(v: _Vista, c: _Correo) -> tuple[Rol, str]:
+    asunto = c.asunto
+    cuerpo_ini = c.cuerpo_ini
+    if _es_juzgado(c.remitente, c.direccion):
         for q in _CITADO.finditer(v.f, cuerpo_ini, cuerpo_ini + 4000):
             if _DOMINIO_JUZGADO in q.group(2):
                 continue
             tras = _IMPUG.search(v.f, q.end(), q.end() + 1500)
-            if tras:
+            if tras and not _OTRO_TRAMITE.search(v.f, q.end(), tras.start()):
                 return "impugnacion", v.cita(tras)
         if re.search(r"notific|concede|comunic|traslado", asunto):
-            return "notificacion", cita_encabezado
+            return "notificacion", c.cita
         if _IMPUG.search(asunto) and re.search(
             r"ampliaci|argumentos|escrito|memorial|sustentaci", asunto
         ):
-            return "impugnacion", cita_encabezado
+            return "impugnacion", c.cita
         if re.search(
             r"\bauto\b|fallo|sentencia|admi[st]|avoca|vincula|requerimiento|oficio|requiere",
             asunto,
         ):
-            return "notificacion", cita_encabezado
-        return "correo", cita_encabezado
-    if _IMPUG.search(asunto) and not re.search(r"contest|respuesta", asunto):
-        return "impugnacion", cita_encabezado
-    sustento = re.search(
-        r"(?:interpongo|presento|formulo|sustento|impugno)\b.{0,60}(?:impugnaci|apelaci|recurso)|(?:impugnaci\w+|apelaci\w+)\s+(?:de|del|contra|al|a)\s+(?:el\s+|la\s+)?(?:fallo|sentencia)",
-        resto[:900],
-    )
-    if sustento and not re.search(r"contest|respuesta|descargos", asunto):
-        return "impugnacion", " ".join(
-            v.original[
-                cuerpo_ini + sustento.start() : cuerpo_ini + sustento.end() + 40
-            ].split()
-        )[:MAX_EVIDENCIA]
+            return "notificacion", c.cita
+        return "correo", c.cita
+    if evidencia := _interpone(v, asunto, c.asunto_ini, cuerpo_ini, cuerpo_ini + 900):
+        return "impugnacion", evidencia
     if re.search(r"contest|respuesta|descargos|informe", asunto):
-        return "contestacion", cita_encabezado
-    return "correo", cita_encabezado
+        return "contestacion", c.cita
+    return "correo", c.cita
 
 
+# ¿Quién escribió el documento? `juzgado` (auto, sentencia, constancia) o `parte` (un escrito dirigido al juez);
+# None si no hay rasgos de ninguno. Lo deciden, por orden: «E.S.D.» (solo lo escribe quien se dirige al juzgado); una nota
+# secretarial al comienzo («Informe secretarial», «Secretaría», «Al Despacho… le informo»), cuyo «Señora Juez» es el del
+# secretario; el membrete del juzgado junto con «Notifíquese/Cúmplase»; un saludo al juez o un verbo en primera persona
+# que impugna; y, al final, el membrete o el cierre por separado.
+_ESD = re.compile(r"\be\.?\s?s\.?\s?[dh]\b")
 _SALUDO = re.compile(
-    r"\b(?:senor(?:es|a|as)?|honorable|doctor(?:a)?|respetado(?:s)?)\b[^.\n]{0,60}\b(?:juez|jueza|juzgado|magistrad\w+)\b|\be\.?\s?s\.?\s?(?:d|h)\b"
+    r"(?:\b(?:senor(?:es|a|as)?|honorables?|doctor(?:a|es|as)?|respetad[oa]s?)\b|\bdra?\.)[^.\n]{0,60}?\b(?:juez|jueza|juzgado|magistrad\w+)\b|\bsu\s+senoria\b"
 )
-
-
-_INICIO_JUZGADO = re.compile(
-    r"\s*(?:constancia|rad\.\s*no|juzgado|auto\s+n|rama\s+judicial)"
+_AL_JUZGADO = re.compile(r"(?m)^[ \t]*(?:al|a\s+la|a\s+su)\s+(?:senor(?:a)?\s+)?(?:juez|jueza|juzgado)\b")
+_ANTES_DE_SALUDO = frozenset(
+    "la el los las del al de a por ante contra que y e o u con para un una".split()
 )
+_NOTA_SECRETARIAL = re.compile(
+    r"\s*(?:constancia|informe\s+(?:de\s+)?secretari|nota\s+(?:de\s+)?secretari|secretaria\b"
+    r"|a(?:l)?\s+despacho\b(?=.{0,200}?\b(?:informo|informando|informar|doy\s+cuenta|paso)\b))"
+)
+_MEMBRETE_AL_INICIO = re.compile(r"\s*(?:rad\.\s*no|juzgado|auto\s+n|rama\s+judicial)")
+_CIERRE_JUEZ = re.compile(r"\b(?:notifiquese|comuniquese|cumplase)\b")
 
 
-def _externo(v: _Vista) -> re.Match | None:
-    if _INICIO_JUZGADO.match(v.f):
-        return None
-    return _SALUDO.search(v.f, 0, ENCABEZADO)
+def _saludo_parte(v: _Vista) -> re.Match | None:
+    """Saludo a un juez de quien le escribe: «Señor Juez», «Doctora … Jueza», «Dr.», «Su Señoría», «Al Juzgado…».
+
+    Cuenta el que empieza en mayúscula y no sigue a un artículo ni a una etiqueta: «la señora X contra el Juzgado Quince» (un
+    párrafo de la sentencia) y «Accionada: señor Juez…» no saludan a nadie."""
+    for m in _SALUDO.finditer(v.f, 0, ENCABEZADO):
+        i = m.start()
+        if i == 0:
+            return m
+        if not v.original[i].isupper():
+            continue
+        antes = v.f[:i].rstrip()
+        palabra = re.search(r"(\w+)$", antes)
+        if antes.endswith(":") or (palabra and palabra.group(1) in _ANTES_DE_SALUDO):
+            continue
+        return m
+    return _AL_JUZGADO.search(v.g, 0, ENCABEZADO)
+
+
+def _membrete(v: _Vista) -> bool:
+    """Membrete del juzgado: el documento abre con «Juzgado…» o «Rama Judicial», o hay un renglón en mayúsculas que empieza por «JUZGADO»."""
+    if _MEMBRETE_AL_INICIO.match(v.f) or re.compile(r"rama\s+judicial").search(v.f, 0, 150):
+        return True
+    for m in re.compile(r"(?m)^[ \t]*juzgado\b[^\n]*").finditer(v.g, 0, ENCABEZADO):
+        letras = [c for c in v.original[m.start() : m.end()] if c.isalpha()]
+        if letras and sum(c.isupper() for c in letras) >= 0.8 * len(letras):
+            return True
+    return False
+
+
+def _autoria(v: _Vista) -> str | None:
+    if _ESD.search(v.f, 0, ENCABEZADO):
+        return "parte"
+    if _NOTA_SECRETARIAL.match(v.f):
+        return "juzgado"
+    membrete = _membrete(v)
+    cierre = _CIERRE_JUEZ.search(v.f) is not None
+    if membrete and cierre:
+        return "juzgado"
+    if _saludo_parte(v) or _acto_impugna(v):
+        return "parte"
+    return "juzgado" if membrete or cierre else None
 
 
 def _acta(v: _Vista) -> tuple[Rol, str] | None:
@@ -158,17 +313,60 @@ def _acta(v: _Vista) -> tuple[Rol, str] | None:
     return ("acta_reparto_2a" if prueba else "acta_reparto_1a"), v.cita(prueba or m)
 
 
-def _sentencia(v: _Vista) -> re.Match | None:
-    if len(v.original) < MIN_CHARS_FALLO or _externo(v) or not v.buscar(r"tutela"):
-        return None
-    grupos = (
-        r"antecedentes|identidad\s+de\s+las\s+partes|\bhechos\b|pretensiones",
-        r"consideraciones|problema\s+juridico|competencia|marco\s+normativo",
-        r"\bresuelve\b|\bfalla\b|\bdecision\b|\bconceder\b|\btutelar\b|\bniega\b|improcedente",
+# Una sentencia se reconoce por sus tres partes: antecedentes, consideraciones y resuelve. Con la extensión de un fallo
+# corriente (`MIN_CHARS_FALLO`) basta que esas palabras estén en el texto; uno más corto solo se acepta si esas partes
+# son títulos de sección (renglones propios) y trae el cierre de un fallo de tutela (la revisión de la
+# Corte o la impugnación), porque un auto breve también nombra los hechos, la competencia y la decisión.
+_GRUPOS_FALLO = (
+    r"antecedentes|identidad\s+de\s+las\s+partes|\bhechos\b|pretensiones",
+    r"consideraciones|problema\s+juridico|competencia|marco\s+normativo",
+    r"\bresuelve\b|\bfalla\b|\bdecision\b|\bconceder\b|\btutelar\b|\bniega\b|improcedente",
+)
+_TITULOS_FALLO = (
+    r"antecedentes|hechos|identidad\s+de\s+las\s+partes|pretensiones|sintesis|resumen",
+    r"consideraciones|problema\s+juridico|competencia|marco\s+normativo|fundamentos",
+    r"resuelve|falla|decision|en\s+merito\s+de\s+lo\s+expuesto",
+)
+_NUMERAL_TITULO = r"(?m)^[ \t]*(?:(?:[ivx]+|\d{1,2}|[a-z])[.)\-][ \t]*)?"
+_VERBO_DE_AUTO = re.compile(
+    r"\bse\s+(?:admite|avoca|inadmite)\b|\b(?:admitase|avocase|inadmitase)\b|\bse\s+concede\s+(?:la\s+)?(?:impugnaci|apelaci)"
+)
+_CIERRE_FALLO = re.compile(
+    r"eventual\s+revision|corte\s+constitucional[^.]{0,60}\brevision"
+    r"|contra\s+(?:esta|la\s+presente)\s+(?:sentencia|decision|providencia)\s+procede\s+(?:el\s+recurso\s+de\s+)?(?:la\s+)?impugnaci"
+)
+
+
+def _titulos_de_sentencia(v: _Vista) -> bool:
+    return all(
+        re.compile(_NUMERAL_TITULO + rf"(?:{grupo})\b" + (r"[^\n]*" if i == 2 else r"[^\n]{0,60}$")).search(v.g)
+        for i, grupo in enumerate(_TITULOS_FALLO)
     )
-    if not (v.buscar(grupos[0]) and v.buscar(grupos[1])):
-        return None
-    return v.buscar(grupos[2])
+
+
+def _fallo(v: _Vista) -> tuple[re.Match | None, str | None]:
+    """(la sentencia que se reconoce, o por qué un documento que se le parece no se acepta)."""
+    if not v.buscar(r"tutela") or not (v.buscar(_GRUPOS_FALLO[0]) and v.buscar(_GRUPOS_FALLO[1])):
+        return None, None
+    final = v.buscar(_GRUPOS_FALLO[2])
+    if final is None:
+        return None, None
+    if v.autoria == "parte":
+        return None, "empieza como un escrito dirigido al juez («Señor Juez…», «E.S.D.»), no como una providencia"
+    largo = len(v.original)
+    if largo < MIN_CHARS_FALLO:
+        if _VERBO_DE_AUTO.search(v.f):
+            return None, f"es corto ({miles(largo)} caracteres) y ordena como un auto («se admite», «se avoca» o «se concede la impugnación»)"
+        if not (_titulos_de_sentencia(v) and _CIERRE_FALLO.search(v.f)):
+            return None, (
+                f"es corto ({miles(largo)} caracteres) y no trae como títulos Antecedentes, Consideraciones y Resuelve ni el cierre "
+                "de un fallo de tutela (la revisión de la Corte Constitucional o la impugnación)"
+            )
+    return final, None
+
+
+def _sentencia(v: _Vista) -> re.Match | None:
+    return _fallo(v)[0]
 
 
 def _paginas_auto(v: _Vista) -> int:
@@ -179,7 +377,7 @@ def _paginas_auto(v: _Vista) -> int:
 
 
 def _concede(v: _Vista) -> re.Match | None:
-    if _paginas_auto(v) > MAX_PAGINAS_AUTO or _externo(v):
+    if _paginas_auto(v) > MAX_PAGINAS_AUTO or v.autoria == "parte":
         return None
     return v.buscar(
         r"conced\w+[\s,]+(?:[\w,]+\s+){0,6}?(?:impugnaci|apelaci|recurso)|(?:impugnaci|apelaci)\w*.{0,400}?\bse\s+concede\b",
@@ -190,7 +388,7 @@ def _concede(v: _Vista) -> re.Match | None:
 def _auto_inicial(v: _Vista) -> tuple[Rol, str] | None:
     if (
         _paginas_auto(v) > MAX_PAGINAS_AUTO
-        or _externo(v)
+        or v.autoria == "parte"
         or not v.buscar(r"juzgado|despacho")
     ):
         return None
@@ -210,41 +408,121 @@ def _auto_inicial(v: _Vista) -> tuple[Rol, str] | None:
     return None
 
 
+# El escrito que impugna se reconoce por su título (primer renglón, «Referencia/Asunto: Impugnación…» o un renglón que es
+# solo «Recurso de apelación…») o por un verbo en primera persona. «Referencia: Acción de tutela … por no tramitar la
+# impugnación de mi dictamen» menciona la impugnación de otro trámite: el sustantivo, lejos del rótulo, no la titula.
+_PALABRAS_DE_TITULO = r"(?:(?!contra\b|por\b|para\b)[\w()/.]+[^\w\n]{1,4}){0,12}?"
+_REFERENCIA = r"\b(?:ref(?:erencia)?\b\.?|asunto\b)\W{1,4}"
+_RENGLON_DE_IMPUGNACION = re.compile(
+    r"(?m)^[ \t]*((?:(?:escrito|memorial|recurso|sustentacion)\s+(?:de\s+)?(?:la\s+)?)*)(?:impugnaci|apelaci)\w*[^\n]{0,60}$"
+)
+
+
+def _renglon_de_impugnacion(v: _Vista) -> re.Match | None:
+    for m in _RENGLON_DE_IMPUGNACION.finditer(v.g, 0, ENCABEZADO):
+        letras = [c for c in v.original[m.start() : m.end()] if c.isalpha()]
+        if m.group(1) or (letras and sum(c.isupper() for c in letras) >= 0.7 * len(letras)):
+            return m
+    return None
+
+
 def _impugnacion_escrito(v: _Vista) -> re.Match | None:
-    if not _externo(v):
+    if v.autoria == "juzgado":
         return None
-    return v.buscar(
-        r"^\W*(?:accion\s+de\s+tutela\s+)?(?:escrito\s+de\s+|memorial\s+de\s+)?(?:impugnaci|apelaci)"
-        r"|(?:ref\w*|asunto)\W.{0,250}?(?:impugnaci|apelaci)"
-        r"|(?:impugnaci|apelaci)\w*\s+(?:\w+\s+){0,2}(?:fallo|sentencia)"
-        r"|interpongo\s+(?:recurso\s+de\s+)?(?:impugnaci|apelaci)",
-        ENCABEZADO,
-    )
+    for patron in (
+        r"^\W*(?:accion\s+de\s+tutela\s+)?(?:escrito\s+de\s+|memorial\s+de\s+)?(?:impugnaci|apelaci)",
+        _REFERENCIA + _PALABRAS_DE_TITULO + r"(?:impugnaci|apelaci)",
+    ):
+        m = re.compile(patron).search(v.g, 0, ENCABEZADO)
+        if m and not _OTRO_TRAMITE.search(m.group()):
+            return m
+    if (m := _renglon_de_impugnacion(v)) or (m := _acto_impugna(v)):
+        return m
+    if v.autoria != "parte":
+        return None
+    m = v.buscar(r"(?:impugnaci|apelaci)\w*\s+(?:\w+\s+){0,2}(?:fallo|sentencia)", ENCABEZADO)
+    return m if m and not _OTRO_TRAMITE.search(v.f[max(0, m.start() - 80) : m.start()]) else None
 
 
 _RADICADO = re.compile(r"(?<!\d)(?:\d[ \-]?){20,22}\d(?!\d)")
+_OTRA_PIEZA = r"contestaci|descargos|informe|impugnaci|apelaci"
+
+
+def _titulo_de_otra_pieza(v: _Vista) -> re.Match | None:
+    """El encabezado dice que el escrito es una contestación, un informe, unos descargos o una impugnación.
+
+    Cuenta el título (primeras palabras de «Referencia/Asunto», un renglón que empieza así) o el verbo en primera persona
+    («rindo informe», «me permito dar contestación»); no la palabra suelta en un párrafo, como en una tutela por «no dar
+    respuesta» o «no tramitar la impugnación de mi dictamen»."""
+    for patron in (
+        _REFERENCIA + _PALABRAS_DE_TITULO + rf"(?:{_OTRA_PIEZA})",
+        rf"(?m)^[ \t]*(?:{_OTRA_PIEZA})\w*",
+        rf"\b(?:rindo|presento|doy|damos|me\s+permito\s+(?:dar|rendir|presentar))\s+(?:\w+\s+){{0,3}}?(?:contestaci|descargos|informe)",
+    ):
+        if m := re.compile(patron).search(v.g, 0, 700):
+            return m
+    return None
 
 
 def _escrito_tutela(v: _Vista) -> re.Match | None:
-    if re.search(
-        r"contestaci|contesta\b|descargos|informe|da\s+respuesta|dar\s+respuesta|impugn",
-        v.f[:700],
-    ) or _RADICADO.search(v.original[:ENCABEZADO]):
-        return None
+    return _escrito(v)[0]
+
+
+def _escrito(v: _Vista) -> tuple[re.Match | None, str | None]:
     titulo = v.buscar(
         r"accion\s+de\s+tutela|accion\s+constitucional\s+de\s+tutela|amparo\s+constitucional",
         ENCABEZADO,
     )
     if not titulo:
-        return None
-    if v.buscar(r"\(?\s*reparto\s*\)?", ENCABEZADO) or (
-        v.buscar(r"\bhechos\b", 8000)
-        and v.buscar(
-            r"pretension|solicito|pido\s+(?:al|a\s+su)|petitum|juramento", 12000
+        return None, None
+    if not (
+        v.buscar(r"\(?\s*reparto\s*\)?", ENCABEZADO)
+        or (
+            v.buscar(r"\bhechos\b", 8000)
+            and v.buscar(r"pretension|solicito|pido\s+(?:al|a\s+su)|petitum|juramento", 12000)
         )
     ):
-        return titulo
+        return None, None
+    if otra := _titulo_de_otra_pieza(v):
+        return None, f"su encabezado es el de otra pieza («{v.cita_rango(otra.start(), otra.end() + 20)}»)"
+    if radicado := _RADICADO.search(v.original[:ENCABEZADO]):
+        return None, f"ya trae un radicado ({' '.join(radicado.group().split())}), que un escrito de tutela todavía no tiene"
+    return titulo, None
+
+
+def _motivo_impugnacion(v: _Vista) -> str | None:
+    if not _IMPUG.search(v.f, 0, ENCABEZADO):
+        return None
+    if v.autoria == "juzgado":
+        return "parece una providencia del juzgado (membrete o «Notifíquese y cúmplase»), no un escrito de una parte"
+    return "menciona la impugnación pero no la interpone: no trae un verbo como «impugno» ni un título de impugnación"
+
+
+def candidato(doc: Doc, rol: Rol) -> str | None:
+    """Por qué un documento se parece a la pieza `rol` pero las reglas no lo aceptaron como tal (None si no se le parece)."""
+    v = _vista(doc)
+    if not v.original.strip():
+        return None
+    if rol == "fallo_a_quo":
+        return _fallo(v)[1]
+    if rol == "escrito_tutela":
+        return _escrito(v)[1]
+    if rol == "impugnacion":
+        return _motivo_impugnacion(v)
     return None
+
+
+def miles(n: int) -> str:
+    return f"{n:,}".replace(",", ".")
+
+
+def largo_visible(doc: Doc) -> int:
+    return len(_vista(doc).original)
+
+
+def remitente(doc: Doc) -> str | None:
+    c = _vista(doc).correo
+    return c.remitente_original or None if c else None
 
 
 _PISTAS_NOMBRE: tuple[tuple[str, Rol], ...] = (
@@ -284,19 +562,18 @@ def clasificar(doc: Doc) -> tuple[Rol, str]:
         return "indice", v.cita(
             v.buscar(r"indice\s+(?:del\s+expediente|electronico)", 700)
         )
-    m = _ENCABEZADO_CORREO.search(v.f, 0, 1500)
-    if m:
-        return _clasificar_correo(v, m)
+    if v.correo is not None:
+        return _clasificar_correo(v, v.correo)
     if re.search(
         r"outlook|bandeja\s+de\s+entrada|elementos\s+enviados|gmail\s+-", v.f[:500]
     ):
         asunto = v.f[: max(v.f.find("desde"), 0) or 500]
         if (
-            _IMPUG.search(asunto)
-            and not re.search(r"contest|respuesta", asunto)
+            (hallado := _IMPUG.search(asunto))
+            and not _OTRO_TRAMITE.search(asunto)
             and _DOMINIO_JUZGADO not in v.f[:900]
         ):
-            return "impugnacion", v.cita(_IMPUG.search(asunto))
+            return "impugnacion", v.cita(hallado)
         return ("notificacion" if "notific" in v.f[:900] else "correo"), v.cita(
             re.search(
                 r"outlook|bandeja\s+de\s+entrada|elementos\s+enviados|gmail\s+-",
@@ -319,7 +596,7 @@ def clasificar(doc: Doc) -> tuple[Rol, str]:
         return "escrito_tutela", v.cita(m)
     if (
         m := v.buscar(r"contestaci\w+|\brespuesta\b|descargos|rinde\s+informe", 700)
-    ) is not None and _externo(v):
+    ) is not None and v.autoria == "parte":
         return "contestacion", v.cita(m)
     if (m := v.buscar(r"\bmemorial\b", ENCABEZADO)) is not None:
         return "memorial", v.cita(m)

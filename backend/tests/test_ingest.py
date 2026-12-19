@@ -2160,3 +2160,187 @@ def test_reaplicar_conserva_revisar_si_no_se_toca_el_documento(tmp_path):
     escrito = por_nombre(ing, "002Escrito.txt")
     nuevo = reaplicar(ing, {escrito.doc_id: "memorial"})
     assert nuevo.docs_revisar == ing.docs_revisar
+
+
+# --- clasificación e identidad del caso (judicabot#41-47, #78, #79, #81) ---------------------------------------------
+
+JUZGADO_33 = "JUZGADO TREINTA Y TRES PENAL MUNICIPAL CON FUNCIONES DE CONTROL DE GARANTÍAS DE MEDELLÍN"
+
+FALLO_CORTO = (
+    f"{JUZGADO_33}\nMedellín, doce (12) de marzo de dos mil veintisiete (2027)\nRadicado {CUI}\nSENTENCIA DE TUTELA\n"
+    "Accionante: MARIA PRUEBA UNO\nANTECEDENTES\nLa accionante promovió tutela por su derecho de petición.\n"
+    "CONSIDERACIONES\nCompetencia. El Despacho es competente.\nRESUELVE\nPRIMERO: Tutelar el derecho de petición.\n"
+    "SEGUNDO: Si no fuere impugnada esta decisión, envíese a la Corte Constitucional para su eventual revisión.\n"
+    "Notifíquese y cúmplase.\n"
+)
+
+CIERRE_DE_FALLO = "SEGUNDO: Si no fuere impugnada esta decisión, envíese a la Corte Constitucional para su eventual revisión.\n"
+
+
+def alertas_de(ing: Ingesta, *claves: str) -> list[str]:
+    return [a for a in ing.alertas if all(c in a for c in claves)]
+
+
+def test_fallo_corto_se_reconoce_y_el_aviso_pide_verificarlo(tmp_path):
+    caso_sintetico(tmp_path)
+    escribir(tmp_path, P1 + "004Fallo.txt", FALLO_CORTO)
+    ing = ingerir(tmp_path, Config())
+    fallo_corto = por_nombre(ing, "004Fallo.txt")
+    assert fallo_corto.rol == "fallo_a_quo"
+    assert ing.faltantes == [] and ing.completo
+    assert ing.metadatos.fechas.fallo_a_quo == "2027-03-12"
+    assert alertas_de(ing, fallo_corto.doc_id, "es corto", "Verifique")
+    assert not alertas_de(ing, "No se encontró el nombre del juzgado")
+
+
+def test_texto_corto_con_antecedentes_consideraciones_y_resuelve_sin_cierre_no_es_fallo(tmp_path):
+    caso_sintetico(tmp_path)
+    escribir(tmp_path, P1 + "004Fallo.txt", FALLO_CORTO.replace(CIERRE_DE_FALLO, ""))
+    ing = ingerir(tmp_path, Config())
+    d = por_nombre(ing, "004Fallo.txt")
+    assert d.rol == "otro" and ing.faltantes == ["fallo_a_quo"] and not ing.completo
+    avisos = alertas_de(ing, d.doc_id, "podría ser la pieza que falta", "Fallo de primera instancia", "es corto")
+    assert len(avisos) == 1 and "cámbiele el rol" in avisos[0]
+    assert not alertas_de(ing, "No se encontró el nombre del juzgado")
+    assert not alertas_de(ing, "se tomó como fallo")
+
+
+def test_el_candidato_a_pieza_faltante_no_se_nombra_si_la_pieza_esta(tmp_path):
+    caso_sintetico(tmp_path)
+    escribir(tmp_path, P1 + "012Auto.txt", FALLO_CORTO.replace(CIERRE_DE_FALLO, ""))
+    ing = ingerir(tmp_path, Config())
+    assert ing.faltantes == []
+    assert not alertas_de(ing, "podría ser la pieza que falta")
+
+
+def test_escrito_de_tutela_que_habla_de_respuesta_o_impugnacion_no_deja_el_caso_incompleto(tmp_path):
+    caso_sintetico(tmp_path)
+    tutela = ESCRITO.replace(
+        "ACCIÓN DE TUTELA\n", "ACCIÓN DE TUTELA contra ENTIDAD DE PRUEBA S.A. por no tramitar la impugnación de mi dictamen y no dar respuesta de fondo\n"
+    )
+    escribir(tmp_path, P1 + "002Escrito.txt", tutela)
+    ing = ingerir(tmp_path, Config())
+    assert por_nombre(ing, "002Escrito.txt").rol == "escrito_tutela"
+    assert ing.faltantes == []
+
+
+def test_correo_de_notificacion_con_de_enviado_el_para_asunto(tmp_path):
+    caso_sintetico(tmp_path)
+    escribir(
+        tmp_path,
+        P1 + "007NotificaFallo.txt",
+        "De: Juzgado 33 Penal Municipal <pmpal33med@cendoj.ramajudicial.gov.co>\nEnviado el: miércoles, 17 de marzo de 2027 15:20\n"
+        "Para: maria@correo.com; notificaciones@entidadprueba.ejemplo.test\nAsunto: NOTIFICACIÓN AUTO QUE CONCEDE IMPUGNACIÓN TUTELA 2027-00001\n\n"
+        "Se concede la impugnación contra el fallo. Cordial saludo.\n",
+    )
+    ing = ingerir(tmp_path, Config())
+    assert por_nombre(ing, "007NotificaFallo.txt").rol == "notificacion"
+    assert por_nombre(ing, "006Concede.txt").rol == "auto_concede_impugnacion"
+    assert not alertas_de(ing, "No se encontró el correo con que el juzgado notificó")
+    assert not alertas_de(ing, "Hay más de un documento con rol auto_concede_impugnacion")
+
+
+def test_sin_correo_de_notificacion_se_avisa_que_los_borradores_saldran_sin_destinatarios(tmp_path):
+    caso_sintetico(tmp_path)
+    escribir(tmp_path, P1 + "007NotificaFallo.txt", "Nota interna del despacho sobre el fallo. " + "texto " * 20)
+    ing = ingerir(tmp_path, Config())
+    assert not any(d.rol == "notificacion" for d in ing.documentos)
+    aviso = alertas_de(ing, "No se encontró el correo con que el juzgado notificó", "destinatarios")
+    assert len(aviso) == 1 and "revise su rol" in aviso[0]
+
+
+def test_correo_de_la_accionada_que_solo_se_pronuncia_no_cuenta_como_impugnacion(tmp_path):
+    caso_sintetico(tmp_path)
+    escribir(
+        tmp_path,
+        P1 + "010Pronuncia.txt",
+        "De: ENTIDAD PRUEBA <notificaciones@entidadprueba.ejemplo.test>\nEnviado el: martes, 6 de abril de 2027 9:54\n"
+        "Para: pmpal33med@cendoj.ramajudicial.gov.co\nAsunto: Pronunciamiento sobre la impugnación\n\nNos pronunciamos frente a la impugnación del fallo.\n",
+    )
+    ing = ingerir(tmp_path, Config())
+    assert por_nombre(ing, "010Pronuncia.txt").rol == "correo"
+    assert not alertas_de(ing, "Hay más de un documento con rol impugnacion")
+
+
+def test_dos_impugnaciones_se_avisan_con_el_remitente_de_cada_una(tmp_path):
+    caso_sintetico(tmp_path)
+    escribir(
+        tmp_path,
+        P1 + "011Impugna.txt",
+        "De: Otra Persona <otra@correo.com>\nEnviado el: miércoles, 24 de marzo de 2027 9:54\n"
+        "Para: pmpal33med@cendoj.ramajudicial.gov.co\nAsunto: IMPUGNACIÓN fallo\n\nAdjunto escrito de impugnación.\n",
+    )
+    ing = ingerir(tmp_path, Config())
+    aviso = alertas_de(ing, "Hay más de un documento con rol impugnacion")
+    assert len(aviso) == 1
+    assert "(de Maria Prueba)" in aviso[0] and "(de Otra Persona)" in aviso[0] and "revise cada uno" in aviso[0]
+
+
+def test_autos_con_informe_secretarial_se_reconocen_y_no_duplican_el_escrito_de_tutela(tmp_path):
+    caso_sintetico(tmp_path)
+    escribir(
+        tmp_path,
+        P1 + "003Admite.txt",
+        "SECRETARÍA\nINFORME SECRETARIAL: Señor Juez, le informo que se recibió por reparto la acción de tutela de MARIA PRUEBA UNO.\n" + ADMISORIO,
+    )
+    escribir(
+        tmp_path,
+        P1 + "006Concede.txt",
+        "Al Despacho de la señora Juez, le informo que la accionante presentó escrito de impugnación.\n" + CONCEDE,
+    )
+    ing = ingerir(tmp_path, Config())
+    assert por_nombre(ing, "003Admite.txt").rol == "auto_admisorio"
+    assert por_nombre(ing, "006Concede.txt").rol == "auto_concede_impugnacion"
+    assert [d.nombre for d in ing.documentos if d.rol == "escrito_tutela"] == ["002Escrito.txt"]
+    assert ing.metadatos.fechas.admision == "2027-02-23" and ing.metadatos.fechas.concesion_impugnacion == "2027-03-27"
+    assert not alertas_de(ing, "Hay más de un documento")
+
+
+@pytest.mark.parametrize("rol", ["escrito_tutela", "auto_admisorio", "auto_concede_impugnacion"])
+def test_dos_documentos_con_el_mismo_rol_de_pieza_unica_se_avisan(tmp_path, rol):
+    caso_sintetico(tmp_path)
+    segundo = {
+        "escrito_tutela": ESCRITO.replace("MARIA PRUEBA", "JUAN OTRO"),
+        "auto_admisorio": ADMISORIO.replace("veintitrés (23)", "veinticuatro (24)"),
+        "auto_concede_impugnacion": CONCEDE.replace("veintisiete (27)", "veintiocho (28)"),
+    }[rol]
+    escribir(tmp_path, P1 + "012Repetido.txt", segundo)
+    ing = ingerir(tmp_path, Config())
+    assert por_nombre(ing, "012Repetido.txt").rol == rol
+    assert len(alertas_de(ing, f"Hay más de un documento con rol {rol}", "012Repetido.txt")) == 1
+
+
+@pytest.mark.parametrize(
+    "encabezado",
+    [
+        "Al Juzgado Treinta y Tres Penal Municipal\nMedellín",
+        "Dr. RICARDO SALAZAR\nJuez Treinta y Tres Penal Municipal",
+        "JUZGADO TREINTA Y TRES PENAL MUNICIPAL",
+    ],
+)
+def test_impugnacion_con_verbo_y_sin_saludo_de_juez(tmp_path, encabezado):
+    caso_sintetico(tmp_path)
+    escribir(
+        tmp_path,
+        P1 + "005Correo.txt",
+        f"Medellín, 22 de marzo de 2027\n{encabezado}\nRef: Tutela {CUI}\nYo, MARIA PRUEBA UNO, IMPUGNO el fallo del 12 de marzo de 2027. " + "argumentos " * 20,
+    )
+    ing = ingerir(tmp_path, Config())
+    assert por_nombre(ing, "005Correo.txt").rol == "impugnacion"
+    assert ing.faltantes == []
+    assert ing.metadatos.fechas.impugnacion == "2027-03-22"
+
+
+def test_escrito_que_solo_nombra_la_impugnacion_no_la_reemplaza_pero_se_senala_como_candidato(tmp_path):
+    caso_sintetico(tmp_path, con_acta_2a=False)
+    escribir(
+        tmp_path,
+        P1 + "005Correo.txt",
+        f"Medellín, 22 de marzo de 2027\nJuzgado Treinta y Tres Penal Municipal\nRef: Tutela {CUI}\n"
+        "La impugnación del fallo fue concedida por el despacho. Notifíquese y cúmplase. " + "texto " * 20,
+    )
+    ing = ingerir(tmp_path, Config())
+    d = por_nombre(ing, "005Correo.txt")
+    assert d.rol != "impugnacion" and ing.faltantes == ["impugnacion"]
+    aviso = alertas_de(ing, d.doc_id, "podría ser la pieza que falta", "Impugnación")
+    assert len(aviso) == 1 and "providencia del juzgado" in aviso[0]

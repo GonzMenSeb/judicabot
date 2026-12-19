@@ -17,9 +17,14 @@ from docx import Document
 from pypdf import PdfReader
 
 from .clasificar import (
+    MIN_CHARS_FALLO,
+    candidato,
     clasificar,
     extraer_cuis,
+    largo_visible,
     menciona_radicado,
+    miles,
+    remitente,
     resolver_caso,
     texto_cabecera,
 )
@@ -1142,7 +1147,7 @@ def _juzgado_a_quo(docs: list[Doc], cui_1a: str | None, alertas: list[str]) -> d
             alertas.append(
                 f"El juzgado nombrado en el fallo ('{hallados[0].group(1)}') no coincide con el número del radicado ({ref.numero}); se deriva del radicado."
             )
-        else:
+        elif fallo is not None:
             alertas.append(
                 "No se encontró el nombre del juzgado de origen en el fallo de 1.ª instancia; se deriva del radicado."
             )
@@ -1262,6 +1267,50 @@ def _pertenencia(
     return ajenos, revisar, alertas
 
 
+ETIQUETAS_ROL = {
+    "acta_reparto_1a": "Acta de reparto de primera instancia",
+    "acta_reparto_2a": "Acta de reparto de la impugnación",
+    "escrito_tutela": "Escrito de tutela",
+    "auto_admisorio": "Auto admisorio",
+    "auto_vinculacion": "Auto de vinculación",
+    "contestacion": "Contestación",
+    "fallo_a_quo": "Fallo de primera instancia",
+    "impugnacion": "Impugnación",
+    "auto_concede_impugnacion": "Auto que concede la impugnación",
+    "notificacion": "Notificación",
+    "correo": "Correo",
+    "memorial": "Memorial",
+    "indice": "Índice",
+    "anexo": "Anexo",
+    "producto_despacho": "Producto del despacho",
+    "otro": "Otro",
+}
+PIEZAS_UNICAS = (
+    "escrito_tutela",
+    "auto_admisorio",
+    "fallo_a_quo",
+    "impugnacion",
+    "auto_concede_impugnacion",
+    "acta_reparto_2a",
+)
+
+
+def _alerta_repetidos(rol: str, varios: list[Doc]) -> str:
+    lista = ", ".join(
+        f"{d.doc_id} {d.nombre}" + (f" (de {quien})" if (quien := remitente(d)) else "") for d in varios
+    )
+    if rol == "impugnacion":
+        sigue = (
+            "el modelo los recibe todos y la fecha de la impugnación sale del más antiguo. Dos escritos son normales si impugnaron "
+            "dos partes; un correo que solo se pronuncia sobre la impugnación de otro no es una impugnación: revise cada uno"
+        )
+    elif rol == "escrito_tutela":
+        sigue = "el modelo los recibe todos; verifique que sean del mismo caso"
+    else:
+        sigue = "los metadatos salen del primero; verifique que sean del mismo caso y cámbiele el rol al que no corresponda"
+    return f"Hay más de un documento con rol {rol} ({lista}); {sigue}."
+
+
 def _derivar(
     docs: list[Doc],
     ignorados: list[str],
@@ -1317,12 +1366,29 @@ def _derivar(
             ("Otra sentencia del mismo caso", "Sentencia de otro radicado")
         ):
             derivadas.append(f"{d.doc_id} {d.nombre}: {d.evidencia}")
-    for rol in ("fallo_a_quo", "acta_reparto_2a"):
-        varios = [d.doc_id for d in utiles if d.rol == rol and not d.ruido]
+    for rol in PIEZAS_UNICAS:
+        varios = [d for d in utiles if d.rol == rol and not d.ruido]
         if len(varios) > 1:
+            derivadas.append(_alerta_repetidos(rol, varios))
+    for d in utiles:
+        if d.rol == "fallo_a_quo" and not d.ruido and d.rol_origen == "contenido" and largo_visible(d) < MIN_CHARS_FALLO:
             derivadas.append(
-                f"Hay más de un documento con rol {rol} ({', '.join(varios)}); los metadatos salen del primero."
+                f"{d.doc_id} {d.nombre}: se tomó como fallo de primera instancia aunque es corto ({miles(largo_visible(d))} caracteres, "
+                f"{len(d.paginas)} páginas): trae los títulos y el cierre de una sentencia de tutela. Verifique que sea la sentencia "
+                "y no otra providencia; si no lo es, cámbiele el rol."
             )
+    for rol in faltantes:
+        for d in utiles:
+            if not d.ruido and d.rol not in ROLES_OBLIGATORIOS and (motivo := candidato(d, rol)):
+                derivadas.append(
+                    f"{d.doc_id} {d.nombre} podría ser la pieza que falta ({ETIQUETAS_ROL[rol]}): {motivo}. "
+                    f"Hoy figura como «{ETIQUETAS_ROL[d.rol]}»; si lo es, cámbiele el rol."
+                )
+    if utiles and not any(d.rol == "notificacion" and not d.ruido for d in utiles):
+        derivadas.append(
+            "No se encontró el correo con que el juzgado notificó la providencia (rol Notificación): los borradores de correo "
+            "saldrán con «⟦FALTA: destinatarios⟧». Si ese correo está en el expediente, revise su rol."
+        )
     if prefijo is not None:
         for d in utiles:
             if d.rol == "fallo_a_quo" and not d.ruido and (

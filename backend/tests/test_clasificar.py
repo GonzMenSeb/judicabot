@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from tutela2.clasificar import clasificar, resolver_caso
+from tutela2.clasificar import candidato, clasificar, resolver_caso
 from tutela2.models import Doc, Pagina
 
 PREFIJO = "05001408803320270000100"[:21]
@@ -388,3 +388,309 @@ def test_sentencia_del_circuito_no_desplaza_a_la_municipal():
         d.rol = "fallo_a_quo"
     resolver_caso([municipal, circuito], PREFIJO)
     assert (municipal.rol, circuito.rol) == ("fallo_a_quo", "otro")
+
+
+FALLO_CORTO = (
+    "REPÚBLICA DE COLOMBIA\nRAMA JUDICIAL\nJUZGADO TREINTA Y TRES PENAL MUNICIPAL CON FUNCIÓN DE CONTROL DE GARANTÍAS\n"
+    "Medellín, 12 de marzo de 2027\nSENTENCIA DE TUTELA\nAccionante: MARIA PRUEBA\nAccionada: ENTIDAD PRUEBA S.A.\n"
+    "ANTECEDENTES\nLa accionante promovió tutela contra ENTIDAD PRUEBA S.A. por no responder su derecho de petición.\n"
+    "CONSIDERACIONES\nCompetencia. Este Despacho es competente para decidir la acción de tutela.\n"
+    "RESUELVE\nPRIMERO: Tutelar el derecho de petición de la accionante.\n"
+    "SEGUNDO: Si no fuere impugnada esta decisión dentro de los tres días siguientes a su notificación, "
+    "envíese a la Corte Constitucional para su eventual revisión.\nNotifíquese y cúmplase.\nJUEZ"
+)
+
+
+def test_fallo_corto_con_titulos_y_cierre_es_fallo():
+    r, ev = clasificar(doc(FALLO_CORTO))
+    assert r == "fallo_a_quo" and 0 < len(ev) <= 160
+
+
+def test_fallo_corto_que_nombra_a_un_juzgado_junto_a_senora():
+    texto = FALLO_CORTO.replace(
+        "La accionante promovió",
+        "La señora MARIA PRUEBA, quien reclama un pago al Juzgado Quince Laboral del Circuito de Medellín, promovió",
+    )
+    assert rol(texto) == "fallo_a_quo"
+
+
+AUTO_CORTO = (
+    "JUZGADO TREINTA Y TRES PENAL MUNICIPAL\nMedellín, 5 de octubre de 2027\nAUTO\nANTECEDENTES\n"
+    "La señora MARIA PRUEBA promovió acción de tutela.\nCONSIDERACIONES\nEl Despacho es competente.\n"
+    "RESUELVE\n{resuelve}\nNotifíquese y cúmplase.\nJUEZ"
+)
+
+
+@pytest.mark.parametrize(
+    "resuelve",
+    [
+        "PRIMERO: Negar la nulidad solicitada.",
+        "PRIMERO: Asúmase el conocimiento de la acción de tutela. SEGUNDO: Notifíquese a la accionada, que dentro de los tres días siguientes a su notificación rinda informe.",
+        "PRIMERO: Dar trámite a la acción de tutela. SEGUNDO: la accionada rendirá informe dentro de los tres días siguientes a su notificación.",
+        "PRIMERO: Declarar la nulidad. Si fuere impugnada esta decisión, se remitirá al superior.",
+        "PRIMERO: Requerir a la accionada para que cumpla el fallo. Procede la impugnación del auto.",
+        "PRIMERO: Se admite la acción de tutela. Si fuere impugnada esta decisión, remítase.",
+    ],
+)
+def test_auto_corto_con_antecedentes_consideraciones_y_resuelve_no_es_fallo(resuelve):
+    assert rol(AUTO_CORTO.format(resuelve=resuelve)) != "fallo_a_quo"
+
+
+def test_texto_corto_sin_titulos_de_seccion_no_es_fallo():
+    corrido = (
+        "JUZGADO TREINTA Y TRES PENAL MUNICIPAL Medellín, 12 de marzo de 2027. Acción de tutela de MARIA PRUEBA. Antecedentes: "
+        "pidió respuesta. Consideraciones: competencia del despacho. Resuelve: tutelar el derecho. Si fuere impugnada, remítase."
+    )
+    assert rol(corrido) == "otro"
+
+
+def test_escrito_dirigido_al_juez_con_las_tres_partes_no_es_fallo():
+    escrito = "Señor JUEZ PENAL MUNICIPAL E.S.D.\nRef. Alegatos de la accionada\n" + FALLO_CORTO
+    assert rol(escrito) != "fallo_a_quo"
+    r, ev = clasificar(doc(escrito))
+    assert r in ("otro", "contestacion")
+
+
+def test_el_aviso_dice_por_que_un_fallo_corto_no_se_acepto():
+    corrido = (
+        "JUZGADO TREINTA Y TRES PENAL MUNICIPAL Medellín, 12 de marzo de 2027. Acción de tutela de MARIA PRUEBA. Antecedentes: "
+        "pidió respuesta. Consideraciones: competencia del despacho. Resuelve: tutelar el derecho."
+    )
+    motivo = candidato(doc(corrido), "fallo_a_quo")
+    assert motivo is not None and "corto" in motivo and "Resuelve" in motivo
+    assert candidato(doc(FALLO_CORTO), "fallo_a_quo") is None
+    assert candidato(doc("x" * 60), "fallo_a_quo") is None
+
+
+TUTELA_DE_LA_PERSONA = (
+    "Medellín, 14 de septiembre de 2027\nSeñor\nJUEZ DE TUTELAS (REPARTO)\nE. S. D.\n"
+    "Referencia: ACCIÓN DE TUTELA de MARIA PRUEBA contra ENTIDAD PRUEBA S.A.S.\n"
+    "Respetado juez: promuevo acción de tutela contra ENTIDAD PRUEBA S.A.S., {motivo}, y vulnerar mis derechos fundamentales.\n"
+    "HECHOS\n1. Soy afiliada a la entidad.\n2. Radiqué la solicitud y no hubo trámite.\nPRETENSIONES\nSolicito se ordene a la accionada resolver."
+)
+
+
+@pytest.mark.parametrize(
+    "motivo",
+    [
+        "por no dar respuesta de fondo a mis solicitudes",
+        "por negarse a entregar el informe de la junta médica",
+        "porque no contesta mis llamadas ni mis correos",
+        "por no tramitar la impugnación de mi dictamen de pérdida de capacidad laboral",
+        "por negarse a apelar la decisión de la junta",
+        "porque la entidad se niega a dar respuesta",
+    ],
+)
+def test_escrito_de_tutela_aunque_hable_de_respuesta_informe_o_impugnacion(motivo):
+    assert rol(TUTELA_DE_LA_PERSONA.format(motivo=motivo)) == "escrito_tutela"
+
+
+def test_la_persona_que_narra_su_impugnacion_en_los_hechos_sigue_siendo_tutela():
+    texto = TUTELA_DE_LA_PERSONA.format(motivo="por no resolver mi solicitud").replace(
+        "2. Radiqué", "2. IMPUGNO ante la junta su decisión, sin respuesta. 3. Radiqué"
+    )
+    assert rol(texto) == "escrito_tutela"
+
+
+def test_el_escrito_de_tutela_no_arrastra_a_la_contestacion_ni_a_la_impugnacion():
+    assert rol(CONTESTACION) == "contestacion"
+    contestacion_con_tutela = CONTESTACION.replace("HECHOS", "RESPUESTA A LOS HECHOS")
+    assert rol(contestacion_con_tutela) == "contestacion"
+    impugna = "Señor JUEZ TREINTA Y TRES PENAL MUNICIPAL E.S.D. Ref.: IMPUGNACIÓN del fallo de tutela. Accionante: MARIA PRUEBA. " + "texto " * 20
+    assert rol(impugna) == "impugnacion"
+
+
+def test_el_aviso_dice_por_que_un_escrito_parecido_a_la_tutela_no_se_acepto():
+    informe = TUTELA_DE_LA_PERSONA.format(motivo="por no responder").replace("Referencia: ACCIÓN DE TUTELA de", "Referencia: Informe de la acción de tutela de")
+    assert rol(informe) != "escrito_tutela"
+    assert "otra pieza" in (candidato(doc(informe), "escrito_tutela") or "")
+    con_radicado = TUTELA_DE_LA_PERSONA.format(motivo="por no responder").replace("E. S. D.", f"E. S. D.\nRadicado {CUI}")
+    assert rol(con_radicado) != "escrito_tutela"
+    assert "ya trae un radicado" in (candidato(doc(con_radicado), "escrito_tutela") or "")
+    assert candidato(doc(TUTELA_DE_LA_PERSONA.format(motivo="por no responder")), "escrito_tutela") is None
+
+
+JUZGADO_DE = "Juzgado 33 Penal Municipal Control Garantías - Antioquia - Medellín <pmpal33med@cendoj.ramajudicial.gov.co>"
+ACCIONADA_DE = "ENTIDAD PRUEBA S.A.S. <notificaciones@entidadprueba.ejemplo.test>"
+PERSONA_DE = "Maria Prueba <maria@correo.com>"
+
+
+def correo_de_escritorio(de: str, asunto: str, cuerpo: str, para: str = "maria@correo.com; notificaciones@entidadprueba.ejemplo.test", orden: str = "outlook") -> str:
+    if orden == "outlook":
+        return f"De: {de}\nEnviado el: martes, 6 de abril de 2027 9:54\nPara: {para}\nAsunto: {asunto}\n\n{cuerpo}"
+    return f"Asunto: {asunto}\nDe: {de}\nFecha: 6/04/2027 9:54\nPara: {para}\n\n{cuerpo}"
+
+
+@pytest.mark.parametrize("orden", ["outlook", "thunderbird"])
+def test_correo_de_notificacion_con_de_enviado_el_para_asunto(orden):
+    texto = correo_de_escritorio(
+        JUZGADO_DE,
+        "NOTIFICACIÓN AUTO QUE CONCEDE IMPUGNACIÓN TUTELA 2027-00412",
+        "Por medio del presente notifico el auto por el cual se concede la impugnación. Se concede la impugnación contra el fallo.",
+        orden=orden,
+    )
+    assert rol(texto) == "notificacion"
+
+
+def test_el_auto_que_concede_sigue_siendo_auto_aunque_traiga_de_para_asunto():
+    memo = (
+        "JUZGADO TREINTA Y TRES PENAL MUNICIPAL\nDe: Secretaría\nPara: Juez\nAsunto: Impugnación\nFecha: 6 de abril de 2027\n"
+        "Se concede la impugnación contra el fallo de tutela. Notifíquese y cúmplase."
+    )
+    assert rol(memo) == "auto_concede_impugnacion"
+
+
+@pytest.mark.parametrize(
+    "nota",
+    [
+        "De: Secretaría\nEnviado el: martes\nPara: Juez\nAsunto: Notificación\nSe notifica el fallo.",
+        "NOTA INTERNA\nDe: Oficina Judicial\nPara: Juzgado 33\nAsunto: Reparto de tutela\nSe remite el reparto de la tutela de MARIA PRUEBA.",
+    ],
+)
+def test_nota_con_de_para_asunto_pero_sin_direccion_no_es_correo(nota):
+    assert rol(nota) == "otro"
+
+
+def test_el_correo_externo_que_cita_la_concesion_no_es_el_auto():
+    texto = correo_de_escritorio(
+        PERSONA_DE,
+        "RE: NOTIFICACION AUTO QUE CONCEDE IMPUGNACION TUTELA 2027-00412",
+        "Recibido, muchas gracias.",
+        para="pmpal33med@cendoj.ramajudicial.gov.co",
+    )
+    assert rol(texto) == "correo"
+
+
+@pytest.mark.parametrize(
+    "asunto",
+    [
+        "Pronunciamiento sobre la impugnación - tutela 2027-00412",
+        "Oposición a la impugnación - tutela 2027-00412",
+        "Alegatos sobre la impugnación - tutela 2027-00412",
+        "Traslado de impugnación - tutela 2027-00412",
+    ],
+)
+def test_correo_de_la_accionada_que_solo_menciona_la_impugnacion_no_es_impugnacion(asunto):
+    texto = correo_de_escritorio(
+        ACCIONADA_DE,
+        asunto,
+        "Respetados señores: nos pronunciamos frente a la impugnación presentada por la accionante contra el fallo y solicitamos que se confirme.",
+        para="pmpal33med@cendoj.ramajudicial.gov.co",
+    )
+    assert rol(texto) != "impugnacion"
+
+
+@pytest.mark.parametrize(
+    "asunto,cuerpo",
+    [
+        ("IMPUGNACIÓN FALLO TUTELA 2027-00412", "Adjunto el escrito."),
+        ("Tutela 2027-00412 Maria Prueba", "Buenas tardes, adjunto escrito de impugnación contra el fallo."),
+        ("RE: NOTIFICACION AUTO QUE CONCEDE IMPUGNACION TUTELA 2027-00412", "Señor Juez: IMPUGNO el fallo del 28 de marzo de 2027 por las razones adjuntas."),
+    ],
+)
+def test_correo_de_una_persona_que_interpone_la_impugnacion(asunto, cuerpo):
+    texto = correo_de_escritorio(PERSONA_DE, asunto, cuerpo, para="pmpal33med@cendoj.ramajudicial.gov.co")
+    assert rol(texto) == "impugnacion"
+
+
+def test_correo_de_la_accionada_que_cuenta_la_impugnacion_de_otro():
+    cuerpo = "Informamos que la accionante presentó impugnación contra el fallo y que la entidad ya pagó."
+    texto = correo_de_escritorio(ACCIONADA_DE, "Tutela 2027-00412", cuerpo, para="pmpal33med@cendoj.ramajudicial.gov.co")
+    assert rol(texto) == "correo"
+
+
+def test_correo_del_juzgado_que_reenvia_el_pronunciamiento_de_otra_parte_no_es_impugnacion():
+    reenviado = (
+        "Se remite. De: " + ACCIONADA_DE + " Enviado: martes Para: pmpal33med@cendoj.ramajudicial.gov.co "
+        "Asunto: Pronunciamiento sobre la impugnación. Nos pronunciamos frente a la impugnación y pedimos confirmar."
+    )
+    texto = correo_de_escritorio(JUZGADO_DE, "RV: Pronunciamiento sobre la impugnación", reenviado, para="x@y.co")
+    assert rol(texto) == "correo"
+
+
+AUTO_ADMITE = (
+    "JUZGADO TREINTA Y TRES PENAL MUNICIPAL CON FUNCIÓN DE CONTROL DE GARANTÍAS\nMedellín, 15 de septiembre de 2027\n"
+    "Radicado {cui}\nSE ADMITE la acción de tutela promovida por MARIA PRUEBA contra ENTIDAD PRUEBA S.A.S. Notifíquese y cúmplase.\nJUEZ"
+)
+AUTO_CONCEDE = (
+    "JUZGADO TREINTA Y TRES PENAL MUNICIPAL CON FUNCIÓN DE CONTROL DE GARANTÍAS\nMedellín, 6 de octubre de 2027\n"
+    "Se concede la impugnación presentada por la accionante contra el fallo de tutela. Remítase al superior. Cúmplase.\nJUEZ"
+)
+FORMULAS_DE_SECRETARIA = [
+    "SECRETARÍA\nINFORME SECRETARIAL: Señor Juez, le informo que se recibió la acción de tutela por reparto.\n",
+    "Al Despacho de la señora Juez, le informo que la accionante presentó escrito.\n",
+    "NOTA SECRETARIAL. Señora Jueza: el fallo fue notificado y se recibió escrito de impugnación.\n",
+    "Señor Juez: me permito informar que se recibió la acción de tutela.\n",
+    "Informe de Secretaría: Honorable Juez, se recibió la tutela.\n",
+]
+
+
+@pytest.mark.parametrize("formula", FORMULAS_DE_SECRETARIA)
+def test_el_auto_se_reconoce_por_su_contenido_aunque_abra_con_una_nota_de_secretaria(formula):
+    assert rol(formula + AUTO_ADMITE.format(cui=CUI)) == "auto_admisorio"
+    assert rol(formula + AUTO_CONCEDE) == "auto_concede_impugnacion"
+
+
+@pytest.mark.parametrize("formula", FORMULAS_DE_SECRETARIA)
+def test_una_nota_de_secretaria_nunca_hace_de_un_auto_un_escrito_de_tutela(formula):
+    nota = formula + "ACCIÓN DE TUTELA de MARIA PRUEBA contra ENTIDAD PRUEBA S.A.S.\n" + AUTO_ADMITE.format(cui=CUI)
+    assert rol(nota) != "escrito_tutela"
+
+
+def test_el_escrito_de_una_parte_que_dice_me_permito_informar_no_es_un_auto():
+    escrito = (
+        "Señor Juez\nJUZGADO TREINTA Y TRES PENAL MUNICIPAL\nE.S.D.\nMe permito informar que la entidad pagó. "
+        "Solicito se declare hecho superado y se admita el desistimiento de la acción de tutela."
+    )
+    assert rol(escrito) not in ("auto_admisorio", "auto_concede_impugnacion", "escrito_tutela")
+
+
+# --- impugnación escrita con verbo o sin saludo al juez -------------------------------------------------------------
+
+ENCABEZADO_PARTE = "Medellín, 1 de octubre de 2027\n{saludo}\nRef: Acción de tutela {cui} de MARIA PRUEBA\n"
+
+
+@pytest.mark.parametrize(
+    "saludo",
+    [
+        "Señor Juez\nJUZGADO TREINTA Y TRES PENAL MUNICIPAL\nE.S.D.",
+        "Dr. RICARDO SALAZAR\nJuez Treinta y Tres Penal Municipal",
+        "Su Señoría\nJUZGADO TREINTA Y TRES PENAL MUNICIPAL",
+        "Cordial saludo,",
+        "JUEZ TREINTA Y TRES PENAL MUNICIPAL\nCiudad",
+        "Al Juzgado Treinta y Tres Penal Municipal\nMedellín",
+        "JUZGADO TREINTA Y TRES PENAL MUNICIPAL",
+    ],
+)
+@pytest.mark.parametrize(
+    "acto",
+    [
+        "Yo, MARIA PRUEBA, IMPUGNO el fallo del 28 de septiembre de 2027.",
+        "Por medio del presente me permito impugnar el fallo de tutela.",
+        "Sustento la impugnación contra el fallo proferido por su Despacho.",
+        "APELO la sentencia de tutela del 28 de septiembre.",
+    ],
+)
+def test_impugnacion_con_verbo_y_cualquier_saludo(saludo, acto):
+    texto = ENCABEZADO_PARTE.format(saludo=saludo, cui=CUI) + acto + " " + "argumentos " * 30
+    assert rol(texto) == "impugnacion"
+
+
+def test_impugnacion_con_titulo_de_recurso_de_apelacion_tras_la_fecha():
+    texto = "Medellín, 1 de octubre de 2027\nRECURSO DE APELACIÓN\nContra la sentencia del 28 de septiembre de 2027\nMARIA PRUEBA, accionante. " + "argumentos " * 30
+    assert rol(texto) == "impugnacion"
+
+
+def test_el_auto_del_juzgado_que_menciona_la_impugnacion_no_es_impugnacion():
+    auto = AUTO_CONCEDE.replace("Se concede la impugnación", "El Despacho no impugna ni apela; se concede la impugnación")
+    assert rol(auto) == "auto_concede_impugnacion"
+    fallo = FALLO_PAGINA + " Si no fuere impugnada esta decisión se enviará a la Corte. Yo, el Juez, la notifico."
+    assert rol([fallo] * 6) == "fallo_a_quo"
+
+
+def test_la_respuesta_de_la_accionada_que_dice_impugno_la_pretension_no_es_impugnacion():
+    texto = (
+        "Medellín, 4 de marzo de 2027\nSeñor JUEZ TREINTA Y TRES PENAL MUNICIPAL\nRef. Contestación de la acción de tutela de MARIA PRUEBA\n"
+        "Me opongo a las pretensiones: impugno los hechos 3 y 4 por no ser ciertos. Solicito se declare improcedente la tutela. " + "texto " * 20
+    )
+    assert rol(texto) == "contestacion"
