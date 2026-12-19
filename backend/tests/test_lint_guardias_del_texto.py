@@ -147,6 +147,54 @@ def test_datos_ajenos_si_el_expediente_cita_la_misma_norma_su_fecha_se_comprueba
 
 
 @pytest.mark.parametrize(
+    "fuente",
+    [
+        "La EPS negó con la Resolución 0452 del 05/10/2026.",
+        "La EPS negó con la Resolución No. 0452 de 05-10-2026.",
+        "La EPS negó con la Resolución 0452 de octubre 5 de 2026.",
+        "La EPS negó con la Resolución 0452 del cinco (5) de octubre de dos mil veintiséis (2026).",
+        "La EPS negó con la Resolución 0452.",
+        "La EPS negó con la Resolución 0452 de 2026.",
+    ],
+)
+def test_datos_ajenos_la_fecha_alterada_de_un_acto_del_caso_bloquea_sea_cual_sea_el_formato_de_la_fuente(fuente):
+    msgs = lint.datos_ajenos("La Resolución 0452 del 6 de octubre de 2026 negó el servicio.", _ing(fuente))
+    assert len(_bloquea(msgs)) == 1 and "06/10/2026" in msgs[0]
+
+
+@pytest.mark.parametrize(
+    "fuente",
+    [
+        "La EPS negó con la Resolución 0452 del 05/10/2026.",
+        "La EPS negó con la Resolución No. 0452 de 05-10-2026.",
+        "La EPS negó con la Resolución 0452 de octubre 5 de 2026.",
+    ],
+)
+def test_datos_ajenos_la_fecha_exacta_de_un_acto_del_caso_pasa_sea_cual_sea_el_formato_de_la_fuente(fuente):
+    assert lint.datos_ajenos("La Resolución 452 del 5 de octubre de 2026 negó el servicio.", _ing(fuente)) == []
+
+
+@pytest.mark.parametrize(
+    "fuente",
+    [
+        "Se invoca el Decreto 2591 de 1991 y el artículo 86.",
+        "Se invoca el Decreto 2591 y la Ley 1437.",
+        "Se invoca la Ley 100 de 1993 y el Decreto 2591 de 1991.",
+    ],
+)
+def test_datos_ajenos_la_fecha_de_una_ley_o_decreto_que_el_expediente_cita_sin_fecha_completa_no_bloquea(fuente):
+    prosa = "Conforme al Decreto 2591 del 19 de noviembre de 1991 y a la Ley 100 del 23 de diciembre de 1993, la acción es preferente."
+    assert lint.datos_ajenos(prosa, _ing(fuente)) == []
+
+
+def test_datos_ajenos_la_fecha_de_una_ley_o_decreto_que_el_expediente_si_fecha_se_sigue_comprobando():
+    ing = _ing("Se invoca el Decreto 2591 del 19 de noviembre de 1991.")
+    assert lint.datos_ajenos("Conforme al Decreto 2591 del 19 de noviembre de 1991, la acción es preferente.", ing) == []
+    msgs = lint.datos_ajenos("Conforme al Decreto 2591 del 18 de noviembre de 1991, la acción es preferente.", ing)
+    assert len(_bloquea(msgs)) == 1 and "18/11/1991" in msgs[0]
+
+
+@pytest.mark.parametrize(
     "fuente,prosa",
     [
         ("Su ingreso es de $1'800.000 mensuales.", "Su ingreso es de $1.800.000 mensuales."),
@@ -273,6 +321,26 @@ def test_guardia_p3_las_entidades_que_no_son_nacionales_ni_constitucionales_sigu
     assert len(msgs) == len(_bloquea(msgs)) == 1
 
 
+@pytest.mark.parametrize(
+    "texto",
+    [
+        "La Defensoría del Pueblo protege los derechos fundamentales, pero la accionada Defensoría del Pueblo no respondió la petición.",
+        "La Defensoría del Pueblo, en general, vela por los derechos; la Defensoría del Pueblo vinculada no contestó.",
+        "La Defensoría del Pueblo protege los derechos, y aquí la Defensoría del Pueblo, que es la accionada, no respondió.",
+    ],
+)
+def test_guardia_p3_una_mencion_abstracta_no_oculta_otra_de_la_misma_oracion_que_identifica_a_la_parte(texto):
+    md = Metadatos(accionante="Marta Inés Quintero Bedoya", accionadas=["Defensoría del Pueblo"])
+    msgs = lint.guardia_p3(_cons(texto), md)
+    assert len(msgs) == len(_bloquea(msgs)) == 1 and "Defensoría del Pueblo" in msgs[0]
+
+
+def test_guardia_p3_dos_menciones_abstractas_en_la_misma_oracion_siguen_sin_bloquear():
+    md = Metadatos(accionante="Marta Inés Quintero Bedoya", accionadas=["Defensoría del Pueblo"])
+    texto = "La Defensoría del Pueblo protege los derechos, y la Defensoría del Pueblo puede interponer tutelas por cualquier persona."
+    assert lint.guardia_p3(_cons(texto), md) == []
+
+
 def test_guardia_p3_una_persona_natural_siempre_bloquea():
     md = Metadatos(accionante="Marta Inés Quintero Bedoya", vinculadas=["Defensoría del Pueblo"])
     msgs = lint.guardia_p3(_cons("La Defensoría del Pueblo y Marta Inés Quintero Bedoya intervienen."), md)
@@ -351,6 +419,29 @@ def test_subconjunto_citas_un_radicado_o_codigo_mas_largo_no_es_una_sentencia(fr
 def test_subconjunto_citas_una_sentencia_sin_anio_sigue_bloqueando(frase, clave):
     msgs = lint.subconjunto_citas(_caso(frase + " Así lo explicó la [[CITA:c1]]."), [CITA_T200])
     assert len(msgs) == len(_bloquea(msgs)) == 1 and f"{clave.split('-')[0]}-{int(clave.split('-')[1]):03d}" in msgs[0]
+
+
+@pytest.mark.parametrize(
+    "frase",
+    [
+        "Según la sentencia C-349 la regla es clara.",
+        "Según la C-349 la regla es clara.",
+        "La Corte Constitucional, en la C-349, fijó la regla.",
+        "El diagnóstico es C-349, y según la C-349 la regla es clara.",
+    ],
+)
+def test_subconjunto_citas_un_codigo_del_expediente_no_excusa_una_sentencia_presentada_como_tal(frase):
+    ing = _ing("Diagnóstico C-349 (tumor maligno de bronquio o pulmón).")
+    msgs = lint.subconjunto_citas(_caso(frase + " Así lo explicó la [[CITA:c1]]."), [CITA_T200], ing)
+    assert len(msgs) == len(_bloquea(msgs)) == 1 and "C-349" in msgs[0]
+
+
+@pytest.mark.parametrize(
+    "frase", ["El diagnóstico registrado es C-349.", "El código C-349 consta en la historia clínica.", "Se registró el C-349 (tumor maligno)."]
+)
+def test_subconjunto_citas_un_codigo_del_expediente_mencionado_como_codigo_sigue_sin_bloquear(frase):
+    ing = _ing("Diagnóstico C-349 (tumor maligno de bronquio o pulmón).")
+    assert lint.subconjunto_citas(_caso(frase + " Así lo explicó la [[CITA:c1]]."), [CITA_T200], ing) == []
 
 
 @pytest.mark.parametrize("frase", ["La T-123 de 1980 fija la regla.", "La sentencia T-300 de 1234 fija la regla.", "La T-2026-1234 fija la regla."])

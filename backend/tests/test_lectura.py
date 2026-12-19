@@ -135,9 +135,35 @@ def test_numeros_largos_lee_los_montos_en_letras_y_un_numero_no_es_monto_por_est
     assert lectura.numeros_largos("Pagó 1020304050 pesos.") == {"1020304050": True}
 
 
-def test_referencias_a_normas_y_recorte_de_la_fecha_de_la_norma():
+def test_normas_del_caso_son_los_actos_y_las_normas_que_el_texto_fecha_por_completo():
     texto = "El Decreto 2591 del 19 de noviembre de 1991 y la Resolución 000229 de 2020 rigen desde el 5 de octubre de 2026."
-    assert lectura.referencias_a_normas(texto) == {("decreto", "2591"), ("resolucion", "229")}
+    assert lectura.normas_del_caso(texto) == {("decreto", "2591"), ("resolucion", "229")}
+    assert lectura.normas_del_caso("El Decreto 2591 de 1991, la Ley 100 de 1993 y el Decreto 2591.") == frozenset()
+    assert lectura.normas_del_caso("La Resolución 2481 de 2020 y la Circular Externa 003.") == {("resolucion", "2481"), ("circular", "3")}
+
+
+@pytest.mark.parametrize(
+    "fuente",
+    [
+        "Resolución 0452 del 5 de octubre de 2026",
+        "Resolución 0452 del 05/10/2026",
+        "Resolución No. 0452 de 05-10-2026",
+        "Resolución 0452 de 05.10.2026",
+        "Resolución 0452 de octubre 5 de 2026",
+        "Resolución 0452 de 5 de Octubre/2026",
+        "Decreto 0452 del 05/10/2026",
+        "Ley 0452 del 5 de octubre de 2026",
+    ],
+)
+def test_normas_del_caso_y_sin_normas_leen_la_fecha_de_la_norma_en_cualquier_formato(fuente):
+    claves = lectura.normas_del_caso(fuente)
+    assert len(claves) == 1 and next(iter(claves))[1] == "452"
+    assert lectura.fechas(lectura.sin_normas(fuente)) == set()
+    assert lectura.fechas(lectura.sin_normas(fuente, claves)) == OCT5
+
+
+def test_sin_normas_recorta_el_numero_y_la_fecha_de_la_norma_y_deja_la_del_caso():
+    texto = "El Decreto 2591 del 19 de noviembre de 1991 y la Resolución 000229 de 2020 rigen desde el 5 de octubre de 2026."
     recortado = lectura.sin_normas(texto)
     assert "1991" not in recortado and "000229" not in recortado
     assert lectura.fechas(recortado) == OCT5
@@ -229,3 +255,10 @@ def test_siglas_sin_anio_ignora_los_codigos_mas_largos_y_las_sentencias_completa
 def test_siglas_de_codigo_excluye_las_que_el_documento_presenta_como_sentencia():
     texto = "Diagnóstico C-349. Formulario SU-1234. Según la sentencia T-760 y la Corte Constitucional, sentencias C-123 y T-300."
     assert lectura.siglas_de_codigo(texto) == {("C", 349), ("SU", 1234)}
+
+
+def test_siglas_presentadas_como_sentencia_son_las_que_el_texto_introduce_como_tal():
+    texto = "Diagnóstico C-349. Formulario SU-1234. Según la sentencia T-760, la C-123 y la corte constitucional en la T-300."
+    assert lectura.siglas_presentadas_como_sentencia(texto) == {("T", 760), ("C", 123), ("T", 300)}
+    assert lectura.siglas_presentadas_como_sentencia("Según la C-349 la regla es clara.") == {("C", 349)}
+    assert lectura.siglas_presentadas_como_sentencia("El diagnóstico registrado es C-349 y el formulario SU-1234.") == set()

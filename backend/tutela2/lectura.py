@@ -92,11 +92,20 @@ def numeros_largos(texto: str) -> dict[str, bool]:
     return halladas
 
 
-_REFERENCIA_A_NORMA = re.compile(
+_NUMERO_DE_NORMA = (
     rf"(?P<tipo>{_TIPO}(?:\s+(?:externa|interna|conjunta|[uú]nica))?)\s+(?:(?:No\.?|N\.º|N°|número)\s*)?"
-    r"(?P<num>[A-Z]{0,8}\d+(?:[-.]\d+)*)\s*(?:de|del|/)\s*(?:\d{1,2}\s+de\s+[a-záéíóúñ]+\s+de\s+)?(?P<anio>\d{4})",
+    r"(?P<num>[A-Z]{0,8}\d+(?:[-.]\d+)*)"
+)
+_REFERENCIA_A_NORMA = re.compile(
+    _NUMERO_DE_NORMA + r"\s*(?:de|del|/)\s*(?:"
+    r"\d{1,2}\s+de\s+[a-záéíóúñ]+(?:\s+de|\s*[,/])?\s*"
+    r"|[a-záéíóúñ]+\s+\d{1,2}\s*,?\s*(?:de\s+)?"
+    r"|\d{1,2}\s*[/\-.]\s*\d{1,2}\s*[/\-.]\s*"
+    r")?(?P<anio>\d{4}|(?<=[/\-.])\d{2}(?!\d))",
     re.I,
 )
+_MENCION_DE_NORMA = re.compile(_NUMERO_DE_NORMA, re.I)
+_TIPOS_DE_NORMA_GENERAL = {"ley", "decreto"}
 
 
 def _clave_de_norma(m: re.Match[str]) -> tuple[str, str]:
@@ -104,14 +113,23 @@ def _clave_de_norma(m: re.Match[str]) -> tuple[str, str]:
     return tipo, re.sub(r"[.\s\-]", "", m["num"]).upper().lstrip("0")
 
 
-def referencias_a_normas(texto: str) -> set[tuple[str, str]]:
-    """(tipo, número) de cada norma citada con su año («Resolución 000229 de 2020», «Decreto 2591 del 19 de noviembre de 1991»)."""
-    return {_clave_de_norma(m) for m in _REFERENCIA_A_NORMA.finditer(texto)}
+def normas_del_caso(texto: str) -> frozenset[tuple[str, str]]:
+    """(tipo, número) de las normas de un texto cuya fecha puede ser un dato del caso y no solo de la norma: toda
+    resolución, acuerdo o circular que cite (suelen ser actos de las partes, de cualquier forma que se escriba su fecha) y
+    toda norma, de cualquier tipo, que el texto fecha por completo («Resolución 0452 del 05/10/2026»). Una ley o un decreto
+    citados solo por su número o su año («Decreto 2591 de 1991») no entran: su fecha es de la norma y no la dice el caso."""
+    claves = {
+        k
+        for k in (_clave_de_norma(m) for m in _MENCION_DE_NORMA.finditer(texto))
+        if k[0] not in _TIPOS_DE_NORMA_GENERAL
+    }
+    claves |= {_clave_de_norma(m) for m in _REFERENCIA_A_NORMA.finditer(texto) if fechas(m.group())}
+    return frozenset(claves)
 
 
 def sin_normas(texto: str, conservar: frozenset[tuple[str, str]] | set[tuple[str, str]] = frozenset()) -> str:
     """Quita del texto las referencias a normas (número, año y fecha de la norma), que no son datos del caso, salvo las
-    que los documentos del caso también citan (`conservar`): esas pueden ser un acto del caso y su fecha se comprueba."""
+    de `conservar` (`normas_del_caso` de los documentos): esas pueden ser un acto del caso y su fecha se comprueba."""
     return _REFERENCIA_A_NORMA.sub(lambda m: m.group() if _clave_de_norma(m) in conservar else " ", texto)
 
 
@@ -239,9 +257,18 @@ def es_institucion_nacional(nombre: str) -> bool:
 
 
 _SIGLA_SIN_ANIO = re.compile(r"(?<![\w\-‑–/.])(SU|T|C)[-‑–](\d{3,4})(?![\dA-Za-z/]|[-‑–.]\w)")
-_INTRODUCE_UNA_SENTENCIA = re.compile(
-    r"(?:sentencias?|providencias?|fallos?|jurisprudencia|corte\s+constitucional)[^\n.;]{0,25}$", re.I
+_PRESENTADA_COMO_SENTENCIA = re.compile(
+    r"(?:\b(?:sentencias?|providencias?|fallos?|jurisprudencia|corte\s+constitucional)\b[^\n.;]{0,25}|\b(?:la|las)\s+)$", re.I
 )
+
+
+def _siglas_sin_anio(texto: str, presentadas_como_sentencia: bool) -> set[tuple[str, int]]:
+    sin_sentencias = RE_SENTENCIA.sub(" ", texto)
+    return {
+        (m.group(1), int(m.group(2)))
+        for m in _SIGLA_SIN_ANIO.finditer(sin_sentencias)
+        if bool(_PRESENTADA_COMO_SENTENCIA.search(sin_sentencias[max(0, m.start() - 40) : m.start()])) == presentadas_como_sentencia
+    }
 
 
 def siglas_sin_anio(texto: str) -> set[tuple[str, int]]:
@@ -252,9 +279,10 @@ def siglas_sin_anio(texto: str) -> set[tuple[str, int]]:
 def siglas_de_codigo(texto: str) -> set[tuple[str, int]]:
     """Las siglas sin año de un texto que no se presentan como una sentencia («diagnóstico C-349», «formulario SU-1234»):
     el mismo código en el texto del modelo no es una sentencia mencionada sin año."""
-    sin_sentencias = RE_SENTENCIA.sub(" ", texto)
-    return {
-        (m.group(1), int(m.group(2)))
-        for m in _SIGLA_SIN_ANIO.finditer(sin_sentencias)
-        if not _INTRODUCE_UNA_SENTENCIA.search(sin_sentencias[max(0, m.start() - 40) : m.start()])
-    }
+    return _siglas_sin_anio(texto, False)
+
+
+def siglas_presentadas_como_sentencia(texto: str) -> set[tuple[str, int]]:
+    """Las siglas sin año que el texto presenta como una sentencia («la sentencia C-349», «según la C-349»): un código con
+    el mismo número en el expediente no las excusa."""
+    return _siglas_sin_anio(texto, True)

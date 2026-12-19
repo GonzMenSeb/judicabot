@@ -244,7 +244,7 @@ def datos_ajenos(texto: str, ing: Ingesta) -> list[str]:
         if v and re.match(r"\d{4}-\d{2}-\d{2}", v)
     }
 
-    cuis, nums, fechas = _identificadores(texto, frozenset(lectura.referencias_a_normas(visibles)))
+    cuis, nums, fechas = _identificadores(texto, lectura.normas_del_caso(visibles))
     msgs = [
         f"{BLOQUEA}El radicado {c} que aparece en el texto no figura en ningún documento del caso."
         for c in sorted(cuis - cuis_doc)
@@ -281,14 +281,16 @@ def _identifica_a_la_parte(norm: str, m: re.Match[str]) -> bool:
     return bool(_MARCA_DE_PARTE.search(cerca) or _MARCA_DE_CASO.search(norm))
 
 
-def _menciones_de_la_parte(campos: list[str], patron: re.Pattern[str]) -> list[tuple[str, re.Match[str], str]]:
+def _menciones_de_la_parte(campos: list[str], patron: re.Pattern[str]) -> list[tuple[str, bool]]:
+    """Cada oración que nombra a la parte, con si alguna de sus apariciones del nombre identifica a la parte concreta."""
     menciones = []
     for campo in campos:
         for inicio, fin, _ in _oraciones(campo):
             oracion = campo[inicio:fin]
             norm = f" {normalizar_texto(oracion, False)} "
-            if m := patron.search(norm):
-                menciones.append((oracion, m, norm))
+            apariciones = list(patron.finditer(norm))
+            if apariciones:
+                menciones.append((oracion, any(_identifica_a_la_parte(norm, m) for m in apariciones)))
     return menciones
 
 
@@ -307,7 +309,7 @@ def guardia_p3(consideraciones: ConsideracionesLLM, metadatos: Metadatos) -> lis
             continue
         menciones = _menciones_de_la_parte(campos, patron)
         if menciones and lectura.es_institucion_nacional(nombre):
-            menciones = [x for x in menciones if _identifica_a_la_parte(x[2], x[1])]
+            menciones = [x for x in menciones if x[1]]
             if not menciones:
                 continue
         frase = ""
@@ -354,6 +356,7 @@ def subconjunto_citas(caso: CasoConcretoLLM, citas: list[CitaVerificada], ing: I
             msgs.append(f"{BLOQUEA}El marcador [[CITA:{id_}]] usa una cita rechazada ({cita.sentencia_original}).")
     completas, sin_anio = _menciones_sueltas(texto)
     codigos_del_caso = lectura.siglas_de_codigo("\n\n".join(ing.textos_visibles())) if ing is not None else set()
+    codigos_del_caso -= lectura.siglas_presentadas_como_sentencia(texto)
     for clave in sorted(completas - claves):
         msgs.append(
             f"{BLOQUEA}La sentencia {clave} se menciona fuera de un marcador y no está entre las citas verificadas."
