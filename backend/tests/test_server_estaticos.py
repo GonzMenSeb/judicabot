@@ -196,17 +196,23 @@ def cliente_con_clave(estaticos_tmp, monkeypatch) -> TestClient:
     return TestClient(server.app, base_url="http://127.0.0.1", follow_redirects=False)
 
 
-@pytest.mark.parametrize("ruta", ["/", "/segunda/caso-1/fallo", HASH_JS, "/favicon.svg"])
-def test_con_clave_la_shell_y_los_assets_exigen_acceso(cliente_con_clave, ruta):
+@pytest.mark.parametrize("ruta", ["/", "/segunda/caso-1/fallo", "/favicon.svg"])
+def test_con_clave_la_navegacion_a_la_shell_exige_acceso(cliente_con_clave, ruta):
     r = cliente_con_clave.get(ruta)
     assert r.status_code == 303 and r.headers["location"] == "/login"
+
+
+def test_con_clave_los_modulos_exigen_acceso_y_no_devuelven_el_formulario(cliente_con_clave):
+    r = cliente_con_clave.get(HASH_JS)
+    assert r.status_code == 401 and r.json() == {"detail": acceso.SESION_VENCIDA}
+    assert "location" not in r.headers
 
 
 def test_con_clave_la_pantalla_de_acceso_sigue_funcionando(cliente_con_clave):
     r = cliente_con_clave.get("/login")
     assert r.status_code == 200 and 'name="password"' in r.text
-    assert r.headers["cache-control"] == "no-cache"
-    assert r.headers["content-security-policy"] == estaticos.CSP
+    assert r.headers["cache-control"] == "no-store"
+    assert r.headers["content-security-policy"] == acceso.CSP_FORMULARIO
 
     mal = cliente_con_clave.post("/login", content="password=otra", headers=FORM)
     assert mal.status_code == 401 and 'name="password"' in mal.text
