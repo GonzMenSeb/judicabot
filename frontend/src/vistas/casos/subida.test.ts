@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ErrorApi } from "../../api";
+import { ErrorApi, MENSAJE_SESION_VENCIDA, sesionVencida } from "../../api";
 import { archivoDe, XhrFalso } from "./utilesPrueba";
 import { buscarRepetidos, consejoOmitidos, cuerpoCaso, MENSAJE_RED, mensajeArchivoIlegible, mensajeError, primerArchivoIlegible, resumenOmitidos, subirCaso } from "./subida";
 import { json, simularFetch } from "./utilesPrueba";
@@ -50,6 +50,20 @@ describe("subirCaso", () => {
     expect(error).toBeInstanceOf(ErrorApi);
     expect((error as ErrorApi).estado).toBe(422);
     expect(mensajeError(error, "x")).toBe("Campo requerido");
+  });
+
+  it("rechaza con el aviso de sesión vencida ante un 401 y marca la sesión", async () => {
+    sesionVencida.value = false;
+    const promesa = subirCaso(cuerpoCaso(lista, ""), vi.fn());
+    XhrFalso.ultimo!.responder(401, { detail: "No autenticado" });
+    const error = (await promesa.catch((e: unknown) => e)) as ErrorApi;
+    expect(error.estado).toBe(401);
+    expect(mensajeError(error, "x")).toBe(MENSAJE_SESION_VENCIDA);
+    expect(sesionVencida.value).toBe(true);
+    const otra = subirCaso(cuerpoCaso(lista, ""), vi.fn());
+    XhrFalso.ultimo!.responder(200, { id: "c-2", n_insumos: 1 });
+    await otra;
+    expect(sesionVencida.value).toBe(false);
   });
 
   it("rechaza con estado 0 ante un fallo de red", async () => {

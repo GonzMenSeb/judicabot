@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { comprobarSesion } from "./cliente";
+import { sesionVencida } from "./sesion";
 
 export interface Evento {
   n: number;
@@ -52,10 +54,12 @@ export function conectarEventos(url: string, alCambiar: (cambio: Cambio) => void
   let cerrado = false;
   let fuente: EventSource | null = null;
   let temporizador: ReturnType<typeof setTimeout> | undefined;
+  let reanudar: (() => void) | undefined;
 
   const cerrar = () => {
     cerrado = true;
     clearTimeout(temporizador);
+    reanudar?.();
     fuente?.close();
     fuente = null;
   };
@@ -82,6 +86,19 @@ export function conectarEventos(url: string, alCambiar: (cambio: Cambio) => void
     actual.addEventListener("error", () => {
       actual.close();
       if (cerrado) return;
+      void comprobarSesion().then((sesion) => {
+        if (sesion !== "vencida" || cerrado || fuente !== actual || !sesionVencida.value) return;
+        clearTimeout(temporizador);
+        alCambiar({ conexion: "fallido" });
+        reanudar = sesionVencida.subscribe((vencida) => {
+          if (vencida) return;
+          reanudar?.();
+          reanudar = undefined;
+          fallos = 0;
+          alCambiar({ conexion: "conectando" });
+          abrir();
+        });
+      });
       fallos += 1;
       if (fallos > MAX_FALLOS) {
         alCambiar({ conexion: "fallido" });
