@@ -37,6 +37,7 @@
 .ia-proximamente { color: var(--suave); font-size: 0.86rem; }
 
 .ia [aria-invalid="true"] { border-color: var(--mal); }
+.ia-origen { display: block; margin-top: 0.4rem; color: var(--suave); font-size: 0.86rem; }
 .ia-error { margin-top: 0.3rem; color: var(--mal); font-size: 0.86rem; }
 .campo .ia-aviso-campo { display: block; margin-top: 0.3rem; color: var(--alerta); font-size: 0.86rem; }
 
