@@ -45,6 +45,7 @@ _VARIABLES = {
 
 _LOCK = threading.RLock()
 _APLICADAS: dict[str, str] = {}
+_ORIGINALES: dict[str, str | None] = {}
 
 
 class _Estricto(BaseModel):
@@ -248,6 +249,10 @@ def actualizar(archivo: Path, cambios: Preferencias) -> Preferencias:
 
 
 def aplicar_entorno(prefs: Preferencias) -> None:
+    """Pone lo guardado en las variables TUTELA2_* de este proceso, que es donde lo leen la configuración y el grafo.
+
+    Una variable que el servidor ya traía al arrancar se recuerda la primera vez que se pisa y se devuelve cuando lo guardado
+    desaparece (se borró o se editó el archivo, o dejó de poderse leer); una que solo existía por lo guardado se quita."""
     datos = _a_dict(prefs)
     fijar: dict[str, str] = {}
     for ruta, variable in _VARIABLES.items():
@@ -258,9 +263,21 @@ def aplicar_entorno(prefs: Preferencias) -> None:
             fijar[variable] = str(valor)
     with _LOCK:
         for variable, valor in _APLICADAS.items():
-            if variable not in fijar and os.environ.get(variable) == valor:
+            if variable in fijar:
+                continue
+            original = _ORIGINALES.pop(variable, None)
+            if os.environ.get(variable) != valor:
+                continue
+            if original is None:
                 del os.environ[variable]
-        os.environ.update(fijar)
+            else:
+                os.environ[variable] = original
+        for variable in fijar:
+            if variable not in _APLICADAS or os.environ.get(variable) != _APLICADAS[variable]:
+                _ORIGINALES[variable] = os.environ.get(variable)
+        for variable, valor in fijar.items():
+            if os.environ.get(variable) != valor:
+                os.environ[variable] = valor
         _APLICADAS.clear()
         _APLICADAS.update(fijar)
 

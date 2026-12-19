@@ -410,9 +410,13 @@ def _preferencias() -> Path:
 
 
 def preferencias_efectivas() -> Preferencias:
+    """Lo que rige ahora: el archivo se vuelve a leer cada vez y las variables de este proceso se ajustan a lo que dice,
+    así que borrarlo o editarlo a mano con el servidor encendido surte efecto sin reiniciar."""
     from tutela2 import preferencias
 
-    return preferencias.efectivas(preferencias.leer(_preferencias()))
+    guardadas = preferencias.leer(_preferencias())
+    preferencias.aplicar_entorno(guardadas)
+    return preferencias.efectivas(guardadas)
 
 
 def modelo_actual() -> str:
