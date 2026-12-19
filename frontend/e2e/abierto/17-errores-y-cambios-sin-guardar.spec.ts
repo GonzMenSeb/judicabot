@@ -38,7 +38,7 @@ test("Documentos: un caso que ya se inició en otra pestaña muestra lo que dijo
   await correr(request, id, { cmd: "iniciar" });
 
   await page.getByRole("button", { name: "Guardar cambios" }).click();
-  await expect(page.locator(".docs-accion")).toContainText("El caso ya se inició; la revisión de documentos ya no es posible. Lo que cambió en esta pantalla no se guardó.");
+  await expect(page.locator(".docs-accion")).toContainText("El caso ya se inició; la revisión de documentos ya no es posible. Lo que cambió en los roles y en los datos del auto no se guardó.");
   await expect(page.getByText("Ya hay una ejecución en curso")).toHaveCount(0);
   await expect(page.locator(".docs-accion").getByRole("link", { name: "Ver el borrador" })).toBeVisible();
 });
@@ -76,7 +76,7 @@ test("Documentos: vaciar el accionante dice que se usa el nombre leído, antes y
   const leido = await accionante.inputValue();
   expect(leido).not.toBe("");
   await accionante.fill("   ");
-  await expect(page.getByText(`Vacío: al guardar se usará el nombre leído del expediente (${leido})`)).toBeVisible();
+  await expect(page.getByText("Vacío: al guardar se usará el nombre leído del expediente")).toBeVisible();
   await page.getByRole("button", { name: "Guardar cambios" }).click();
   await expect(page.getByText("Cambios guardados.")).toBeVisible();
   await expect(page.getByText(`«Accionante» quedó con el nombre leído del expediente (${leido})`)).toBeVisible();

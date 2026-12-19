@@ -161,7 +161,7 @@ function VistaDocumentos({ caso }: { caso: string }) {
   const partes = [
     nRoles ? plural(nRoles, "rol cambiado", "roles cambiados") : null,
     nAuto ? "datos del auto editados" : null,
-    terminoSucio ? "término editado" : null,
+    terminoSucio && terminoEditable ? "término editado" : null,
   ].filter((p): p is string => p !== null);
   const resumenCambios = partes.length ? `${partes.length > 1 ? `${partes.slice(0, -1).join(", ")} y ${partes[partes.length - 1]}` : partes[0]}.` : null;
   // Lo que solo se puede guardar desde aquí: con la lectura en marcha o sin forma de guardarlo no hay nada que proteger.
@@ -177,12 +177,11 @@ function VistaDocumentos({ caso }: { caso: string }) {
           enlace: { texto: "Ver el proceso", href: hrefEtapa(caso, "proceso") },
         });
       } else {
-        // El caso cambió desde otra pestaña, otro equipo o la línea de comandos: lo que había en pantalla ya no se puede aplicar.
-        const sinGuardar = nRoles > 0 || nAuto > 0 || terminoSucio ? " Lo que cambió en esta pantalla no se guardó." : "";
+        // El caso cambió desde otra pestaña, otro equipo o la línea de comandos: los roles y el auto ya no se pueden aplicar; el término sí.
+        const sinGuardar = nRoles > 0 || nAuto > 0 ? " Lo que cambió en los roles y en los datos del auto no se guardó." : "";
         setAviso({ tipo: "alerta", texto: `${prefijo}${error.message}${sinGuardar}` });
         setCambios({});
         setEdicion({});
-        setEdTermino({});
         setErroresServidor({});
       }
       void cargar();

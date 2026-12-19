@@ -688,8 +688,8 @@ def omitir_jev(job_id: str) -> dict[str, bool]:
 
 
 FALLO_REVISION = (
-    "No se pudo guardar la revisión por un error del servidor: sus cambios no se guardaron. "
-    "Intente de nuevo; si persiste, avise a quien administra la herramienta."
+    "No se pudo guardar la revisión por un error del servidor; lo guardado puede haber quedado incompleto. "
+    "Intente de nuevo y compruebe los datos que muestra la pantalla; si persiste, avise a quien administra la herramienta."
 )
 
 

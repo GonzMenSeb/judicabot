@@ -2583,7 +2583,7 @@ describe("Documentos: un 409 no siempre es «ejecución en curso»", () => {
     fireEvent.click(screen.getByRole("button", { name: "Guardar cambios" }));
 
     const alerta = await screen.findByText(new RegExp(YA_INICIADO));
-    expect(alerta.textContent).toBe(`${YA_INICIADO} Lo que cambió en esta pantalla no se guardó.`);
+    expect(alerta.textContent).toBe(`${YA_INICIADO} Lo que cambió en los roles y en los datos del auto no se guardó.`);
     expect(screen.queryByText("Ya hay una ejecución en curso para este caso.")).toBeNull();
     expect(screen.queryByRole("link", { name: "Ver el proceso" })).toBeNull();
     await waitFor(() => expect(screen.getByText("La redacción terminó. Revise el borrador y tome su decisión.")).toBeTruthy());
@@ -2591,8 +2591,35 @@ describe("Documentos: un 409 no siempre es «ejecución en curso»", () => {
     expect(screen.queryByText(/Los roles cambiados se aplican al guardar/)).toBeNull();
   });
 
+  it("si el caso ya se inició, el término editado sigue ahí y se puede guardar aparte", async () => {
+    let iniciado = false;
+    base(estadoRevision(), {
+      "GET /api/casos/c1/estado": () => ok(iniciado ? { ...estadoRevision(), estado: "esperando_decision" } : estadoRevision()),
+      "GET /api/casos/c1/termino": () => ok(TERMINO_PROPUESTO),
+      "PUT /api/casos/c1/revision": () => {
+        iniciado = true;
+        return fallo(409, YA_INICIADO);
+      },
+      "PUT /api/casos/c1/termino": () => ok({ ...TERMINO_PROPUESTO, por_defecto: false }),
+    });
+    render(<Documentos caso="c1" />);
+    await cambiarRol();
+    await grupoTermino();
+    fireEvent.input(campo("Plazo (días)"), { target: { value: "30" } });
+    fireEvent.click(screen.getByRole("button", { name: "Guardar cambios" }));
+
+    await screen.findByText(/El caso ya se inició/);
+    await waitFor(() => expect(screen.getByText("La redacción terminó. Revise el borrador y tome su decisión.")).toBeTruthy());
+    expect(campo("Plazo (días)").value).toBe("30");
+    const barra = document.querySelector(".docs-accion") as HTMLElement;
+    expect(within(barra).getByText("término editado.")).toBeTruthy();
+    expect(within(barra).queryByText(/rol cambiado/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Guardar término" }));
+    await waitFor(() => expect(toasts.value.some((t) => t.texto === "Término guardado.")).toBe(true));
+  });
+
   it("un fallo interno (500) muestra su mensaje, no «ejecución en curso»", async () => {
-    const texto = "No se pudo guardar la revisión por un error del servidor: sus cambios no se guardaron. Intente de nuevo; si persiste, avise a quien administra la herramienta.";
+    const texto = "No se pudo guardar la revisión por un error del servidor; lo guardado puede haber quedado incompleto. Intente de nuevo y compruebe los datos que muestra la pantalla; si persiste, avise a quien administra la herramienta.";
     base(estadoRevision(), { "PUT /api/casos/c1/revision": () => fallo(500, texto) });
     render(<Documentos caso="c1" />);
     await cambiarRol();
@@ -2626,7 +2653,9 @@ describe("Documentos: vaciar el accionante o la accionada", () => {
     fireEvent.input(campoAuto("Accionante"), { target: { value: "   " } });
 
     const nota = document.getElementById("auto-accionante-mensaje");
-    expect(nota?.textContent).toBe("Vacío: al guardar se usará el nombre leído del expediente (MARTA QUINTERO); este campo no se puede dejar en blanco.");
+    expect(nota?.textContent).toBe(
+      "Vacío: al guardar se usará el nombre leído del expediente; este campo no se puede dejar en blanco. Si no se leyó ninguno, el auto saldrá con el marcador de «falta».",
+    );
     expect(campoAuto("Accionante").getAttribute("aria-describedby")).toBe("auto-accionante-mensaje");
 
     fireEvent.click(screen.getByRole("button", { name: "Guardar cambios" }));
@@ -2638,6 +2667,19 @@ describe("Documentos: vaciar el accionante o la accionada", () => {
     );
     expect(campoAuto("Accionante").value).toBe("MARTA QUINTERO");
     expect(document.getElementById("auto-accionante-mensaje")).toBeNull();
+  });
+
+  it("si no se leyó ningún nombre y el servidor lo deja vacío, lo dice y avisa del marcador de falta", async () => {
+    const llamadas = base(estadoRevision(), { "PUT /api/casos/c1/revision": () => ok(guardado(null)) });
+    render(<Documentos caso="c1" />);
+    await screen.findByLabelText("Rol de 001.pdf");
+    fireEvent.input(campoAuto("Accionante"), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Guardar cambios" }));
+    await waitFor(() => expect(toasts.value.some((t) => t.tipo === "alerta")).toBe(true));
+    expect(llamadas.find((l) => l.metodo === "PUT")?.cuerpo).toEqual({ auto: { accionante: null } });
+    expect(toasts.value.find((t) => t.tipo === "alerta")?.texto).toBe(
+      "«Accionante» quedó vacío: no se leyó ningún nombre en el expediente y el auto saldrá con el marcador ⟦FALTA: accionante⟧. Escriba el nombre para completarlo.",
+    );
   });
 
   it("no inventa un aviso si el nombre se cambió por otro o no había nombre leído", async () => {

@@ -53,7 +53,7 @@ export function avisosAuto(base: DatosAuto, edicion: EdicionAuto, hoy: string): 
   for (const [clave] of PARTES) {
     const leido = (base[clave] ?? "").trim();
     if (leido && edicion[clave] !== undefined && edicion[clave].trim() === "") {
-      avisos[clave] = `Vacío: al guardar se usará el nombre leído del expediente (${leido}); este campo no se puede dejar en blanco.`;
+      avisos[clave] = "Vacío: al guardar se usará el nombre leído del expediente; este campo no se puede dejar en blanco. Si no se leyó ninguno, el auto saldrá con el marcador de «falta».";
     }
   }
   return avisos;
@@ -64,13 +64,16 @@ const PARTES: readonly (readonly ["accionante" | "accionada", string])[] = [
   ["accionada", "Accionada"],
 ];
 
-/** Accionante o accionada que el usuario vació y el servidor repuso con el nombre leído del expediente (vaciarlos no los deja en blanco). */
+/** Qué pasó con el accionante o la accionada que el usuario vació: el servidor repone el nombre leído del expediente o, si no se leyó ninguno, queda el marcador de falta. */
 export function textoPartesRestauradas(enviado: Partial<DatosAuto> | undefined, guardado: DatosAuto | undefined): string | null {
   const textos = PARTES.flatMap(([clave, etiqueta]) => {
+    if (!enviado || enviado[clave] !== null) return [];
     const leido = guardado?.[clave]?.trim();
-    return enviado && enviado[clave] === null && leido
-      ? [`«${etiqueta}» quedó con el nombre leído del expediente (${leido}): este campo no se puede dejar vacío. Si no es correcto, escriba el nombre correcto.`]
-      : [];
+    return [
+      leido
+        ? `«${etiqueta}» quedó con el nombre leído del expediente (${leido}): este campo no se puede dejar vacío. Si no es correcto, escriba el nombre correcto.`
+        : `«${etiqueta}» quedó vacío: no se leyó ningún nombre en el expediente y el auto saldrá con el marcador ⟦FALTA: ${clave}⟧. Escriba el nombre para completarlo.`,
+    ];
   });
   return textos.length ? textos.join(" ") : null;
 }
