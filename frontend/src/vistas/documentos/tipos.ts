@@ -88,6 +88,8 @@ export interface EstadoCaso {
   job_activo?: string | null;
   ingesta?: ResumenIngesta;
   proveedor_llm?: ProveedorCaso | null;
+  /** El modelo que usará el caso (su config.json con las variables y las preferencias encima); null si el config no se pudo leer. */
+  modelo_llm?: string | null;
   /** Salidas o decisión de una redacción anterior sin un hilo que las respalde (o con el hilo dañado). */
   historial_perdido?: boolean;
   trabajo_previo?: string[];

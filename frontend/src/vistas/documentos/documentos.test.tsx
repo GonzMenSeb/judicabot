@@ -595,6 +595,52 @@ describe("Documentos", () => {
     await waitFor(() => expect(location.hash).toBe("#/segunda/c1/proceso"));
   });
 
+  describe("la frase junto a «Iniciar redacción» dice a quién se envía el expediente", () => {
+    const frase = async () => (await screen.findByText(/Redactar apertura y consideraciones/)).textContent;
+
+    it("con el proveedor y el modelo del servidor nombra el modelo y al proveedor que recibe el texto", async () => {
+      base(estadoRevision());
+      estadoServidor.value = servidor;
+      render(<Documentos caso="c1" />);
+      expect(await frase()).toBe("Redactar apertura y consideraciones con Sonnet 5.5 tarda unos minutos y se detiene antes de la decisión. Se envía el texto de los documentos a Anthropic.");
+    });
+
+    it("si el caso fija otro proveedor y modelo (config.json), nombra los del caso y no los del servidor", async () => {
+      base({ ...estadoRevision(), proveedor_llm: "gemini", modelo_llm: "gemini-4-argon" });
+      estadoServidor.value = servidor;
+      render(<Documentos caso="c1" />);
+      const texto = await frase();
+      expect(texto).toContain("con Gemini 4 Argon");
+      expect(texto).toContain("a Gemini (Google).");
+      expect(texto).not.toContain("Sonnet");
+      expect(texto).not.toContain("Anthropic");
+    });
+
+    it("si el caso fija otro modelo del mismo proveedor, nombra ese modelo", async () => {
+      base({ ...estadoRevision(), proveedor_llm: "anthropic", modelo_llm: "claude-haiku-5-5" });
+      estadoServidor.value = servidor;
+      render(<Documentos caso="c1" />);
+      const texto = await frase();
+      expect(texto).toContain("con Haiku 5.5");
+      expect(texto).not.toContain("Sonnet");
+    });
+
+    it("con el proveedor de prueba no dice que se envíe nada ni nombra un modelo del servidor", async () => {
+      base({ ...estadoRevision(), proveedor_llm: "fake", modelo_llm: "claude-sonnet-5-5" });
+      estadoServidor.value = servidor;
+      render(<Documentos caso="c1" />);
+      const texto = await frase();
+      expect(texto).toBe("Redactar apertura y consideraciones con el proveedor de prueba tarda unos minutos y se detiene antes de la decisión.");
+    });
+
+    it("si el servidor no informa el modelo del caso (config ilegible) conserva el del servidor", async () => {
+      base({ ...estadoRevision(), proveedor_llm: null, modelo_llm: null });
+      estadoServidor.value = servidor;
+      render(<Documentos caso="c1" />);
+      expect(await frase()).toContain("con Sonnet 5.5");
+    });
+  });
+
   it("al cerrar con Escape el diálogo de la clave devuelve el foco a «Iniciar redacción»", async () => {
     base(estadoRevision(), { "GET /api/estado-servidor": () => ok({ ...servidor, api_key: false }) });
     estadoServidor.value = { ...servidor, api_key: false };

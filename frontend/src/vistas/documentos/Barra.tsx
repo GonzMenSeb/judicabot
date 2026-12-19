@@ -13,6 +13,8 @@ export interface PropsBarra {
   /** Hay archivos agregados que la lectura no incluye: no se inicia hasta leerlos. */
   sinLeer?: boolean;
   modelo: string | null;
+  /** El proveedor que recibe el texto de los documentos al redactar; null con el proveedor de prueba, que no envía nada. */
+  enviaA?: string | null;
   guardando: boolean;
   iniciando: boolean;
   onGuardar: () => void;
@@ -23,7 +25,7 @@ export interface PropsBarra {
 
 const destino = (caso: string, etapa: string) => `#/segunda/${encodeURIComponent(caso)}/${etapa}`;
 
-export function Barra({ caso, estado, enCurso, resumenCambios, autoIlegible, autoEditable, sinLeer, modelo, guardando, iniciando, onGuardar, onIniciar, aviso }: PropsBarra) {
+export function Barra({ caso, estado, enCurso, resumenCambios, autoIlegible, autoEditable, sinLeer, modelo, enviaA, guardando, iniciando, onGuardar, onIniciar, aviso }: PropsBarra) {
   const barra = useRef<HTMLDivElement>(null);
   useBarraFija(barra);
   let texto: string;
@@ -36,7 +38,7 @@ export function Barra({ caso, estado, enCurso, resumenCambios, autoIlegible, aut
       </Boton>
     );
   } else if (estado === "revision" || estado === "incompleto") {
-    texto = `Redactar apertura y consideraciones${modelo ? ` con ${modelo}` : ""} tarda unos minutos y se detiene antes de la decisión.`;
+    texto = `Redactar apertura y consideraciones${modelo ? ` con ${modelo}` : ""} tarda unos minutos y se detiene antes de la decisión.${enviaA ? ` Se envía el texto de los documentos a ${enviaA}.` : ""}`;
     const impedimento = autoIlegible
       ? "Guarde primero los datos recuperados del auto"
       : sinLeer

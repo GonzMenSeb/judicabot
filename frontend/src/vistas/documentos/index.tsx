@@ -3,7 +3,7 @@ import type { ComponentChildren } from "preact";
 import { api, cancelable, ErrorApi, esAbortado } from "../../api";
 import { esDetalleDescarte } from "../../api/contrato";
 import type { CasoResumen, InsumosAgregados, JobInicio, ProveedorCaso, RunCuerpo, Termino, TerminoRespuesta } from "../../api/contrato";
-import { cargarEstadoServidor, enumerar, estadoServidor, jobActual, casoActual, mostrarToast, nombreModelo, plural, proveedorDelCaso, proveedorSinClave, useTitulo } from "../../estado";
+import { cargarEstadoServidor, DATOS_PROVEEDOR, enumerar, estadoServidor, jobActual, casoActual, mostrarToast, nombreModelo, plural, proveedorDelCaso, proveedorSinClave, useTitulo } from "../../estado";
 import { navegar } from "../../rutas";
 import { Aviso, Boton, Cargando, CasoNoEncontrado, DialogoSalida, Migas, Vacio } from "../../ui";
 import type { PropsVista } from "../tipos";
@@ -593,7 +593,10 @@ function VistaDocumentos({ caso }: { caso: string }) {
   const esperados = ingesta.esperados_faltantes;
   const alertas = ingesta.alertas;
   const alertasServidor = ingesta.alertas_servidor ?? [];
-  const modelo = estadoServidor.value ? nombreModelo(estadoServidor.value.modelo) : null;
+  const servidor = estadoServidor.value;
+  const proveedorDeLaRedaccion = servidor ? (estado.proveedor_llm ?? servidor.proveedor) : null;
+  const modelo = !servidor ? null : proveedorDeLaRedaccion === "fake" ? "el proveedor de prueba" : nombreModelo(estado.modelo_llm ?? servidor.modelo);
+  const enviaA = proveedorDeLaRedaccion && proveedorDeLaRedaccion !== "fake" ? DATOS_PROVEEDOR[proveedorDeLaRedaccion].nombre : null;
   const previas = salidasPrevias(estado.salidas ?? []);
 
   const repetidos = info?.mismo_radicado ?? [];
@@ -806,6 +809,7 @@ function VistaDocumentos({ caso }: { caso: string }) {
         autoEditable={editable}
         sinLeer={sinLeer.length > 0}
         modelo={modelo}
+        enviaA={enviaA}
         guardando={guardando}
         iniciando={iniciando}
         onGuardar={() => void guardar()}
