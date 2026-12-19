@@ -55,6 +55,8 @@ export interface ResumenEstado {
 export interface EstadoCaso {
   ok?: boolean;
   estado: EstadoCasoApi;
+  /** Con el caso esperando la decisión: la huella del borrador y el punto del historial que la decisión debe citar. */
+  payload?: { previo_sha256?: string | null; punto_decision?: string | null } | null;
   resumen?: ResumenEstado | null;
   error?: string | null;
   job_activo?: string | null;

@@ -790,6 +790,50 @@ describe("Decisión: versión del borrador", () => {
   });
 });
 
+describe("Decisión: el caso cambió mientras la pantalla estaba abierta", () => {
+  const enviar = () => screen.getByRole("button", { name: "Enviar decisión y redactar" }) as HTMLButtonElement;
+
+  async function enviarConElCasoCambiado(detalle: Record<string, unknown>) {
+    const llamadas = servidor({ run: () => json({ detail: detalle }, 409) });
+    await montar();
+    elegir("Confirmar");
+    escribir("Por qué, en pocas líneas", "Eje que se conserva.");
+    fireEvent.change(screen.getByLabelText("Disposición del reparo R1"), { target: { value: "REFORMULA" } });
+    fireEvent.click((await abrirDialogo()).getByRole("button", { name: "Enviar decisión" }));
+    return llamadas;
+  }
+
+  it("si otra pestaña ya envió la decisión y el fallo está listo, lo dice y lleva al fallo, no al borrador", async () => {
+    const mensaje = "El caso ya cambió: la decisión ya fue enviada y el fallo ya está generado. La suya no se aplicó.";
+    await enviarConElCasoCambiado({ codigo: "caso_cambiado", estado: "terminado", mensaje });
+    const aviso = await screen.findByRole("alert");
+    expect(within(aviso).getByText("El caso ya cambió")).toBeTruthy();
+    expect(within(aviso).getByText(mensaje)).toBeTruthy();
+    expect(within(aviso).getByRole("link", { name: "Ver el fallo" }).getAttribute("href")).toBe("#/segunda/caso-1/fallo");
+    expect(screen.queryByText(/El borrador cambió/)).toBeNull();
+    expect(screen.queryByRole("link", { name: "Revisar el borrador actual" })).toBeNull();
+    expect(screen.queryByText(/Su decisión no se envió/)).toBeNull();
+    expect(enviar().disabled).toBe(true);
+    expect((screen.getByLabelText("Por qué, en pocas líneas") as HTMLTextAreaElement).value).toBe("Eje que se conserva.");
+  });
+
+  it("si la decisión de la otra pestaña quedó a medias, manda a continuar desde Proceso", async () => {
+    const mensaje =
+      "El caso ya cambió: la decisión ya fue enviada y la generación del fallo quedó a medias. La suya no se aplicó; continúela desde Proceso con «Continuar».";
+    await enviarConElCasoCambiado({ codigo: "caso_cambiado", estado: "error", mensaje });
+    const aviso = await screen.findByRole("alert");
+    expect(within(aviso).getByText(mensaje)).toBeTruthy();
+    expect(within(aviso).getByRole("link", { name: "Ir al proceso para continuar" }).getAttribute("href")).toBe("#/segunda/caso-1/proceso");
+    expect(enviar().disabled).toBe(true);
+  });
+
+  it("un 409 de otro borrador sigue pidiendo revisar el borrador actual", async () => {
+    await enviarConElCasoCambiado({ codigo: "borrador_cambiado", mensaje: "El borrador cambió. Revise el borrador actual." });
+    expect(await screen.findByRole("link", { name: "Revisar el borrador actual" })).toBeTruthy();
+    expect(screen.queryByText("El caso ya cambió")).toBeNull();
+  });
+});
+
 describe("Decisión: disposición de los reparos según el resultado", () => {
   const disposicion = () => (screen.getByLabelText("Disposición del reparo R1") as HTMLSelectElement).value;
 

@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/preact";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Vista } from "../../api/contrato";
-import { casoActual, estadoServidor, jobActual } from "../../estado";
+import { casoActual, estadoServidor, jobActual, toasts } from "../../estado";
 import Fallo from "./index";
 
 const P = "02SegundaInstancia/C01Principal";
@@ -34,6 +34,7 @@ beforeEach(() => {
   estadoServidor.value = null;
   jobActual.value = null;
   casoActual.value = null;
+  toasts.value = [];
   location.hash = "#/segunda/c1/fallo";
   vi.stubGlobal(
     "fetch",
@@ -120,6 +121,22 @@ describe("Fallo: regenerar un fallo terminado", () => {
     fireEvent.click(within(dialogo).getByRole("button", { name: "Regenerar el fallo" }));
     await waitFor(() => expect(servidor.runs).toHaveLength(1));
     expect(location.hash).toBe("#/segunda/c1/fallo");
+    expect(jobActual.value).toBeNull();
+  });
+
+  it("si el caso ya cambió desde otra pestaña, dice el motivo del servidor y ofrece ir al paso actual, no «ejecución en curso»", async () => {
+    const mensaje = "El caso ya cambió: solo se puede regenerar el fallo de un caso que ya lo tiene, y este caso ya no lo tiene.";
+    servidor.runStatus = 409;
+    servidor.runDetalle = { codigo: "caso_cambiado", estado: "error", mensaje };
+    render(<Fallo caso="c1" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Regenerar el fallo" }));
+    const dialogo = await screen.findByRole("dialog", { name: "¿Regenerar el fallo?", hidden: true });
+    fireEvent.click(within(dialogo).getByRole("button", { name: "Regenerar el fallo" }));
+
+    await waitFor(() => expect(toasts.value.map((t) => t.texto)).toEqual([mensaje]));
+    expect(toasts.value[0]?.accion?.texto).toBe("Ir al proceso para continuar");
+    toasts.value[0]?.accion?.alHacer();
+    expect(location.hash).toBe("#/segunda/c1/proceso");
     expect(jobActual.value).toBeNull();
   });
 

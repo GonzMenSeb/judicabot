@@ -1,12 +1,13 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api, ErrorApi, esAbortado, mensajeDeError } from "../../api";
+import { esDetalleFormatoCambiado } from "../../api/contrato";
 import type { CampoFormato, Despacho, FormatoRespuesta } from "../../api/contrato";
 import { mostrarToast } from "../../estado";
 import { Aviso, Boton, Cargando, DialogoSalida } from "../../ui";
 import { Formulario } from "./Formulario";
 import { Previa } from "./Previa";
 import { useGuardiaSalida } from "./guardia";
-import { agrupar, cantidadErrores, cuerpoParaGuardar, erroresDeLongitud, esSucio, leerErrores, SIN_ERRORES, sinErroresEditados } from "./modelo";
+import { agrupar, cantidadErrores, combinarConElVigente, cuerpoParaGuardar, erroresDeLongitud, esSucio, leerErrores, SIN_ERRORES, sinErroresEditados } from "./modelo";
 import type { ErroresFormato, EstadoFormato, Plantilla } from "./modelo";
 import "./estilos.css";
 
@@ -14,13 +15,23 @@ interface Carga {
   campos: CampoFormato[];
   documentos: FormatoRespuesta["documentos"];
   guardado: EstadoFormato;
+  /** La versión del formato que esta pantalla leyó: al guardar se devuelve para no reemplazar lo que otro guardó antes. */
+  version: string;
 }
 
 const aCarga = (r: FormatoRespuesta): Carga => ({
   campos: r.campos,
   documentos: r.documentos,
   guardado: { valores: r.valores, plantilla: r.plantilla_gen },
+  version: r.version,
 });
+
+/** Lo que pasó cuando el formato ya no era el que esta pantalla leyó: se cargó el vigente con los cambios de quien edita encima. */
+interface FormatoCambiado {
+  mensaje: string;
+  choques: string[];
+  quedanCambios: boolean;
+}
 
 const mensajeDe = (e: unknown) => mensajeDeError(e, "Ocurrió un error inesperado en la pantalla. Recargue la página e intente de nuevo.");
 
@@ -39,6 +50,7 @@ export default function Formato() {
   const [guardando, setGuardando] = useState(false);
   const [errores, setErrores] = useState<ErroresFormato>(SIN_ERRORES);
   const [errorGuardado, setErrorGuardado] = useState<string | null>(null);
+  const [cambiado, setCambiado] = useState<FormatoCambiado | null>(null);
   const enfocarError = useRef(false);
   const actualRef = useRef<EstadoFormato | null>(null);
   actualRef.current = actual;
@@ -137,7 +149,23 @@ export default function Formato() {
     setActual(carga.guardado);
     setErrores(SIN_ERRORES);
     setErrorGuardado(null);
+    setCambiado(null);
     setFoco(null);
+  };
+  const etiquetaDe = (clave: string) => carga.campos.find((c) => c.clave === clave)?.etiqueta ?? clave;
+  /** El servidor no guardó nada porque otra pestaña u otra persona guardó antes: se trae lo vigente y se conserva lo que quien edita cambió. */
+  const alCambiarElFormato = async (mensaje: string, alEnviar: EstadoFormato) => {
+    try {
+      const nueva = aCarga(await api.get<FormatoRespuesta>("/api/formato"));
+      // El formulario sigue editable mientras se lee: se combina lo que hay al terminar, no lo que había al chocar.
+      const combinado = combinarConElVigente(carga.guardado, actualRef.current ?? alEnviar, nueva.guardado);
+      setCarga(nueva);
+      setActual(combinado.estado);
+      setErrores(SIN_ERRORES);
+      setCambiado({ mensaje, choques: combinado.choques, quedanCambios: esSucio(combinado.estado, nueva.guardado) });
+    } catch (e) {
+      setErrorGuardado(`${mensaje} No se pudo leer el formato actual (${mensajeDe(e)}) Recargue la página para verlo.`);
+    }
   };
   const guardar = async () => {
     if (guardando) return;
@@ -146,13 +174,14 @@ export default function Formato() {
     setGuardando(true);
     setErrorGuardado(null);
     try {
-      const respuesta = await api.put<FormatoRespuesta>("/api/formato", cuerpoParaGuardar(enviado, carga.campos));
+      const respuesta = await api.put<FormatoRespuesta>("/api/formato", { ...cuerpoParaGuardar(enviado, carga.campos), version_base: carga.version });
       const nueva = aCarga(respuesta);
       const vigente = actualRef.current ?? enviado;
       const editadoMientras = !mismoEstado(vigente, enviado);
       setCarga(nueva);
       setActual((previo) => (previo && mismoEstado(previo, enviado) ? nueva.guardado : (previo ?? nueva.guardado)));
       setErrores(SIN_ERRORES);
+      setCambiado(null);
       mostrarToast(
         editadoMientras
           ? "Formato guardado, pero quedaron cambios que escribió mientras se guardaba: revíselos y guárdelos de nuevo."
@@ -160,6 +189,10 @@ export default function Formato() {
         { tipo: editadoMientras ? "alerta" : "ok", ms: editadoMientras ? 0 : 9000 },
       );
     } catch (e) {
+      if (e instanceof ErrorApi && e.estado === 409 && esDetalleFormatoCambiado(e.detalle)) {
+        await alCambiarElFormato(e.message, actualRef.current ?? enviado);
+        return;
+      }
       const detalle = e instanceof ErrorApi && e.estado === 422 ? leerErrores(e.detalle, carga.campos, enviado.valores) : null;
       if (detalle) {
         const quedan = sinErroresEditados(detalle, enviado.valores, actualRef.current?.valores ?? enviado.valores);
@@ -183,6 +216,20 @@ export default function Formato() {
       <Aviso class="fmt-aviso">
         <strong>Los casos nuevos usan el formato guardado automáticamente.</strong> {AVISO_CASOS_EXISTENTES}
       </Aviso>
+      {cambiado && (
+        <Aviso tipo="alerta" titulo="El formato cambió desde otra pestaña" class="fmt-aviso">
+          <p>
+            {cambiado.mensaje} Ya se cargó el formato que hay guardado ahora
+            {cambiado.quedanCambios ? ", con sus cambios encima: revíselos y guárdelos de nuevo." : "; lo guardado ya incluye lo que usted había escrito."}
+          </p>
+          {cambiado.choques.length > 0 && (
+            <p>
+              También cambió {cambiado.choques.length === 1 ? "este dato" : "estos datos"} en la otra pestaña: {cambiado.choques.map(etiquetaDe).join(", ")}. Se conservó lo suyo;
+              confirme que es lo que quiere.
+            </p>
+          )}
+        </Aviso>
+      )}
       <div id="fmt-error-guardado">
         {(nErrores > 0 || errores.generales.length > 0) && (
           <Aviso tipo="error" titulo="El formato no se guardó" class="fmt-aviso">

@@ -3,6 +3,7 @@ import { api, ErrorApi } from "../../api";
 import type { JobInicio, ProveedorCaso } from "../../api/contrato";
 import { cargarEstadoServidor, DATOS_PROVEEDOR, estadoServidor, proveedorSinClave } from "../../estado";
 import { Aviso, Boton, Dialogo } from "../../ui";
+import { esCasoCambiado } from "../casoCambiado";
 import { esBorradorCambiado } from "../versionBorrador";
 import { avisosDeAlcance } from "./alcance";
 import type { CorreccionCuerpo } from "./tipos";
@@ -90,7 +91,7 @@ export function DialogoCorrecciones({ abierto, caso, previo, proveedor, onRecarg
       onEnviado(job_id);
     } catch (e) {
       setEnviando(false);
-      if (esBorradorCambiado(e)) setObsoleto(true);
+      if (esBorradorCambiado(e) || esCasoCambiado(e)) setObsoleto(true);
       setError(e instanceof ErrorApi ? e.message : "No se pudo enviar la solicitud. Revise la conexión e intente de nuevo.");
     }
   }

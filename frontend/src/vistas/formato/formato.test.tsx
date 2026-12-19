@@ -18,6 +18,7 @@ const respuestaBase = (): FormatoRespuesta => ({
   valores: structuredClone(VALORES_MOCK),
   plantilla_gen: "B",
   documentos: DOCUMENTOS_MOCK,
+  version: "v1",
 });
 
 const json = (cuerpo: unknown, estado = 200) =>
@@ -456,6 +457,150 @@ describe("campos obligatorios, líneas largas y avisos de guardado", () => {
     fireEvent.click(screen.getByRole("button", { name: "Guardar formato" }));
     await waitFor(() => expect(barra()).toBeNull());
     expect(llamadas.filter((l) => l.metodo === "PUT").at(-1)?.cuerpo?.valores.juez).toBe("JUEZ ESCRITO MIENTRAS GUARDA");
+  });
+
+  it("envía la versión que leyó y toma la que devuelve el servidor para el siguiente guardado", async () => {
+    let n = 1;
+    simular((l) => {
+      if (l.metodo === "PUT" && l.cuerpo) return json({ ...respuestaBase(), valores: l.cuerpo.valores, plantilla_gen: l.cuerpo.plantilla_gen, version: `v${++n}` });
+      return json(respuestaBase());
+    });
+    await montar();
+    escribir("Nombre del juez", "UNO");
+    fireEvent.click(screen.getByRole("button", { name: "Guardar formato" }));
+    await waitFor(() => expect(barra()).toBeNull());
+    escribir("Nombre del juez", "DOS");
+    fireEvent.click(screen.getByRole("button", { name: "Guardar formato" }));
+    await waitFor(() => expect(llamadas.filter((l) => l.metodo === "PUT")).toHaveLength(2));
+    expect(llamadas.filter((l) => l.metodo === "PUT").map((l) => l.cuerpo?.version_base)).toEqual(["v1", "v2"]);
+  });
+
+  describe("cuando otra pestaña guardó antes", () => {
+    const MENSAJE =
+      "El formato cambió desde que abrió esta pantalla: otra pestaña u otra persona lo guardó. Sus cambios no se guardaron para no reemplazar los de esa persona.";
+    const otraPestana = (cambios: Partial<typeof VALORES_MOCK>, plantilla: "A" | "B" = "B") => ({
+      ...respuestaBase(),
+      valores: { ...structuredClone(VALORES_MOCK), ...cambios },
+      plantilla_gen: plantilla,
+      version: "v2",
+    });
+
+    function servidorConOtraPestana(vigente: ReturnType<typeof otraPestana>) {
+      let guardado = false;
+      simular((l) => {
+        if (l.metodo === "PUT" && l.cuerpo) {
+          if (!guardado && l.cuerpo.version_base !== vigente.version) {
+            guardado = true;
+            return json({ detail: { codigo: "formato_cambiado", mensaje: MENSAJE } }, 409);
+          }
+          return json({ ...vigente, valores: l.cuerpo.valores, plantilla_gen: l.cuerpo.plantilla_gen, version: "v3" });
+        }
+        return json(guardado ? vigente : respuestaBase());
+      });
+    }
+
+    it("no da por guardado lo que no se guardó: conserva lo suyo, trae lo de la otra pestaña y lo dice", async () => {
+      servidorConOtraPestana(otraPestana({ juez: "JUEZ NUEVO DESDE PESTAÑA B" }));
+      await montar();
+      escribir("Ciudad", "Pereira");
+      fireEvent.click(screen.getByRole("button", { name: "Guardar formato" }));
+
+      const aviso = await screen.findByText("El formato cambió desde otra pestaña");
+      const alerta = aviso.closest(".aviso") as HTMLElement;
+      expect(alerta.textContent).toContain(MENSAJE);
+      expect(alerta.textContent).toContain("con sus cambios encima: revíselos y guárdelos de nuevo");
+      expect(alerta.textContent).not.toContain("También cambió");
+      expect(caja("Ciudad").value).toBe("Pereira");
+      expect(caja("Nombre del juez").value).toBe("JUEZ NUEVO DESDE PESTAÑA B");
+      expect(barra()).not.toBeNull();
+      expect(toasts.value).toEqual([]);
+
+      fireEvent.click(screen.getByRole("button", { name: "Guardar formato" }));
+      await waitFor(() => expect(barra()).toBeNull());
+      const puts = llamadas.filter((l) => l.metodo === "PUT");
+      expect(puts.map((l) => l.cuerpo?.version_base)).toEqual(["v1", "v2"]);
+      expect(puts[1]?.cuerpo?.valores).toMatchObject({ ciudad: "Pereira", juez: "JUEZ NUEVO DESDE PESTAÑA B" });
+      expect(screen.queryByText("El formato cambió desde otra pestaña")).toBeNull();
+      expect(toasts.value[0]?.tipo).toBe("ok");
+    });
+
+    it("lo que se escribe mientras se trae el formato vigente tampoco se pierde", async () => {
+      let soltar: () => void = () => {};
+      const lectura = new Promise<void>((ok) => (soltar = ok));
+      const vigente = otraPestana({ juez: "JUEZ NUEVO DESDE PESTAÑA B" });
+      let chocado = false;
+      simular(async (l) => {
+        if (l.metodo === "PUT") {
+          chocado = true;
+          return json({ detail: { codigo: "formato_cambiado", mensaje: MENSAJE } }, 409);
+        }
+        if (chocado) {
+          await lectura;
+          return json(vigente);
+        }
+        return json(respuestaBase());
+      });
+      await montar();
+      escribir("Ciudad", "Pereira");
+      fireEvent.click(screen.getByRole("button", { name: "Guardar formato" }));
+      await waitFor(() => expect(llamadas.filter((l) => l.metodo === "GET")).toHaveLength(2));
+      escribir("Nombre del despacho (encabezado del fallo)", "DESPACHO ESCRITO MIENTRAS SE TRAE LO VIGENTE");
+      fireEvent.click(screen.getByRole("radio", { name: /Generación A/ }));
+
+      soltar();
+      await screen.findByText("El formato cambió desde otra pestaña");
+      expect(caja("Ciudad").value).toBe("Pereira");
+      expect(caja("Nombre del despacho (encabezado del fallo)").value).toBe("DESPACHO ESCRITO MIENTRAS SE TRAE LO VIGENTE");
+      expect((screen.getByRole("radio", { name: /Generación A/ }) as HTMLInputElement).checked).toBe(true);
+      expect(caja("Nombre del juez").value).toBe("JUEZ NUEVO DESDE PESTAÑA B");
+      expect(barra()).not.toBeNull();
+    });
+
+    it("si las dos pestañas cambiaron el mismo dato, conserva el suyo y lo nombra", async () => {
+      servidorConOtraPestana(otraPestana({ juez: "JUEZ DE LA OTRA PESTAÑA" }));
+      await montar();
+      escribir("Nombre del juez", "MI JUEZ");
+      fireEvent.click(screen.getByRole("button", { name: "Guardar formato" }));
+
+      const alerta = (await screen.findByText("El formato cambió desde otra pestaña")).closest(".aviso") as HTMLElement;
+      expect(alerta.textContent).toContain("También cambió este dato en la otra pestaña: Nombre del juez. Se conservó lo suyo");
+      expect(caja("Nombre del juez").value).toBe("MI JUEZ");
+    });
+
+    it("si la otra pestaña guardó justo lo que se había escrito, no deja cambios pendientes", async () => {
+      servidorConOtraPestana(otraPestana({ ciudad: "Pereira" }));
+      await montar();
+      escribir("Ciudad", "Pereira");
+      fireEvent.click(screen.getByRole("button", { name: "Guardar formato" }));
+
+      const alerta = (await screen.findByText("El formato cambió desde otra pestaña")).closest(".aviso") as HTMLElement;
+      expect(alerta.textContent).toContain("lo guardado ya incluye lo que usted había escrito");
+      expect(barra()).toBeNull();
+    });
+
+    it("descartar quita el aviso y deja el formato vigente", async () => {
+      servidorConOtraPestana(otraPestana({ juez: "JUEZ NUEVO DESDE PESTAÑA B" }));
+      await montar();
+      escribir("Ciudad", "Pereira");
+      fireEvent.click(screen.getByRole("button", { name: "Guardar formato" }));
+      await screen.findByText("El formato cambió desde otra pestaña");
+      fireEvent.click(screen.getByRole("button", { name: "Descartar" }));
+      expect(screen.queryByText("El formato cambió desde otra pestaña")).toBeNull();
+      expect(caja("Ciudad").value).toBe(VALORES_MOCK.ciudad);
+      expect(caja("Nombre del juez").value).toBe("JUEZ NUEVO DESDE PESTAÑA B");
+    });
+
+    it("si no se puede leer el formato vigente, lo dice y no pierde lo escrito", async () => {
+      simular((l) => (l.metodo === "PUT" ? json({ detail: { codigo: "formato_cambiado", mensaje: MENSAJE } }, 409) : l.ruta === "/api/formato" && llamadas.filter((x) => x.metodo === "GET").length > 1 ? json({ detail: "x" }, 500) : json(respuestaBase())));
+      await montar();
+      escribir("Ciudad", "Pereira");
+      fireEvent.click(screen.getByRole("button", { name: "Guardar formato" }));
+      const alerta = await screen.findByText(/No se pudo leer el formato actual/);
+      expect(alerta.textContent).toContain(MENSAJE);
+      expect(alerta.textContent).toContain("Sus cambios siguen aquí.");
+      expect(caja("Ciudad").value).toBe("Pereira");
+      expect(toasts.value).toEqual([]);
+    });
   });
 
   it("sin cambios durante el guardado, el formulario toma lo que devuelve el servidor (ya recortado)", async () => {

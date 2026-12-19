@@ -186,6 +186,7 @@ const respuesta = (): FormatoRespuesta => ({
   valores: vigente.valores,
   plantilla_gen: vigente.plantilla_gen,
   documentos: DOCUMENTOS_MOCK,
+  version: JSON.stringify([vigente.valores, vigente.plantilla_gen]),
 });
 
 export const mocks: MockRuta[] = [
@@ -194,7 +195,8 @@ export const mocks: MockRuta[] = [
     metodo: "PUT",
     ruta: "/api/formato",
     respuesta: (peticion) => {
-      vigente = structuredClone(peticion.cuerpo as FormatoCuerpo);
+      const { valores, plantilla_gen } = structuredClone(peticion.cuerpo as FormatoCuerpo);
+      vigente = { valores, plantilla_gen };
       return structuredClone(respuesta());
     },
   },
