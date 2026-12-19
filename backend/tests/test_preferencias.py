@@ -806,6 +806,85 @@ def test_lo_que_muestra_la_pantalla_es_lo_que_usara_la_siguiente_redaccion(clien
         assert (cfg.llm.modelo, cfg.llm.effort) == (ia["modelo"], ia["effort"])
 
 
+def _origen(cliente, campo: str) -> dict:
+    return cliente.get("/api/ia").json()["origen"][campo]
+
+
+def test_borrar_el_archivo_con_el_servidor_encendido_devuelve_los_valores_por_defecto(cliente, archivo):
+    assert cliente.put("/api/ia", json={"proveedor": "gemini", "modelo": "claude-haiku-5-5"}).status_code == 200
+    assert archivo.exists() and os.environ["TUTELA2_MODELO"] == "claude-haiku-5-5"
+    archivo.unlink()
+    ia = cliente.get("/api/ia").json()
+    assert (ia["proveedor"], ia["modelo"]) == ("anthropic", "claude-sonnet-5-5")
+    assert ia["origen"]["proveedor"] == ia["origen"]["modelo"] == {"fuente": "defecto", "variable": None}
+    assert "TUTELA2_MODELO" not in os.environ and "TUTELA2_PROVEEDOR_LLM" not in os.environ
+    estado = cliente.get("/api/estado-servidor").json()
+    assert (estado["proveedor"], estado["modelo"]) == ("anthropic", "claude-sonnet-5-5")
+
+
+def test_editar_a_mano_el_archivo_surte_efecto_sin_reiniciar_y_sigue_siendo_lo_guardado(cliente, archivo):
+    assert cliente.put("/api/ia", json={"modelo": "claude-haiku-5-5"}).status_code == 200
+    datos = json.loads(archivo.read_text(encoding="utf-8"))
+    archivo.write_text(json.dumps({**datos, "modelo": "claude-opus-5-5", "effort": "low"}), encoding="utf-8")
+    ia = cliente.get("/api/ia").json()
+    assert (ia["modelo"], ia["effort"]) == ("claude-opus-5-5", "low")
+    assert ia["origen"]["modelo"] == ia["origen"]["effort"] == {"fuente": "guardado", "variable": None}
+    assert os.environ["TUTELA2_MODELO"] == "claude-opus-5-5" and os.environ["TUTELA2_EFFORT"] == "low"
+    assert cliente.get("/api/estado-servidor").json()["modelo"] == "claude-opus-5-5"
+
+
+def test_lo_guardado_pisa_la_variable_del_servidor_y_al_borrar_el_archivo_vuelve_esa_variable(cliente, archivo, monkeypatch):
+    monkeypatch.setenv("TUTELA2_MODELO", "claude-opus-5-5")
+    assert _origen(cliente, "modelo") == {"fuente": "entorno", "variable": "TUTELA2_MODELO"}
+    assert cliente.put("/api/ia", json={"modelo": "claude-haiku-5-5"}).status_code == 200
+    ia = cliente.get("/api/ia").json()
+    assert ia["modelo"] == "claude-haiku-5-5" and ia["origen"]["modelo"] == {"fuente": "guardado", "variable": None}
+    archivo.unlink()
+    ia = cliente.get("/api/ia").json()
+    assert ia["modelo"] == "claude-opus-5-5"
+    assert ia["origen"]["modelo"] == {"fuente": "entorno", "variable": "TUTELA2_MODELO"}
+    assert os.environ["TUTELA2_MODELO"] == "claude-opus-5-5"
+
+
+def test_lo_que_se_guarda_en_la_pantalla_no_pasa_por_una_variable_del_servidor(cliente, archivo):
+    assert cliente.put("/api/ia", json={"modelo": "claude-haiku-5-5", "jev": {"modo": "sombra"}}).status_code == 200
+    ia = cliente.get("/api/ia").json()
+    assert ia["origen"]["modelo"] == ia["origen"]["jev.modo"] == {"fuente": "guardado", "variable": None}
+    assert ia["origen"]["effort"] == {"fuente": "defecto", "variable": None}
+
+
+def test_un_archivo_ilegible_deja_de_regir_lo_guardado_y_el_aviso_lo_dice(cliente, archivo):
+    assert cliente.put("/api/ia", json={"modelo": "claude-haiku-5-5"}).status_code == 200
+    archivo.write_text("{no es json", encoding="utf-8")
+    ia = cliente.get("/api/ia").json()
+    assert ia["modelo"] == "claude-sonnet-5-5" and ia["origen"]["modelo"] == {"fuente": "defecto", "variable": None}
+    assert ia["aviso"] and "no se pudo leer" in ia["aviso"]
+    assert "TUTELA2_MODELO" not in os.environ
+
+
+def test_el_proveedor_del_caso_sigue_al_archivo_cuando_se_borra_con_el_servidor_encendido(cliente, caso, cfgs, archivo):
+    _guardar_proveedor_del_caso(caso, "gemini")
+    assert cliente.put("/api/ia", json={"proveedor": "anthropic"}).status_code == 200
+    assert _proveedor_del_caso(cliente) == "anthropic"
+    archivo.unlink()
+    assert _proveedor_del_caso(cliente) == "gemini"
+
+
+def test_aplicar_entorno_devuelve_el_valor_que_tenia_la_variable_antes_de_pisarla(monkeypatch):
+    monkeypatch.setenv("TUTELA2_MAX_TOKENS", "20000")
+    pref.aplicar_entorno(pref.Preferencias(max_tokens=8000))
+    assert os.environ["TUTELA2_MAX_TOKENS"] == "8000"
+    pref.aplicar_entorno(pref.Preferencias(max_tokens=9000))
+    assert os.environ["TUTELA2_MAX_TOKENS"] == "9000"
+    pref.aplicar_entorno(pref.Preferencias())
+    assert os.environ["TUTELA2_MAX_TOKENS"] == "20000"
+    pref.aplicar_entorno(pref.Preferencias(effort="low"))
+    assert os.environ["TUTELA2_MAX_TOKENS"] == "20000"
+    monkeypatch.setenv("TUTELA2_EFFORT", "max")
+    pref.aplicar_entorno(pref.Preferencias())
+    assert os.environ["TUTELA2_EFFORT"] == "max"
+
+
 def test_sin_variable_ni_preferencia_rige_el_config_json_de_cada_caso_y_la_pantalla_solo_dice_defecto(cliente, caso, archivo):
     ia = cliente.get("/api/ia").json()
     assert ia["origen"]["jev.modo"] == {"fuente": "defecto", "variable": None}

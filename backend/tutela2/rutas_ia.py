@@ -123,6 +123,7 @@ def _estado(aviso: str | None = None) -> IAEstado:
     from tutela2 import server
 
     guardadas = pref.leer(server._preferencias())
+    pref.aplicar_entorno(guardadas)
     vigentes = pref.efectivas(guardadas)
     llm, jev = cfgmod.LLMConfig(), cfgmod.JevConfig()
     claves = server.estado_servidor()
