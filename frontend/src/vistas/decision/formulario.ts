@@ -82,6 +82,23 @@ export const MSG = {
 /** El servidor no escribe en letras un plazo de 1.000.000 o más (`PLAZO_MAXIMO` en `models.py`). */
 export const PLAZO_MAXIMO = 999_999;
 export const msgPlazoMaximo = (orden: number) => `El plazo de la orden ${orden} no puede superar 999.999.`;
+export const msgMismoTermino = (orden: number) =>
+  `«Mismo término» de la orden ${orden}: no hay una orden anterior con plazo a la que referirse. Desmárquelo y fije un plazo propio, o revise el orden de los numerales.`;
+
+export function conTerminoPrevio(ordenes: DecisionCuerpo["ordenes"], claves: string[]): Set<number> {
+  const porClave = new Map(ordenes.map((_, i) => [`orden:${i}`, i]));
+  const salida = new Set<number>();
+  let conTermino = false;
+  for (const clave of new Set([...claves, ...porClave.keys()])) {
+    const i = porClave.get(clave);
+    const o = i === undefined ? undefined : ordenes[i];
+    if (i === undefined || !o) continue;
+    if (conTermino) salida.add(i);
+    if (o.verbo !== "ORDENAR") conTermino = false;
+    else if (!o.mismo_termino) conTermino = Number.isInteger(o.plazo.n) && o.plazo.n > 0 && o.plazo.n <= PLAZO_MAXIMO;
+  }
+  return salida;
+}
 
 const DECIDIDO_POR_PLACEHOLDERS = new Set(["john doe", "prueba", "caso sintetico"]);
 const TILDES: Record<string, string> = { á: "a", é: "e", í: "i", ó: "o", ú: "u", ü: "u" };
@@ -322,9 +339,11 @@ export function validar(d: DecisionCuerpo): Hallazgo[] {
   if (!d.eje) e.push({ campo: "eje", mensaje: MSG.eje });
   if (d.sustitutiva === "AMPARAR" && !d.ordenes.length) e.push({ campo: "ordenes", mensaje: MSG.sinOrdenes });
   if (d.sustitutiva === "AMPARAR" && !d.derechos.some((x) => x.disposicion === "AMPARA")) e.push({ campo: "derechos", mensaje: MSG.derechosAmparar });
+  const terminos = conTerminoPrevio(d.ordenes, d.orden_numerales);
   d.ordenes.forEach((o, i) => {
     if (!o.destinatario) e.push({ campo: `ordenes.${i}.destinatario`, mensaje: MSG.ordenIncompleta });
     if (!o.conducta) e.push({ campo: `ordenes.${i}.conducta`, mensaje: MSG.ordenIncompleta });
+    if (o.verbo === "ORDENAR" && o.mismo_termino && !terminos.has(i)) e.push({ campo: `ordenes.${i}.mismo_termino`, mensaje: msgMismoTermino(i + 1) });
     if (o.verbo === "ORDENAR" && !o.mismo_termino) {
       const n = o.plazo.n;
       if (!Number.isInteger(n)) e.push({ campo: `ordenes.${i}.plazo.n`, mensaje: MSG.plazoEntero });
@@ -393,6 +412,7 @@ export function resumenCorto(h: Hallazgo): string {
   if (campo === "derechos") return "al menos un derecho en «Ampara»";
   if (/^ordenes\.\d+\.(destinatario|conducta)$/.test(campo)) return "destinatario y conducta en cada orden";
   if (/^ordenes\.\d+\.plazo/.test(campo)) return "el plazo de cada orden";
+  if (/^ordenes\.\d+\.mismo_termino$/.test(campo)) return "corregir «Mismo término» (no hay una orden anterior con plazo)";
   if (campo === "compulsa.respecto_de") return "respecto de quién se compulsa";
   if (campo === "fecha_fallo") return "una fecha del fallo válida";
   if (campo === "fecha_oficio") return "una fecha del oficio válida";
@@ -401,7 +421,7 @@ export function resumenCorto(h: Hallazgo): string {
 }
 
 export function idDeCampo(f: Formulario, campo: string): string | null {
-  const orden = /^ordenes\.(\d+)\.(destinatario|conducta|plazo)/.exec(campo);
+  const orden = /^ordenes\.(\d+)\.(destinatario|conducta|plazo|mismo)/.exec(campo);
   if (orden) {
     const o = f.ordenes[Number(orden[1])];
     return o ? `dec-orden-${o.id}-${orden[2]}` : null;
@@ -432,13 +452,13 @@ export function idDeCampo(f: Formulario, campo: string): string | null {
   return simples[campo] ?? null;
 }
 
-export function sanear(crudo: unknown, payload: PayloadDecision | null): Formulario | null {
+export function sanear(crudo: unknown, payload: PayloadDecision | null, reiniciarReparos = false): Formulario | null {
   if (typeof crudo !== "object" || crudo === null) return null;
   const f = crudo as Formulario;
   const listas = [f.reparos, f.derechos, f.ordenes, f.libres, f.orden];
   if (!listas.every(Array.isArray) || typeof f.eje !== "string" || typeof f.siguienteId !== "number") return null;
   const reparos = (payload?.reparos ?? []).map(
-    (r) => f.reparos.find((x) => x.id === r.id) ?? { id: r.id, disposicion: "ACOGE" as const, nota: "" },
+    (r) => (!reiniciarReparos ? f.reparos.find((x) => x.id === r.id) : undefined) ?? { id: r.id, disposicion: "ACOGE" as const, nota: "" },
   );
   const causal = CAUSALES.some(([c]) => c === f.causal) ? f.causal : "";
   return { ...f, causal, reparos, ...reconciliarDerechos(f, payload) };

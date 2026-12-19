@@ -174,7 +174,10 @@ def test_get_sin_archivo_devuelve_valores_por_defecto(cliente) -> None:
     assert cuerpo["valores"] == Despacho().model_dump()
     assert cuerpo["plantilla_gen"] == Config().plantilla_gen
     assert [c["clave"] for c in cuerpo["campos"]] == [c.clave for c in CATALOGO]
-    assert {"clave", "etiqueta", "ayuda", "tipo", "grupo", "documentos"} == set(cuerpo["campos"][0])
+    assert {"clave", "etiqueta", "ayuda", "tipo", "grupo", "documentos", "obligatorio", "max_caracteres", "max_lineas"} == set(cuerpo["campos"][0])
+    por_clave = {c["clave"]: c for c in cuerpo["campos"]}
+    assert (por_clave["juez"]["max_caracteres"], por_clave["juez"]["max_lineas"]) == (MAX_TEXTO, None)
+    assert (por_clave["pie_fallo"]["max_caracteres"], por_clave["pie_fallo"]["max_lineas"]) == (MAX_LINEA, MAX_LINEAS)
     assert [d["id"] for d in cuerpo["documentos"]] == [
         "fallo", "auto", "oficio", "correos", "formato", "informe", "declaracion_ia", "requerimiento",
     ]
@@ -417,9 +420,9 @@ def test_put_rechaza_claves_extra_en_el_cuerpo_y_en_los_valores(cliente, tmp_pat
 @pytest.mark.parametrize(
     "campo, valor, campo_error, mensaje",
     [
-        ("juez", "x" * (MAX_TEXTO + 1), "juez", f"debe tener como máximo {MAX_TEXTO} caracteres."),
-        ("pie_fallo", ["x"] * (MAX_LINEAS + 1), "pie_fallo", f"debe tener como máximo {MAX_LINEAS} elementos."),
-        ("pie_auto", ["ok", "x" * (MAX_LINEA + 1)], "pie_auto.1", f"debe tener como máximo {MAX_LINEA} caracteres."),
+        ("juez", "x" * (MAX_TEXTO + 1), "juez", f"debe tener como máximo {MAX_TEXTO} caracteres; tiene {MAX_TEXTO + 1}."),
+        ("pie_fallo", ["x"] * (MAX_LINEAS + 1), "pie_fallo", f"debe tener como máximo {MAX_LINEAS} líneas; tiene {MAX_LINEAS + 1}."),
+        ("pie_auto", ["ok", "x" * (MAX_LINEA + 1)], "pie_auto.1", f"debe tener como máximo {MAX_LINEA} caracteres; tiene {MAX_LINEA + 1}."),
     ],
 )
 def test_put_limita_el_largo_de_textos_y_listas(cliente, tmp_path, campo, valor, campo_error, mensaje) -> None:
@@ -471,3 +474,109 @@ def test_openapi_declara_el_cuerpo_estricto_de_formato(cliente) -> None:
     cuerpo = esquemas["FormatoCuerpo"]
     assert cuerpo["additionalProperties"] is False and set(cuerpo["required"]) == {"valores", "plantilla_gen"}
     assert cuerpo["properties"]["valores"]["$ref"].endswith("/DespachoEntrada")
+
+
+def put(cliente, valores: dict, plantilla: str = "B"):
+    return cliente.put("/api/formato", json={"valores": valores, "plantilla_gen": plantilla})
+
+
+def errores_de(respuesta) -> dict[str, str]:
+    assert respuesta.status_code == 422
+    return {e["campo"]: e["mensaje"] for e in respuesta.json()["detail"]["errores"]}
+
+
+def test_el_catalogo_marca_como_obligatorios_los_datos_que_dejan_huecos_en_los_documentos() -> None:
+    assert formato_global.OBLIGATORIOS == {
+        "nombre", "nombre_corto", "nombre_cuerpo", "ciudad", "juez", "cargo_juez", "escribiente", "cargo_escribiente",
+        "firmante_oficio", "cargo_firmante_oficio", "cargo_evaluador", "cierre_fallo", "cierre_auto",
+    }
+    assert all(c.tipo != "lista" for c in CATALOGO if c.obligatorio)
+    assert {c.clave for c in CATALOGO if not c.obligatorio} == {"pie", "correo", "telefono_correo", "pie_fallo", "pie_auto", "firma_correo"}
+
+
+@pytest.mark.parametrize("clave", sorted(formato_global.OBLIGATORIOS))
+@pytest.mark.parametrize("vacio", ["", "   ", "\n", " \t\n "])
+def test_put_rechaza_un_dato_obligatorio_vacio_o_de_solo_espacios_y_no_escribe(cliente, tmp_path, clave, vacio) -> None:
+    valores = {**Despacho().model_dump(), clave: vacio}
+    r = put(cliente, valores)
+    assert errores_de(r) == {clave: formato_global.MENSAJE_OBLIGATORIO}
+    assert "no puede quedar vacío" in formato_global.MENSAJE_OBLIGATORIO
+    assert not (tmp_path / "casos" / ".formato.json").exists()
+
+
+def test_put_informa_todos_los_datos_obligatorios_vacios_a_la_vez(cliente) -> None:
+    valores = {**Despacho().model_dump(), "ciudad": "", "nombre": "   ", "juez": " ", "escribiente": ""}
+    assert set(errores_de(put(cliente, valores))) == {"ciudad", "nombre", "juez", "escribiente"}
+
+
+def test_put_acepta_vacios_en_los_datos_opcionales(cliente) -> None:
+    valores = {**Despacho().model_dump(), "pie": "", "correo": "  ", "telefono_correo": "", "pie_fallo": [], "pie_auto": ["  "], "firma_correo": ["", " "]}
+    r = put(cliente, valores)
+    assert r.status_code == 200
+    guardado = r.json()["valores"]
+    assert guardado["pie"] == guardado["correo"] == guardado["telefono_correo"] == ""
+    assert guardado["pie_fallo"] == guardado["pie_auto"] == guardado["firma_correo"] == []
+
+
+def test_put_recorta_los_textos_y_las_lineas_antes_de_guardar(cliente, tmp_path) -> None:
+    valores = {
+        **Despacho().model_dump(),
+        "ciudad": "Bogotá ",
+        "escribiente": "  Ana Pérez  ",
+        "nombre_corto": "JUZGADO X\n",
+        "nombre_cuerpo": "\nJuzgado X\n",
+        "nombre": "JUZGADO\nPENAL \u00a0",
+        "pie_fallo": ["  Línea uno ", "", "   ", "Línea dos\n"],
+    }
+    r = put(cliente, valores)
+    assert r.status_code == 200
+    guardado = r.json()["valores"]
+    assert guardado["ciudad"] == "Bogotá" and guardado["escribiente"] == "Ana Pérez"
+    assert guardado["nombre_corto"] == "JUZGADO X" and guardado["nombre_cuerpo"] == "Juzgado X"
+    assert guardado["nombre"] == "JUZGADO\nPENAL"
+    assert guardado["pie_fallo"] == ["Línea uno", "Línea dos"]
+    en_disco = json.loads((tmp_path / "casos" / ".formato.json").read_text(encoding="utf-8"))["valores"]
+    assert en_disco == guardado
+    assert cliente.get("/api/formato").json()["valores"] == guardado
+
+
+def test_put_mide_el_largo_despues_de_recortar(cliente) -> None:
+    valores = {**Despacho().model_dump(), "juez": " " + "x" * MAX_TEXTO + " ", "pie_auto": [" " + "y" * MAX_LINEA + " "]}
+    assert put(cliente, valores).status_code == 200
+
+
+def test_put_nombra_cada_linea_larga_con_su_largo_real(cliente) -> None:
+    valores = {**Despacho().model_dump(), "pie_fallo": ["ok", "b" * 201, "c" * 300]}
+    assert errores_de(put(cliente, valores)) == {
+        "pie_fallo.1": "debe tener como máximo 200 caracteres; tiene 201.",
+        "pie_fallo.2": "debe tener como máximo 200 caracteres; tiene 300.",
+    }
+
+
+@pytest.mark.parametrize(
+    "error, codigo, fragmento",
+    [
+        (PermissionError(13, "Permission denied", "/casos/.formato-x.tmp"), 503, "permiso"),
+        (OSError(30, "Read-only file system", "/casos/.formato-x.tmp"), 503, "solo lectura"),
+        (OSError(28, "No space left on device", "/casos/.formato-x.tmp"), 507, "espacio"),
+    ],
+)
+def test_put_con_disco_que_falla_responde_json_en_espanol_sin_traza_y_conserva_lo_anterior(
+    cliente, tmp_path, monkeypatch, caplog, error, codigo, fragmento
+) -> None:
+    valores = Despacho(juez="ANTERIOR").model_dump()
+    assert put(cliente, valores).status_code == 200
+    antes = (tmp_path / "casos" / ".formato.json").read_text(encoding="utf-8")
+
+    def fallar(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(formato_global.tempfile, "mkstemp", fallar)
+    with caplog.at_level("ERROR"):
+        r = put(cliente, {**valores, "juez": "NUEVO"})
+    assert r.status_code == codigo
+    assert r.headers["content-type"] == "application/json"
+    detalle = r.json()["detail"]
+    assert isinstance(detalle, str) and fragmento in detalle.lower() and "Traceback" not in r.text
+    assert any("PUT /api/formato" in m for m in caplog.messages)
+    assert (tmp_path / "casos" / ".formato.json").read_text(encoding="utf-8") == antes

@@ -20,7 +20,7 @@ from test_graph import DECISION, Verificador, ingesta_sintetica
 from tutela2 import api, decision_vista, formulas, ingest, salidas, server, termino
 from tutela2 import citas as citas_real
 from tutela2.config import Config, LLMConfig
-from tutela2.models import MSG_DERECHOS_AMPARAR, Decision, DisposicionReparo, Metadatos, Orden, colapsar_texto, normalizar_decision
+from tutela2.models import MSG_DERECHOS_AMPARAR, MSG_MISMO_TERMINO, Decision, DisposicionReparo, Metadatos, Orden, colapsar_texto, normalizar_decision
 
 SEMILLA = 20261103
 VALIDAS_RESULTADO = ("CONFIRMAR", "REVOCAR", "MODIFICAR")
@@ -938,6 +938,26 @@ def test_vista_no_exige_plazo_si_no_se_usa(ordenes):
 def test_vista_sigue_exigiendo_plazo_al_ordenar(n, mensaje):
     ordenes = [{**ORDEN_BASE, "verbo": "ORDENAR", "plazo": {"n": n, "unidad": "horas"}}]
     assert _vista(ordenes=ordenes)["faltantes"] == [{"campo": "ordenes.0.plazo.n", "mensaje": mensaje}]
+
+
+def test_vista_marca_mismo_termino_sin_orden_anterior_con_plazo():
+    mismo = {**ORDEN_BASE, "mismo_termino": True}
+    esperado = [{"campo": "ordenes.0.mismo_termino", "mensaje": MSG_MISMO_TERMINO.format(n=1)}]
+    assert _vista(ordenes=[mismo])["faltantes"] == esperado
+    previa_sin_plazo = [{**ORDEN_BASE, "verbo": "PREVENIR"}, mismo]
+    assert _vista(ordenes=previa_sin_plazo)["faltantes"] == [{"campo": "ordenes.1.mismo_termino", "mensaje": MSG_MISMO_TERMINO.format(n=2)}]
+
+
+def test_vista_acepta_mismo_termino_tras_una_orden_con_plazo():
+    ordenes = [*UNA_ORDEN, {**ORDEN_BASE, "mismo_termino": True}, {**ORDEN_BASE, "mismo_termino": True}]
+    salida = _vista(ordenes=ordenes)
+    assert salida["faltantes"] == []
+    assert _texto_de(salida, "orden:1").count("dentro del mismo término") == 1
+
+
+def test_campos_del_error_mapea_el_mismo_termino_de_cada_orden():
+    dec = Decision.model_validate({"accion": "decidir", "resultado": "REVOCAR", "sustitutiva": "AMPARAR", "eje": "x"})
+    assert decision_vista._campos_del_error(MSG_MISMO_TERMINO.format(n=3), dec) == ["ordenes.2.mismo_termino"]
 
 
 def test_campos_del_error_mapea_el_plazo_de_cada_orden():

@@ -13,7 +13,7 @@ const NOMBRES: [RegExp, string][] = [
   [/^EnvioFormatoCalidad/, "Envío del formato de calidad"],
   [/^RemisionCompulsaCopias/, "Remisión de la compulsa de copias"],
   [/^declaracion_ia/, "Declaración de uso de IA"],
-  [/^informe_verificacion/, "Informe de verificación de citas"],
+  [/^informe_verificacion/, "Informe de verificación y pendientes"],
   [/^previo\./, "Borrador previo"],
   [/^requerimiento\./, "Requerimiento de documentos"],
 ];
@@ -28,6 +28,7 @@ const GRUPOS: { carpeta: string; titulo: string }[] = [
 const ETIQUETAS_ALERTA: Record<string, string> = {
   ingesta: "Documentos",
   apertura: "Apertura",
+  lectura_apertura: "Lectura del borrador",
   consideraciones: "Consideraciones",
   caso_concreto: "Caso concreto",
   documentos_caso: "Documentos del caso",
@@ -75,6 +76,45 @@ export function agruparSalidas(archivos: readonly string[], principal: string | 
     grupo.salidas.push(salida);
   }
   return [...grupos.values()].filter((g) => g.salidas.length > 0);
+}
+
+const MARCA_FALTA = /(⟦[^⟧]*⟧)/;
+
+export interface TrozoFalta {
+  texto: string;
+  falta: boolean;
+}
+
+/** Parte un texto en trozos normales y marcadores `⟦FALTA: …⟧`, los que el `.docx` resalta en amarillo. */
+export function partirFaltas(texto: string): TrozoFalta[] {
+  if (!texto.includes("⟦")) return [{ texto, falta: false }];
+  return texto
+    .split(MARCA_FALTA)
+    .filter((t) => t !== "")
+    .map((t) => ({ texto: t, falta: t.startsWith("⟦") && t.endsWith("⟧") }));
+}
+
+export function faltasDeVista(vista: Vista): string[] {
+  const marcas: string[] = [];
+  for (const pagina of vista.paginas)
+    for (const bloque of pagina.bloques)
+      for (const segmento of bloque.segmentos)
+        for (const trozo of partirFaltas(segmento.texto)) if (trozo.falta) marcas.push(trozo.texto);
+  return marcas;
+}
+
+/** Una vista que el servidor entregó pero no tiene la forma que el visor necesita: no se dibuja, para no dejar la pantalla congelada. */
+export function esVistaLegible(vista: unknown): vista is Vista {
+  if (typeof vista !== "object" || vista === null) return false;
+  const v = vista as Partial<Vista>;
+  return (
+    Array.isArray(v.paginas) &&
+    Array.isArray(v.citas) &&
+    v.citas.every((c) => typeof c?.id === "string" && typeof c.fuente === "string") &&
+    v.paginas.every((p) => Array.isArray(p?.bloques) && p.bloques.every((b) =>
+      Array.isArray(b?.segmentos) && b.segmentos.every((s) => typeof s?.texto === "string"),
+    ))
+  );
 }
 
 export function citasDeVista(vista: Vista): CitaResumen[] {
@@ -145,13 +185,34 @@ export interface EntradaAvisos {
   citas: readonly CitaResumen[] | null;
   alertas: Alertas;
   archivos: readonly string[];
+  /** Los marcadores `⟦FALTA: …⟧` que trae el fallo; `null` si no hay vista para leerlos y `undefined` si no se pregunta por ellos. */
+  faltas?: readonly string[] | null;
 }
 
-export function calcularAvisos({ citas, alertas, archivos }: EntradaAvisos): AvisosFallo {
+function avisoFaltas(faltas: readonly string[]): AvisoFallo | null {
+  if (faltas.length === 0) return null;
+  const veces = new Map<string, number>();
+  for (const f of faltas) veces.set(f, (veces.get(f) ?? 0) + 1);
+  return {
+    clave: "faltas",
+    texto: `El fallo tiene ${plural(faltas.length, "dato")} por completar. Están resaltados en amarillo en la vista previa y en el .docx; complételos en Word antes de firmar.`,
+    detalle: [...veces].map(([marca, n]) => (n > 1 ? `${marca} (${n} veces)` : marca)),
+  };
+}
+
+export function calcularAvisos({ citas, alertas, archivos, faltas }: EntradaAvisos): AvisosFallo {
   const descargables = archivos.filter(esDescargable);
   const hayInforme = descargables.some((r) => /^informe_verificacion\./.test(nombreArchivo(r)));
   const revise: AvisoFallo[] = [];
   const recuerde: AvisoFallo[] = [];
+
+  const delFallo = faltas ? avisoFaltas(faltas) : null;
+  if (delFallo) revise.push(delFallo);
+  if (faltas === null)
+    recuerde.push({
+      clave: "faltas",
+      texto: "Sin vista previa no se pueden listar los datos por completar: busque en el .docx los marcadores ⟦FALTA …⟧, resaltados en amarillo.",
+    });
 
   const textoDeCitas = citas ? textoCitas(citas, hayInforme) : null;
   if (textoDeCitas) revise.push({ clave: "citas", texto: textoDeCitas });

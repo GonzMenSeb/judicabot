@@ -21,6 +21,8 @@ export interface ReparoPayload {
 }
 
 export interface PayloadDecision {
+  previo_sha256?: string | null;
+  punto_decision?: string;
   reparos?: ReparoPayload[];
   decision_a_quo?: string | null;
   impugnante?: string | null;
@@ -37,7 +39,7 @@ export interface RespuestaEstado {
   estado: string;
   payload: PayloadDecision | null;
   error: string | null;
-  resumen?: { decision?: { accion?: string } | null } | null;
+  resumen?: { decision?: { accion?: string } | null; avisos_contexto?: string[] } | null;
   proveedor_llm?: ProveedorCaso | null;
   /** Salidas o decisión de una redacción anterior sin un hilo que las respalde (o con el hilo dañado). */
   historial_perdido?: boolean;

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import zipfile
+from collections.abc import Iterable
 from pathlib import Path, PurePosixPath
 
 PRINCIPAL = ("02SegundaInstancia", "C01Principal")
@@ -32,6 +33,10 @@ def listar(caso_dir: Path) -> list[str]:
     if not base.is_dir():
         return []
     return sorted(f.relative_to(base).as_posix() for f in base.rglob("*") if f.is_file() and ".vista.json" not in f.name)
+
+
+def hay_fallo(archivos: Iterable[str]) -> bool:
+    return any(p.parts[:-1] == PRINCIPAL and p.match("*FalloSegunda*.docx") for p in map(PurePosixPath, archivos))
 
 
 def resolver(caso_dir: Path, rel: str) -> Path:

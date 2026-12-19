@@ -21,6 +21,9 @@ export interface Opciones {
 export const esAbortado = (error: unknown): boolean => error instanceof DOMException && error.name === "AbortError";
 
 export const MENSAJE_RED = "No se pudo conectar con el servidor. Revise su conexión e intente de nuevo.";
+export const MENSAJE_RESPUESTA = "El servidor respondió algo que la aplicación no entiende. Intente de nuevo; si persiste, avise a quien administra la herramienta.";
+export const mensajeServidor = (estado: number) =>
+  `El servidor tuvo un problema (código ${estado}). Intente de nuevo en un momento; si persiste, avise a quien administra la herramienta.`;
 
 export const esSesionVencida = (error: unknown): boolean => error instanceof ErrorApi && error.estado === 401;
 
@@ -28,9 +31,25 @@ export const esCasoNoEncontrado = (error: unknown): boolean =>
   error instanceof ErrorApi && error.estado === 404 && typeof error.detalle === "string" && /^Caso no encontrado/i.test(error.detalle);
 
 function mensajeDe(detalle: unknown, estado: number): string {
-  if (typeof detalle === "string") return detalle;
+  if (typeof detalle === "string" && detalle.trim() !== "") return detalle;
   if (typeof detalle === "object" && detalle !== null && "mensaje" in detalle && typeof detalle.mensaje === "string" && detalle.mensaje.trim() !== "") return detalle.mensaje;
-  return `Error ${estado}`;
+  return estado >= 500 ? mensajeServidor(estado) : `Error ${estado}`;
+}
+
+async function errorDeRespuesta(respuesta: Response): Promise<ErrorApi> {
+  if (respuesta.status === 401) return errorSesionVencida();
+  const cuerpo: unknown = await respuesta.json().catch(() => null);
+  const detalle = typeof cuerpo === "object" && cuerpo !== null && "detail" in cuerpo ? cuerpo.detail : null;
+  return new ErrorApi(respuesta.status, detalle, mensajeDe(detalle, respuesta.status));
+}
+
+async function pedir(ruta: string, init: RequestInit): Promise<Response> {
+  try {
+    return await fetch(ruta, init);
+  } catch (error) {
+    if (!esAbortado(error) && error instanceof TypeError) throw new ErrorApi(0, null, MENSAJE_RED);
+    throw error;
+  }
 }
 
 export async function peticion<T>(metodo: Metodo, ruta: string, opciones: Opciones = {}): Promise<T> {
@@ -50,22 +69,34 @@ export async function peticion<T>(metodo: Metodo, ruta: string, opciones: Opcion
     init.body = JSON.stringify(opciones.cuerpo);
   }
 
-  let respuesta: Response;
+  const respuesta = await pedir(ruta, init);
+  if (!respuesta.ok) throw await errorDeRespuesta(respuesta);
+  if (respuesta.status === 204) {
+    sesionVencida.value = false;
+    return undefined as T;
+  }
   try {
-    respuesta = await fetch(ruta, init);
+    const cuerpo: unknown = await respuesta.json();
+    sesionVencida.value = false;
+    return cuerpo as T;
   } catch (error) {
-    if (!esAbortado(error) && error instanceof TypeError) throw new ErrorApi(0, null, MENSAJE_RED);
-    throw error;
+    if (esAbortado(error)) throw error;
+    throw new ErrorApi(respuesta.status, null, MENSAJE_RESPUESTA);
   }
-  if (!respuesta.ok) {
-    if (respuesta.status === 401) throw errorSesionVencida();
-    const cuerpo: unknown = await respuesta.json().catch(() => null);
-    const detalle = typeof cuerpo === "object" && cuerpo !== null && "detail" in cuerpo ? cuerpo.detail : null;
-    throw new ErrorApi(respuesta.status, detalle, mensajeDe(detalle, respuesta.status));
-  }
-  sesionVencida.value = false;
-  if (respuesta.status === 204) return undefined as T;
-  return (await respuesta.json()) as T;
+}
+
+/** Baja un archivo con `fetch` para que un error del servidor llegue a la página en vez de cancelar la descarga sin avisar. */
+export async function descargarArchivo(ruta: string, nombre: string): Promise<void> {
+  const respuesta = await pedir(ruta, {});
+  if (!respuesta.ok) throw await errorDeRespuesta(respuesta);
+  const url = URL.createObjectURL(await respuesta.blob());
+  const enlace = document.createElement("a");
+  enlace.href = url;
+  enlace.download = nombre;
+  document.body.append(enlace);
+  enlace.click();
+  enlace.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
 /** El servidor ya no reconoce la sesión: avisa a toda la interfaz y deja un mensaje que dice qué hacer, no «No autenticado». */

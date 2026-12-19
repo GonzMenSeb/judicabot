@@ -5,6 +5,8 @@ export interface GuardiaSalida {
   destino: string | null;
   salir: () => void;
   quedarse: () => void;
+  /** Ejecuta una navegación propia (la que sigue a terminar lo que protegía la guardia) sin que la guardia la detenga. */
+  sinGuardia: (navegar: () => void) => void;
 }
 
 interface EventoNavegar extends Event {
@@ -60,6 +62,15 @@ export function useGuardiaSalida(sucio: boolean): GuardiaSalida {
     };
   }, [sucio]);
 
+  const sinGuardia = (navegar: () => void) => {
+    libre.current = true;
+    try {
+      navegar();
+    } finally {
+      libre.current = false;
+    }
+  };
+
   return {
     destino,
     quedarse: () => setDestino(null),
@@ -67,12 +78,8 @@ export function useGuardiaSalida(sucio: boolean): GuardiaSalida {
       if (destino === null) return;
       const adonde = destino;
       setDestino(null);
-      libre.current = true;
-      try {
-        navegarDirecto(adonde);
-      } finally {
-        libre.current = false;
-      }
+      sinGuardia(() => navegarDirecto(adonde));
     },
+    sinGuardia,
   };
 }

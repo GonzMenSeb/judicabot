@@ -3,6 +3,7 @@ import { api, ErrorApi } from "../../api";
 import type { JobInicio, ProveedorCaso } from "../../api/contrato";
 import { cargarEstadoServidor, DATOS_PROVEEDOR, estadoServidor, proveedorSinClave } from "../../estado";
 import { Aviso, Boton, Dialogo } from "../../ui";
+import { esBorradorCambiado } from "../versionBorrador";
 import { avisosDeAlcance } from "./alcance";
 import type { CorreccionCuerpo } from "./tipos";
 import "./dialogo.css";
@@ -28,22 +29,32 @@ const OPCIONES: { valor: Accion; secciones: string; titulo: string; detalle: str
 export interface PropsDialogoCorrecciones {
   abierto: boolean;
   caso: string;
+  previo: string | null;
   proveedor?: ProveedorCaso | null;
+  onRecargar: () => Promise<void>;
   onCerrar: () => void;
   onEnviado: (jobId: string) => void;
 }
 
 const FALTA_CLAVE = "Falta la clave de la API";
 
-export function DialogoCorrecciones({ abierto, caso, proveedor, onCerrar, onEnviado }: PropsDialogoCorrecciones) {
+export function DialogoCorrecciones({ abierto, caso, previo, proveedor, onRecargar, onCerrar, onEnviado }: PropsDialogoCorrecciones) {
   const [accion, setAccion] = useState<Accion | null>(null);
   const [instruccion, setInstruccion] = useState("");
   const [enviando, setEnviando] = useState(false);
   const [intentado, setIntentado] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [obsoleto, setObsoleto] = useState(false);
+  const [conservar, setConservar] = useState(false);
+  const [previoAbierto, setPrevioAbierto] = useState(previo);
 
   useEffect(() => {
-    if (!abierto) return;
+    if (!abierto || obsoleto) return;
+    setPrevioAbierto(previo);
+    if (conservar) {
+      setConservar(false);
+      return;
+    }
     setAccion(null);
     setInstruccion("");
     setEnviando(false);
@@ -56,6 +67,7 @@ export function DialogoCorrecciones({ abierto, caso, proveedor, onCerrar, onEnvi
   const faltaAccion = accion === null;
 
   async function enviar() {
+    if (!previoAbierto || obsoleto) return;
     setIntentado(true);
     if (accion === null) {
       document.querySelector<HTMLElement>('input[name="bor-accion"]')?.focus();
@@ -74,12 +86,13 @@ export function DialogoCorrecciones({ abierto, caso, proveedor, onCerrar, onEnvi
       setError(`${FALTA_CLAVE} de ${DATOS_PROVEEDOR[sinClave].corto}: configúrela en Inteligencia artificial antes de pedir la corrección.`);
       return;
     }
-    const cuerpo: CorreccionCuerpo = { cmd: "decidir", decision: { accion, instruccion: instruccion.trim() } };
+    const cuerpo: CorreccionCuerpo = { cmd: "decidir", decision: { accion, instruccion: instruccion.trim(), previo_sha256: previoAbierto } };
     try {
       const { job_id } = await api.post<JobInicio>(`/api/casos/${encodeURIComponent(caso)}/run`, cuerpo);
       onEnviado(job_id);
     } catch (e) {
       setEnviando(false);
+      if (esBorradorCambiado(e)) setObsoleto(true);
       setError(e instanceof ErrorApi ? e.message : "No se pudo enviar la solicitud. Revise la conexión e intente de nuevo.");
     }
   }
@@ -97,7 +110,7 @@ export function DialogoCorrecciones({ abierto, caso, proveedor, onCerrar, onEnvi
           <Boton onClick={onCerrar} disabled={enviando}>
             Cancelar
           </Boton>
-          <Boton variante="primario" cargando={enviando} onClick={() => void enviar()}>
+          <Boton variante="primario" cargando={enviando} disabled={obsoleto || !previoAbierto} onClick={() => void enviar()}>
             Rehacer
           </Boton>
         </>
@@ -163,7 +176,14 @@ export function DialogoCorrecciones({ abierto, caso, proveedor, onCerrar, onEnvi
         <Aviso
           tipo="error"
           class="bor-dialogo-error"
-          acciones={error.startsWith(FALTA_CLAVE) ? <Boton href="#/configuracion/ia">Ir a Inteligencia artificial</Boton> : undefined}
+          acciones={obsoleto ? <Boton onClick={() => {
+            setConservar(true);
+            onCerrar();
+            void onRecargar().then(() => {
+              setObsoleto(false);
+              setError(null);
+            });
+          }}>Actualizar el borrador</Boton> : error.startsWith(FALTA_CLAVE) ? <Boton href="#/configuracion/ia">Ir a Inteligencia artificial</Boton> : undefined}
         >
           {error}
         </Aviso>

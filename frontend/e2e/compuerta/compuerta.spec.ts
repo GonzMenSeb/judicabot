@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { capturar, crearCaso, espiarEventos, expect, iniciarRedaccion, leerEventos, test } from "../apoyo";
+import { capturar, correr, crearCaso, decisionSintetica, espiarEventos, expect, idDeCaso, iniciarRedaccion, leerEventos, test } from "../apoyo";
 
 const CLAVE = process.env.E2E_CLAVE ?? "";
 const AVISO = "Su sesión venció";
@@ -68,6 +68,30 @@ test("con sesión: la interfaz y el SSE funcionan detrás de la compuerta", asyn
   await sinSesion.dispose();
 });
 
+test("si vence la sesión antes de descargar, el Fallo avisa y permite volver a entrar", async ({ page, context, vigilante }) => {
+  await page.goto("/login");
+  await page.getByPlaceholder("Contraseña").fill(CLAVE);
+  await page.getByRole("button", { name: "Entrar" }).click();
+  await expect(page).toHaveURL(/\/$/);
+  const id = await idDeCaso(context.request, "Caso protegido");
+  await correr(context.request, id, { cmd: "decidir", decision: decisionSintetica() });
+  await page.goto(`/#/segunda/${id}/fallo`);
+  const enlace = page.getByRole("link", { name: "Descargar fallo" });
+  await expect(enlace).toBeVisible();
+  await context.clearCookies();
+  vigilante.permitir(401, /\/salidas\/.*FalloSegunda.*\.docx$/);
+  await enlace.click();
+  await expect(page.getByText(AVISO, { exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/\/fallo$/);
+  const [otra] = await Promise.all([context.waitForEvent("page"), page.getByRole("link", { name: "Volver a entrar" }).click()]);
+  await expect(otra).toHaveURL(/\/login$/);
+  await expect(otra.getByPlaceholder("Contraseña")).toBeVisible();
+  await entrar(otra);
+  await expect(otra).toHaveURL(/\/$/);
+  await otra.close();
+  await expect(page).toHaveURL(/\/fallo$/);
+});
+
 test("un enlace guardado sobrevive a la pantalla de acceso, también tras equivocarse de contraseña", async ({ page, vigilante }) => {
   vigilante.permitir(401, /\/login$/);
   await page.goto("/#/segunda?e=decidir,error&f=semana");
@@ -128,20 +152,26 @@ test("con la sesión vencida la interfaz lo dice, conserva la pantalla y se recu
 });
 
 test("con la sesión vencida una sección que aún no se descargó no se confunde con un fallo de la red", async ({ page, context, vigilante }) => {
-  vigilante.permitir(401, /\/api\/|\/assets\//);
+  vigilante.permitir(401, /\/api\//);
   await page.goto("/login");
   await entrar(page);
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByRole("heading", { name: "Elige el proceso a realizar", level: 1 })).toBeVisible();
 
   await context.clearCookies();
-  const modulo = page.waitForResponse((r) => r.url().includes("/assets/") && r.url().endsWith(".js") && r.status() === 401);
+  const modulo = page.waitForResponse((r) => r.url().includes("/assets/") && r.url().endsWith(".js") && r.status() === 303);
+  const sesion = page.waitForResponse((r) => r.url().endsWith("/api/estado-servidor") && r.status() === 401);
   await page.getByRole("link", { name: /Configuración/ }).click();
   const respuesta = await modulo;
-  expect(respuesta.headers()["content-type"]).toContain("application/json");
+  expect(respuesta.headers().location).toBe("/login");
+  expect((await sesion).headers()["content-type"]).toContain("application/json");
   await expect(page.getByText(AVISO, { exact: true })).toBeVisible();
   await expect(page.getByText("No se pudo cargar la sección.")).toBeVisible();
   await capturar(page, "23-sesion-vencida-seccion");
+  const avisoDeChromium = /^Failed to load module script: Expected a JavaScript-or-Wasm module script but the server responded with a MIME type of "text\/html"\./;
+  for (let i = vigilante.consola.length - 1; i >= 0; i--) {
+    if (avisoDeChromium.test(vigilante.consola[i]!)) vigilante.consola.splice(i, 1);
+  }
 });
 
 test("el diálogo activo permite volver a entrar sin perder lo escrito", async ({ page, context, vigilante }) => {

@@ -23,12 +23,11 @@ VIGENCIA_S = 30 * 24 * 3600
 MAX_CLIENTES = 4096
 MAX_CUERPO_LOGIN = 8192
 MAX_CAMPOS_LOGIN = 16
-SESION_VENCIDA = "Su sesión venció. Entre de nuevo para continuar."
 
 _fallos: dict[str, list[float]] = {}
 _DESTINO = re.compile(r"#/[\x21-\x7e]{0,1022}")
 _SCRIPT_DESTINO = 'var d=document.getElementById("destino");if(d&&location.hash.length>1)d.value=location.hash;'
-CSP_FORMULARIO = (
+_CSP_FORMULARIO = (
     "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; "
     f"script-src 'sha256-{base64.b64encode(hashlib.sha256(_SCRIPT_DESTINO.encode()).digest()).decode()}'"
 )
@@ -120,7 +119,7 @@ button{{cursor:pointer}}
 <button type="submit">Entrar</button>
 </form>
 <script>{_SCRIPT_DESTINO}</script></body></html>"""
-    return HTMLResponse(cuerpo, status_code=estado, headers={"Content-Security-Policy": CSP_FORMULARIO, "Cache-Control": "no-store"})
+    return HTMLResponse(cuerpo, status_code=estado, headers={"Content-Security-Policy": _CSP_FORMULARIO})
 
 
 def _con_cookie(respuesta: Response, request: Request, pw: str) -> Response:
@@ -171,10 +170,6 @@ async def _login(request: Request, pw: str) -> Response:
     return _formulario("Contraseña incorrecta.", 401, destino)
 
 
-def _es_navegacion(request: Request) -> bool:
-    return request.headers.get("sec-fetch-mode", "navigate") == "navigate"
-
-
 async def compuerta(request: Request, call_next) -> Response:
     pw = password()
     if not pw or request.url.path in EXENTAS:
@@ -183,6 +178,6 @@ async def compuerta(request: Request, call_next) -> Response:
         return await _login(request, pw)
     if hmac.compare_digest(a_bytes(request.cookies.get(COOKIE, "")), a_bytes(_token(pw))):
         return await call_next(request)
-    if request.url.path.startswith(("/api", "/assets")) or not _es_navegacion(request):
-        return JSONResponse({"detail": SESION_VENCIDA}, status_code=401)
+    if request.url.path.startswith("/api"):
+        return JSONResponse({"detail": "No autenticado"}, status_code=401)
     return RedirectResponse("/login", status_code=303)

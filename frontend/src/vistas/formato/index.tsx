@@ -6,7 +6,7 @@ import { Aviso, Boton, Cargando, Dialogo } from "../../ui";
 import { Formulario } from "./Formulario";
 import { Previa } from "./Previa";
 import { useGuardiaSalida } from "./guardia";
-import { agrupar, cuerpoParaGuardar, esSucio, leerErrores, SIN_ERRORES } from "./modelo";
+import { agrupar, cantidadErrores, cuerpoParaGuardar, erroresDeLongitud, esSucio, leerErrores, SIN_ERRORES, sinErroresEditados } from "./modelo";
 import type { ErroresFormato, EstadoFormato, Plantilla } from "./modelo";
 import "./estilos.css";
 
@@ -24,18 +24,10 @@ const aCarga = (r: FormatoRespuesta): Carga => ({
 
 const mensajeDe = (e: unknown) => (e instanceof Error ? e.message : "Error desconocido");
 
-function sinErroresEditados(errores: ErroresFormato, antes: Despacho, despues: Despacho): ErroresFormato {
-  const registro = (v: Despacho) => v as unknown as Record<string, unknown>;
-  const porCampo = { ...errores.porCampo };
-  let cambio = false;
-  for (const clave of Object.keys(porCampo)) {
-    if (JSON.stringify(registro(antes)[clave]) !== JSON.stringify(registro(despues)[clave])) {
-      delete porCampo[clave];
-      cambio = true;
-    }
-  }
-  return cambio ? { ...errores, porCampo } : errores;
-}
+const mismoEstado = (a: EstadoFormato, b: EstadoFormato): boolean => !esSucio(a, b);
+
+export const AVISO_CASOS_EXISTENTES =
+  "Para aplicar el formato a un caso ya creado, abra «Documentos» y pulse «Usar el formato actual» antes de «Iniciar redacción». Los casos ya iniciados conservan su formato.";
 
 export default function Formato() {
   const [carga, setCarga] = useState<Carga | null>(null);
@@ -48,6 +40,8 @@ export default function Formato() {
   const [errores, setErrores] = useState<ErroresFormato>(SIN_ERRORES);
   const [errorGuardado, setErrorGuardado] = useState<string | null>(null);
   const enfocarError = useRef(false);
+  const actualRef = useRef<EstadoFormato | null>(null);
+  actualRef.current = actual;
 
   useEffect(() => {
     const control = new AbortController();
@@ -77,10 +71,18 @@ export default function Formato() {
   useLayoutEffect(() => {
     if (!enfocarError.current || !carga) return;
     enfocarError.current = false;
-    const primero = carga.campos.find((c) => errores.porCampo[c.clave]);
+    const primero = carga.campos.find((c) => errores.porCampo[c.clave] || errores.porLinea[c.clave]);
     const control = primero ? document.getElementById(`f-${primero.clave}`) : null;
-    (control?.matches("input, textarea") ? control : control?.querySelector<HTMLElement>("input"))?.focus();
+    if (!primero || !control) return;
+    const lineas = Object.keys(errores.porLinea[primero.clave] ?? {}).map(Number);
+    const objetivo = control.matches("input, textarea") ? control : control.querySelectorAll<HTMLElement>("input")[lineas.length > 0 ? Math.min(...lineas) : 0];
+    objetivo?.focus();
   }, [errores, carga]);
+
+  const hayErrorGeneral = errorGuardado !== null || errores.generales.length > 0;
+  useEffect(() => {
+    if (hayErrorGeneral) document.getElementById("fmt-error-guardado")?.scrollIntoView?.({ block: "nearest" });
+  }, [hayErrorGeneral, errorGuardado]);
 
   if (errorCarga !== null) {
     return (
@@ -109,6 +111,14 @@ export default function Formato() {
     setErrores((e) => sinErroresEditados(e, actual.valores, valores));
     setActual({ ...actual, valores });
   };
+  const fallaPorLongitud = (enviado: EstadoFormato) => {
+    const largos = erroresDeLongitud(enviado.valores, carga.campos);
+    if (!largos) return false;
+    setErrores(largos);
+    setErrorGuardado(null);
+    enfocarError.current = true;
+    return true;
+  };
   const cambiarPlantilla = (plantilla: Plantilla) => {
     setActual({ ...actual, plantilla });
     setDocumento("fallo");
@@ -131,19 +141,29 @@ export default function Formato() {
   };
   const guardar = async () => {
     if (guardando) return;
+    const enviado = actual;
+    if (fallaPorLongitud(enviado)) return;
     setGuardando(true);
     setErrorGuardado(null);
     try {
-      const respuesta = await api.put<FormatoRespuesta>("/api/formato", cuerpoParaGuardar(actual, carga.campos));
+      const respuesta = await api.put<FormatoRespuesta>("/api/formato", cuerpoParaGuardar(enviado, carga.campos));
       const nueva = aCarga(respuesta);
+      const vigente = actualRef.current ?? enviado;
+      const editadoMientras = !mismoEstado(vigente, enviado);
       setCarga(nueva);
-      setActual(nueva.guardado);
+      setActual((previo) => (previo && mismoEstado(previo, enviado) ? nueva.guardado : (previo ?? nueva.guardado)));
       setErrores(SIN_ERRORES);
-      mostrarToast("Formato guardado", { tipo: "ok" });
+      mostrarToast(
+        editadoMientras
+          ? "Formato guardado, pero quedaron cambios que escribió mientras se guardaba: revíselos y guárdelos de nuevo."
+          : "Formato guardado. Los casos nuevos lo usan; a uno ya creado se le aplica desde su paso «Documentos», antes de «Iniciar redacción».",
+        { tipo: editadoMientras ? "alerta" : "ok", ms: editadoMientras ? 0 : 9000 },
+      );
     } catch (e) {
-      const detalle = e instanceof ErrorApi && e.estado === 422 ? leerErrores(e.detalle, carga.campos) : null;
+      const detalle = e instanceof ErrorApi && e.estado === 422 ? leerErrores(e.detalle, carga.campos, enviado.valores) : null;
       if (detalle) {
-        setErrores(detalle);
+        const quedan = sinErroresEditados(detalle, enviado.valores, actualRef.current?.valores ?? enviado.valores);
+        setErrores({ ...quedan, generales: detalle.generales });
         enfocarError.current = true;
       } else {
         setErrorGuardado(mensajeDe(e));
@@ -153,26 +173,31 @@ export default function Formato() {
     }
   };
 
-  const nErrores = Object.keys(errores.porCampo).length;
+  const nErrores = cantidadErrores(errores);
   return (
     <div data-vista="formato" data-sucio={sucio ? "" : undefined}>
-      <p class="sub fmt-intro">Lo que escriba aquí aparece en el fallo, el auto, el oficio y los correos. La vista previa muestra dónde.</p>
+      <p class="sub fmt-intro">
+        Lo que escriba aquí aparece en el fallo, el auto, el oficio y los correos. La vista previa muestra dónde. Los datos con <span aria-hidden="true">*</span>
+        <span class="solo-lectura">asterisco</span> son obligatorios: sin ellos los documentos saldrían con un hueco.
+      </p>
       <Aviso class="fmt-aviso">
-        <strong>Los cambios aplican solo a casos nuevos.</strong> Cada caso conserva el formato que tenía cuando se creó.
+        <strong>Los casos nuevos usan el formato guardado automáticamente.</strong> {AVISO_CASOS_EXISTENTES}
       </Aviso>
-      {(nErrores > 0 || errores.generales.length > 0) && (
-        <Aviso tipo="error" titulo="El servidor no aceptó el formato" class="fmt-aviso">
-          {errores.generales.map((g) => (
-            <p key={g}>{g}</p>
-          ))}
-          {nErrores > 0 && <p>Revise los campos marcados.</p>}
-        </Aviso>
-      )}
-      {errorGuardado !== null && (
-        <Aviso tipo="error" titulo="No se pudo guardar el formato" class="fmt-aviso">
-          {errorGuardado}
-        </Aviso>
-      )}
+      <div id="fmt-error-guardado">
+        {(nErrores > 0 || errores.generales.length > 0) && (
+          <Aviso tipo="error" titulo="El formato no se guardó" class="fmt-aviso">
+            {errores.generales.map((g) => (
+              <p key={g}>{g}</p>
+            ))}
+            {nErrores > 0 && <p>Revise los campos marcados: cada uno dice qué corregir.</p>}
+          </Aviso>
+        )}
+        {errorGuardado !== null && (
+          <Aviso tipo="error" titulo="No se pudo guardar el formato" class="fmt-aviso">
+            {errorGuardado}
+          </Aviso>
+        )}
+      </div>
       <div class="fmt-dos">
         <Formulario
           secciones={secciones}

@@ -6,6 +6,8 @@ export interface PropsBarra {
   estado: EstadoApi;
   enCurso: boolean;
   resumenCambios: string | null;
+  autoIlegible: boolean;
+  autoEditable: boolean;
   modelo: string | null;
   guardando: boolean;
   iniciando: boolean;
@@ -15,7 +17,7 @@ export interface PropsBarra {
 
 const destino = (caso: string, etapa: string) => `#/segunda/${encodeURIComponent(caso)}/${etapa}`;
 
-export function Barra({ caso, estado, enCurso, resumenCambios, modelo, guardando, iniciando, onGuardar, onIniciar }: PropsBarra) {
+export function Barra({ caso, estado, enCurso, resumenCambios, autoIlegible, autoEditable, modelo, guardando, iniciando, onGuardar, onIniciar }: PropsBarra) {
   let texto: string;
   let accion;
   if (enCurso) {
@@ -29,9 +31,9 @@ export function Barra({ caso, estado, enCurso, resumenCambios, modelo, guardando
     texto = `Redactar apertura y consideraciones${modelo ? ` con ${modelo}` : ""} tarda unos minutos y se detiene antes de la decisión.`;
     accion = (
       <>
-        {resumenCambios && (
+        {(resumenCambios || (autoIlegible && autoEditable)) && (
           <Boton onClick={onGuardar} cargando={guardando} disabled={iniciando}>
-            Guardar cambios
+            {autoIlegible && autoEditable ? "Guardar datos recuperados del auto" : "Guardar cambios"}
           </Boton>
         )}
         <Boton
@@ -39,8 +41,8 @@ export function Barra({ caso, estado, enCurso, resumenCambios, modelo, guardando
           grande
           onClick={onIniciar}
           cargando={iniciando}
-          disabled={estado === "incompleto" || guardando}
-          title={estado === "incompleto" ? "Faltan piezas obligatorias" : undefined}
+          disabled={autoIlegible || estado === "incompleto" || guardando}
+          title={autoIlegible ? "Guarde primero los datos recuperados del auto" : estado === "incompleto" ? "Faltan piezas obligatorias" : undefined}
         >
           Iniciar redacción
         </Boton>

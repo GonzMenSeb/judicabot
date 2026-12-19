@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ErrorApi, MENSAJE_SESION_VENCIDA, sesionVencida } from "../../api";
 import { archivoDe, XhrFalso } from "./utilesPrueba";
-import { cuerpoCaso, MENSAJE_RED, mensajeError, subirCaso } from "./subida";
+import { buscarRepetidos, consejoOmitidos, cuerpoCaso, MENSAJE_RED, mensajeArchivoIlegible, mensajeError, primerArchivoIlegible, resumenOmitidos, subirCaso } from "./subida";
+import { json, simularFetch } from "./utilesPrueba";
 
 beforeEach(() => {
   XhrFalso.ultimo = null;
@@ -110,5 +111,79 @@ describe("mensajeError", () => {
   it("trata TypeError como fallo de red y lo demás con el texto por defecto", () => {
     expect(mensajeError(new TypeError("Failed to fetch"), "x")).toBe(MENSAJE_RED);
     expect(mensajeError(new Error("raro"), "por defecto")).toBe("por defecto");
+  });
+});
+
+describe("primerArchivoIlegible", () => {
+  const ilegible = (ruta: string) => {
+    const archivo = archivoDe(ruta);
+    Object.defineProperty(archivo, "slice", { value: () => ({ arrayBuffer: () => Promise.reject(new DOMException("x", "NotFoundError")) }) });
+    return { archivo, ruta };
+  };
+
+  it("devuelve null si todos se leen", async () => {
+    expect(await primerArchivoIlegible(lista)).toBeNull();
+    expect(await primerArchivoIlegible([])).toBeNull();
+  });
+
+  it("devuelve la ruta del primero que falla, también pasado el primer lote de 64", async () => {
+    const muchos = Array.from({ length: 150 }, (_, i) => ({ archivo: archivoDe(`c/f${i}.pdf`), ruta: `c/f${i}.pdf` }));
+    muchos[100] = ilegible("c/roto-100.pdf");
+    muchos[120] = ilegible("c/roto-120.pdf");
+    expect(await primerArchivoIlegible(muchos)).toBe("c/roto-100.pdf");
+  });
+});
+
+describe("mensajes de la subida", () => {
+  it("el del archivo ilegible lo nombra y dice qué hacer", () => {
+    const mensaje = mensajeArchivoIlegible("C01Principal/005.pdf");
+    expect(mensaje).toContain("«C01Principal/005.pdf»");
+    expect(mensaje).toContain("vuelva a elegir la carpeta");
+    expect(mensaje).not.toMatch(/conectar|red\b/);
+  });
+
+  it("consejoOmitidos siempre dice qué se lee y suma un consejo por tipo", () => {
+    expect(consejoOmitidos(["a.xyz"])).toBe("Solo se leen PDF, .docx y .txt.");
+    expect(consejoOmitidos(["a.ZIP", "b.rar"])).toBe("Solo se leen PDF, .docx y .txt. Los archivos comprimidos no se abren: descomprímalos y suelte la carpeta 01PrimeraInstancia.");
+    expect(consejoOmitidos(["a.HEIC", "b.xlsx"])).toContain("Las imágenes no se leen");
+    expect(consejoOmitidos(["a.HEIC", "b.xlsx"])).toContain("Las hojas de cálculo y presentaciones no se leen");
+  });
+
+  it("resumenOmitidos nombra los primeros y cuenta el resto", () => {
+    expect(resumenOmitidos(["x/a.zip", "b.png"])).toBe("«a.zip», «b.png»");
+    expect(resumenOmitidos(["a", "b", "c", "d", "e"])).toBe("«a», «b», «c» y 2 más");
+  });
+});
+
+describe("buscarRepetidos", () => {
+  it("manda nombre y, de cada archivo, ruta y tamaño; nunca el contenido", async () => {
+    const llamadas = simularFetch({ "POST /api/casos/repetidos": () => json({ repetidos: [{ id: "x", nombre: "X", motivo: "archivos" }] }) });
+    expect(await buscarRepetidos(lista, "  Tutela 7 ")).toEqual([{ id: "x", nombre: "X", motivo: "archivos" }]);
+    expect(llamadas[0]?.cuerpo).toEqual({ nombre: "Tutela 7", archivos: [{ ruta: "c/01/a.pdf", tam: 1 }, { ruta: "c/b.pdf", tam: 1 }] });
+  });
+
+  it("un nombre vacío va como null", async () => {
+    const llamadas = simularFetch({ "POST /api/casos/repetidos": () => json({ repetidos: [] }) });
+    await buscarRepetidos(lista, "  ");
+    expect((llamadas[0]?.cuerpo as { nombre: unknown }).nombre).toBeNull();
+  });
+
+  it("ante cualquier fallo devuelve vacío: el aviso nunca bloquea", async () => {
+    simularFetch({ "POST /api/casos/repetidos": () => json({ detail: "boom" }, 500) });
+    expect(await buscarRepetidos(lista, "")).toEqual([]);
+    simularFetch({});
+    expect(await buscarRepetidos(lista, "")).toEqual([]);
+  });
+
+  it("pero un abort sí se propaga", async () => {
+    const control = new AbortController();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new DOMException("abortado", "AbortError");
+      }),
+    );
+    control.abort();
+    await expect(buscarRepetidos(lista, "", control.signal)).rejects.toMatchObject({ name: "AbortError" });
   });
 });

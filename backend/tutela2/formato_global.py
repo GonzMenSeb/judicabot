@@ -16,6 +16,10 @@ log = logging.getLogger("tutela2.formato_global")
 
 ARCHIVO = ".formato.json"
 
+MAX_TEXTO = 500
+MAX_LINEAS = 20
+MAX_LINEA = 200
+
 
 class CampoFormato(BaseModel):
     clave: str
@@ -24,6 +28,9 @@ class CampoFormato(BaseModel):
     tipo: Literal["texto", "texto_largo", "lista"]
     grupo: str
     documentos: list[str]
+    obligatorio: bool = False
+    max_caracteres: int = MAX_TEXTO
+    max_lineas: int | None = None
 
 
 class DocumentoFormato(BaseModel):
@@ -43,8 +50,19 @@ DOCUMENTOS: tuple[DocumentoFormato, ...] = (
 )
 
 
-def _campo(clave: str, etiqueta: str, ayuda: str, tipo: str, grupo: str, *documentos: str) -> CampoFormato:
-    return CampoFormato(clave=clave, etiqueta=etiqueta, ayuda=ayuda, tipo=tipo, grupo=grupo, documentos=list(documentos))
+def _campo(clave: str, etiqueta: str, ayuda: str, tipo: str, grupo: str, *documentos: str, obligatorio: bool = False) -> CampoFormato:
+    lista = tipo == "lista"
+    return CampoFormato(
+        clave=clave,
+        etiqueta=etiqueta,
+        ayuda=ayuda,
+        tipo=tipo,
+        grupo=grupo,
+        documentos=list(documentos),
+        obligatorio=obligatorio,
+        max_caracteres=MAX_LINEA if lista else MAX_TEXTO,
+        max_lineas=MAX_LINEAS if lista else None,
+    )
 
 
 CATALOGO: tuple[CampoFormato, ...] = (
@@ -54,6 +72,7 @@ CATALOGO: tuple[CampoFormato, ...] = (
         "Título que encabeza el fallo, el informe de verificación y la declaración de uso de IA, con la ciudad si así "
         "se firma. En el fallo con la plantilla B sale siempre en mayúsculas.",
         "texto_largo", "Despacho", "fallo", "informe", "declaracion_ia",
+        obligatorio=True,
     ),
     _campo(
         "nombre_corto",
@@ -61,6 +80,7 @@ CATALOGO: tuple[CampoFormato, ...] = (
         "Título del auto que asume conocimiento y del oficio a la Corte Constitucional. Escríbalo sin la ciudad: "
         "esta se toma del campo «Ciudad» y se imprime en la línea de la fecha.",
         "texto_largo", "Despacho", "auto", "oficio",
+        obligatorio=True,
     ),
     _campo(
         "nombre_cuerpo",
@@ -69,6 +89,7 @@ CATALOGO: tuple[CampoFormato, ...] = (
         "requerimiento de documentos y como autor de los archivos de Word del fallo, el borrador y los documentos "
         "internos (informe, declaración de uso de IA y requerimiento).",
         "texto_largo", "Despacho", "fallo", "requerimiento",
+        obligatorio=True,
     ),
     _campo(
         "ciudad",
@@ -79,6 +100,7 @@ CATALOGO: tuple[CampoFormato, ...] = (
         "primera instancia se le quita siempre el sufijo « DE MEDELLÍN»: ese texto del documento es fijo y no cambia "
         "con este campo.",
         "texto", "Despacho", "fallo", "auto", "oficio", "declaracion_ia", "requerimiento",
+        obligatorio=True,
     ),
     _campo(
         "juez",
@@ -86,42 +108,49 @@ CATALOGO: tuple[CampoFormato, ...] = (
         "Firma del fallo, del auto y de la declaración de uso de IA. También se usa como evaluador en el formato de "
         "calidad y en el correo de remisión de compulsa de copias.",
         "texto", "Firmas", "fallo", "auto", "correos", "formato", "declaracion_ia",
+        obligatorio=True,
     ),
     _campo(
         "cargo_juez",
         "Cargo del juez",
         "Se imprime debajo del nombre del juez en el fallo y en el auto.",
         "texto", "Firmas", "fallo", "auto",
+        obligatorio=True,
     ),
     _campo(
         "escribiente",
         "Nombre del escribiente",
         "Firma la constancia del auto y cierra los borradores de correo.",
         "texto", "Firmas", "auto", "correos",
+        obligatorio=True,
     ),
     _campo(
         "cargo_escribiente",
         "Cargo del escribiente",
         "Se imprime debajo del nombre del escribiente en el auto y en los borradores de correo.",
         "texto", "Firmas", "auto", "correos",
+        obligatorio=True,
     ),
     _campo(
         "firmante_oficio",
         "Nombre de quien firma el oficio",
         "Firma del oficio con el que se remite el expediente a la Corte Constitucional.",
         "texto", "Firmas", "oficio",
+        obligatorio=True,
     ),
     _campo(
         "cargo_firmante_oficio",
         "Cargo de quien firma el oficio",
         "Se imprime debajo del nombre de quien firma el oficio.",
         "texto", "Firmas", "oficio",
+        obligatorio=True,
     ),
     _campo(
         "cargo_evaluador",
         "Cargo del evaluador",
         "Cargo que se escribe junto al nombre del juez en el formato de calidad.",
         "texto", "Firmas", "formato",
+        obligatorio=True,
     ),
     _campo(
         "correo",
@@ -148,12 +177,14 @@ CATALOGO: tuple[CampoFormato, ...] = (
         "Fórmula de cierre del fallo",
         "Línea centrada que va antes de la firma del juez (por ejemplo, «NOTIFÍQUESE Y CÚMPLASE»).",
         "texto", "Cierres y pies de página", "fallo",
+        obligatorio=True,
     ),
     _campo(
         "cierre_auto",
         "Fórmula de cierre del auto",
         "Línea centrada que va antes de la firma del juez en el auto.",
         "texto", "Cierres y pies de página", "auto",
+        obligatorio=True,
     ),
     _campo(
         "pie",
@@ -176,6 +207,12 @@ CATALOGO: tuple[CampoFormato, ...] = (
         "lista", "Cierres y pies de página", "auto",
     ),
 )
+
+
+OBLIGATORIOS: frozenset[str] = frozenset(c.clave for c in CATALOGO if c.obligatorio)
+
+
+MENSAJE_OBLIGATORIO = "no puede quedar vacío: sin este dato, los documentos donde aparece saldrían con un hueco."
 
 
 def archivo_formato() -> Path:
@@ -226,7 +263,17 @@ def copiar_a_caso(caso_dir: Path) -> None:
     formato = leer_formato()
     if formato is None:
         return
-    despacho, plantilla = formato
+    escribir_en_caso(caso_dir, *formato)
+
+
+def aplicar_vigente_a_caso(caso_dir: Path) -> tuple[Despacho, str]:
+    """Escribe en el caso el formato vigente aunque aún no se haya guardado ninguno (entonces, el que trae el código)."""
+    formato = vigente()
+    escribir_en_caso(caso_dir, *formato)
+    return formato
+
+
+def escribir_en_caso(caso_dir: Path, despacho: Despacho, plantilla: str) -> None:
     cfg = cfgmod.cargar(caso_dir, entorno=False)
     cfg.despacho = despacho
     cfg.plantilla_gen = plantilla

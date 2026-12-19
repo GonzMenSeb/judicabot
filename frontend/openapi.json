@@ -251,6 +251,25 @@
         "title": "ApoderadosRespuesta",
         "type": "object"
       },
+      "ArchivoPrevio": {
+        "properties": {
+          "ruta": {
+            "title": "Ruta",
+            "type": "string"
+          },
+          "tam": {
+            "minimum": 0.0,
+            "title": "Tam",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ruta",
+          "tam"
+        ],
+        "title": "ArchivoPrevio",
+        "type": "object"
+      },
       "Bloque": {
         "properties": {
           "fuente": {
@@ -440,6 +459,27 @@
             "title": "Grupo",
             "type": "string"
           },
+          "max_caracteres": {
+            "default": 500,
+            "title": "Max Caracteres",
+            "type": "integer"
+          },
+          "max_lineas": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Lineas"
+          },
+          "obligatorio": {
+            "default": false,
+            "title": "Obligatorio",
+            "type": "boolean"
+          },
           "tipo": {
             "enum": [
               "texto",
@@ -496,6 +536,51 @@
           "papelera"
         ],
         "title": "CasoEliminado",
+        "type": "object"
+      },
+      "CasoRef": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "nombre": {
+            "title": "Nombre",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "nombre"
+        ],
+        "title": "CasoRef",
+        "type": "object"
+      },
+      "CasoRepetido": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "motivo": {
+            "enum": [
+              "archivos",
+              "nombre"
+            ],
+            "title": "Motivo",
+            "type": "string"
+          },
+          "nombre": {
+            "title": "Nombre",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "nombre",
+          "motivo"
+        ],
+        "title": "CasoRepetido",
         "type": "object"
       },
       "CasoRestaurado": {
@@ -606,6 +691,14 @@
               }
             ],
             "title": "Juzgado A Quo"
+          },
+          "mismo_radicado": {
+            "description": "Los otros casos con el mismo radicado (el expediente se subió más de una vez). No se guarda con el resumen: se calcula al responder.",
+            "items": {
+              "$ref": "#/components/schemas/CasoRef"
+            },
+            "title": "Mismo Radicado",
+            "type": "array"
           },
           "n_alertas": {
             "title": "N Alertas",
@@ -1777,6 +1870,27 @@
         "title": "FaltanteDecision",
         "type": "object"
       },
+      "FormatoAplicado": {
+        "properties": {
+          "plantilla_gen": {
+            "enum": [
+              "A",
+              "B"
+            ],
+            "title": "Plantilla Gen",
+            "type": "string"
+          },
+          "valores": {
+            "$ref": "#/components/schemas/Despacho"
+          }
+        },
+        "required": [
+          "valores",
+          "plantilla_gen"
+        ],
+        "title": "FormatoAplicado",
+        "type": "object"
+      },
       "FormatoCuerpo": {
         "additionalProperties": false,
         "properties": {
@@ -2599,6 +2713,22 @@
         "title": "Preferencias",
         "type": "object"
       },
+      "RepetidosRespuesta": {
+        "properties": {
+          "repetidos": {
+            "items": {
+              "$ref": "#/components/schemas/CasoRepetido"
+            },
+            "title": "Repetidos",
+            "type": "array"
+          }
+        },
+        "required": [
+          "repetidos"
+        ],
+        "title": "RepetidosRespuesta",
+        "type": "object"
+      },
       "ResolverCuerpo": {
         "properties": {
           "elecciones": {
@@ -2713,6 +2843,7 @@
                 "type": "null"
               }
             ],
+            "description": "Para decidir o pedir correcciones. Envíe previo_sha256 del borrador revisado y, al decidir desde /estado, punto_decision de ese mismo payload. Si no coinciden se devuelve 409. Los clientes anteriores pueden omitir ambos (sin comprobación de versión).",
             "title": "Decision"
           },
           "descartar": {
@@ -2760,6 +2891,35 @@
           "texto"
         ],
         "title": "Segmento",
+        "type": "object"
+      },
+      "SubidaPrevia": {
+        "description": "POST /api/casos/repetidos: lo que se va a subir (nombre y, de cada archivo, su ruta y tamaño), sin los archivos.",
+        "properties": {
+          "archivos": {
+            "items": {
+              "$ref": "#/components/schemas/ArchivoPrevio"
+            },
+            "maxItems": 1000,
+            "title": "Archivos",
+            "type": "array"
+          },
+          "nombre": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nombre"
+          }
+        },
+        "required": [
+          "archivos"
+        ],
+        "title": "SubidaPrevia",
         "type": "object"
       },
       "Termino": {
@@ -3226,6 +3386,9 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "description": "La subida no se puede guardar (sin documentos legibles, nombre demasiado largo, más de 1000 archivos o rutas repetidas); `detail` dice qué hacer."
+          },
           "422": {
             "content": {
               "application/json": {
@@ -3238,6 +3401,48 @@
           }
         },
         "summary": "Crear Caso"
+      }
+    },
+    "/api/casos/repetidos": {
+      "post": {
+        "description": "Avisa, sin impedir nada, de los casos que ya tienen los mismos archivos (ruta y tamaño) o el mismo nombre escrito.",
+        "operationId": "comprobar_repetidos_api_casos_repetidos_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubidaPrevia"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepetidosRespuesta"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "La subida no es válida (ver `detail`)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Comprobar Repetidos"
       }
     },
     "/api/casos/{caso_id}": {
@@ -4087,6 +4292,7 @@
     },
     "/api/casos/{caso_id}/estado": {
       "get": {
+        "description": "Cuando el caso espera una decisión, payload incluye previo_sha256 del DOCX (null si falta) y punto_decision del estado presentado. Devuélvalos dentro de decision al enviar desde esa vista.",
         "operationId": "estado_caso_api_casos__caso_id__estado_get",
         "parameters": [
           {
@@ -4242,6 +4448,54 @@
         "summary": "Pagina Expediente"
       }
     },
+    "/api/casos/{caso_id}/formato": {
+      "post": {
+        "operationId": "aplicar_formato_al_caso_api_casos__caso_id__formato_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "caso_id",
+            "required": true,
+            "schema": {
+              "title": "Caso Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FormatoAplicado"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Caso no encontrado."
+          },
+          "409": {
+            "description": "La redacción ya inició o hay una ejecución en curso: el caso conserva su formato."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Aplicar Formato Al Caso",
+        "tags": [
+          "formato"
+        ]
+      }
+    },
     "/api/casos/{caso_id}/resumen": {
       "get": {
         "operationId": "resumen_del_caso_api_casos__caso_id__resumen_get",
@@ -4368,7 +4622,7 @@
             "description": "Successful Response"
           },
           "409": {
-            "description": "Ya hay una ejecución en curso, o el caso ya tiene trabajo y falta `descartar`."
+            "description": "El borrador cambió (codigo: borrador_cambiado), hay una ejecución en curso, hay revisiones pendientes, o el caso ya tiene trabajo y falta `descartar`."
           },
           "422": {
             "content": {
@@ -4636,6 +4890,9 @@
               }
             },
             "description": "Successful Response"
+          },
+          "404": {
+            "description": "Caso no encontrado o sin archivos generados."
           },
           "422": {
             "content": {

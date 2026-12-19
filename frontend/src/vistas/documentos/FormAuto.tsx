@@ -1,4 +1,5 @@
 import { CLAVES_AUTO } from "./tipos";
+import { Aviso } from "../../ui";
 import type { ClaveAuto, DatosAuto } from "./tipos";
 import type { TerminoRespuesta } from "../../api/contrato";
 import { FECHA_MAX, FECHA_MIN } from "../../estado/fechas";
@@ -22,6 +23,7 @@ export interface PropsFormAuto {
   base: DatosAuto;
   edicion: EdicionAuto;
   editable: boolean;
+  autoIlegible: boolean;
   onCambio: (clave: ClaveAuto, valor: string) => void;
   /** Lo que impide guardar cada campo (el texto del servidor para las fechas). */
   errores?: TextosAuto;
@@ -46,6 +48,7 @@ export function FormAuto({
   base,
   edicion,
   editable,
+  autoIlegible,
   onCambio,
   errores = {},
   avisos = {},
@@ -63,7 +66,15 @@ export function FormAuto({
   return (
     <section class="docs-bloque" aria-labelledby="docs-auto-t">
       <h2 id="docs-auto-t">Datos del auto que asume el conocimiento</h2>
-      <p class="sub">Se leyeron del expediente. Corríjalos si alguno está mal.</p>
+      {autoIlegible ? (
+        <Aviso tipo="alerta" titulo="No se pudieron leer todos los datos guardados del auto">
+          {editable
+            ? "Se muestran los valores que se pudieron recuperar y los sugeridos por el expediente. Compárelos con el auto original, corríjalos y pulse «Guardar datos recuperados del auto» antes de iniciar la redacción."
+            : "No use los valores sugeridos como datos confirmados. Pida al administrador restaurar una copia válida de auto.json antes de generar documentos."}
+        </Aviso>
+      ) : (
+        <p class="sub">Se leyeron del expediente. Los nombres de las partes se usan en todos los documentos.</p>
+      )}
       <div class="docs-rejilla">
         {ORDEN.map((clave) => {
           const { etiqueta, tipo } = CAMPOS[clave];
@@ -109,6 +120,7 @@ export function FormAuto({
       )}
       {editable && (
         <>
+          <p class="docs-ayuda">Corrija los nombres incompletos. Si hay varias accionadas, sepárelas con punto y coma (;).</p>
           <p class="docs-ayuda">
             Si deja vacía la fecha del auto, al guardar se propone el siguiente día hábil después del reparto (sin fines de semana ni festivos).
           </p>

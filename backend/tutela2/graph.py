@@ -13,7 +13,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 from pydantic import BaseModel, ValidationError
 
-from tutela2 import apoderados, citas, correcciones, eventos, expediente, fallos, formulas, ingest, lint, prompts, termino
+from tutela2 import apoderados, citas, contexto_documentos, correcciones, eventos, expediente, fallos, formulas, ingest, lint, prompts, termino
 from tutela2.config import Config
 from tutela2.jev import JevClient, cliente_jev
 from tutela2.jev_metadatos import FALLO_APERTURA, verificar_apertura
@@ -128,8 +128,10 @@ def _llamar(
     user: str,
     schema: type[BaseModel],
     etapa: str | None = None,
+    *,
+    lectura_parcial: bool = False,
 ) -> tuple[Any, dict, dict]:
-    system, prompt_id = prompts.prompt_para(nodo, cfg)
+    system, prompt_id = prompts.prompt_para(nodo, cfg, lectura_parcial=lectura_parcial)
     intentos = dict(state.get("intentos") or {})
     intento = intentos.get(nodo, 0) + 1
     log.info("%s: llamada al modelo, intento %d", nodo, intento)
@@ -257,23 +259,30 @@ def _exigir_dataset(cfg: Config) -> None:
 def nodo_apertura(state: Estado, cfg: Config, cliente: LLMClient) -> dict:
     _exigir_dataset(cfg)
     ing = Ingesta.model_validate(state["ingesta"])
-    texto = ingest.texto_para_llm(ing, max_chars=cfg.max_chars_documento)
+    plan = contexto_documentos.apertura(ing, cfg.max_chars_documento)
+    if plan.recortes:
+        _emitir_recortes("apertura", plan)
     user = "\n".join(
         [
-            seccion("DOCUMENTOS", texto),
+            seccion("DOCUMENTOS", plan.texto),
+            *([seccion(contexto_documentos.TITULO_OMISIONES, plan.omitidos)] if plan.omitidos else []),
             seccion("METADATOS", _json(ing.metadatos.model_dump(mode="json"))),
             seccion("EXTENSION", _extension(cfg, ("antecedentes", "sentencia_impugnada", "impugnacion"))),
             *_correcciones(state, "apertura", "rehacer_apertura", "apertura"),
         ]
     )
-    ap, llamada, intentos = _llamar(cliente, cfg, state, "apertura", user, AperturaLLM)
+    ap, llamada, intentos = _llamar(cliente, cfg, state, "apertura", user, AperturaLLM, lectura_parcial=bool(plan.recortes))
     metadatos = _fusionar_metadatos(ing.metadatos, ap.metadatos)
     return {
         "apertura": ap.model_dump(mode="json"),
         "metadatos": metadatos.model_dump(mode="json"),
         "intentos": intentos,
         "bitacora": [llamada],
-        "alertas": {**(state.get("alertas") or {}), "ingesta": list(ing.alertas)},
+        "alertas": {
+            **(state.get("alertas") or {}),
+            "ingesta": list(ing.alertas),
+            "lectura_apertura": [r.aviso() for r in plan.recortes],
+        },
     }
 
 
@@ -618,42 +627,14 @@ def _reparos_con_disposicion(ap: AperturaLLM, decision: Decision) -> list[dict]:
     return salida
 
 
-ROLES_EXCLUIDOS = {
-    "acta_reparto_1a",
-    "acta_reparto_2a",
-    "auto_admisorio",
-    "auto_vinculacion",
-    "notificacion",
-    "auto_concede_impugnacion",
-    "indice",
-}
-PRIORIDAD_ROLES = ["fallo_a_quo", "impugnacion", "escrito_tutela", "contestacion", "memorial", "anexo"]
-
-
-def _prioridad(rol: str) -> int:
-    return PRIORIDAD_ROLES.index(rol) if rol in PRIORIDAD_ROLES else len(PRIORIDAD_ROLES)
-
-
-def _documentos_caso(ing: Ingesta, cfg: Config) -> tuple[str, list[str]]:
-    docs = [d for d in ing.documentos if d.rol not in ROLES_EXCLUIDOS]
-    docs = sorted(docs, key=lambda d: _prioridad(d.rol))
-    bloques, alertas = [], []
-    restante = cfg.max_chars_documentos_caso
-    for d in docs:
-        texto = ingest.texto_para_llm(
-            ing.model_copy(update={"documentos": [d], "alertas": []}), max_chars=cfg.max_chars_documento
-        )
-        if not texto:
-            continue
-        if restante <= 0:
-            alertas.append(f"{d.doc_id} {d.nombre}: omitido de DOCUMENTOS por el tope de {cfg.max_chars_documentos_caso} caracteres.")
-            continue
-        if len(texto) > restante:
-            texto = texto[:restante] + "\n[... TRUNCADO ...]"
-            alertas.append(f"{d.doc_id} {d.nombre}: truncado en DOCUMENTOS por el tope de {cfg.max_chars_documentos_caso} caracteres.")
-        restante -= len(texto)
-        bloques.append(texto)
-    return "\n\n".join(bloques), alertas
+def _emitir_recortes(nodo: str, plan: contexto_documentos.Contexto) -> None:
+    parciales = sum(bool(r.paginas) for r in plan.recortes)
+    omitidos = len(plan.recortes) - parciales
+    eventos.emitir(
+        nodo, "lee",
+        f"Por el límite de lectura, archivos recibidos en parte: {parciales}; archivos no recibidos: {omitidos}.",
+        {"parciales": parciales, "omitidos": omitidos},
+    )
 
 
 _CLAVES_DETERMINACIONES = ("prevenir", "desvincular", "compulsa")
@@ -674,7 +655,9 @@ def nodo_caso_concreto(state: Estado, cfg: Config, cliente: LLMClient) -> dict:
     md = Metadatos.model_validate(state["metadatos"])
     ing = Ingesta.model_validate(state["ingesta"])
     decision = Decision.model_validate(_ultima_decision(state))
-    documentos, alertas_docs = _documentos_caso(ing, cfg)
+    plan = contexto_documentos.caso_concreto(ing, cfg)
+    if plan.recortes:
+        _emitir_recortes("caso_concreto", plan)
     verificadas = [CitaVerificada.model_validate(c) for c in state.get("citas") or []]
     disponibles = [
         {
@@ -691,7 +674,7 @@ def nodo_caso_concreto(state: Estado, cfg: Config, cliente: LLMClient) -> dict:
     contestaciones = "\n\n".join(f"{c.entidad}: {c.texto}" for c in ap.contestaciones)
     cronologia = "\n".join(f"{e.fecha or 's. f.'} | {e.hecho} ({e.doc_id}) «{e.cita_literal}»" for e in ap.cronologia)
     bloques = "\n\n".join(f"{b.titulo}\n{b.texto}" for b in cons.bloques)
-    excluidos = {"accion", "instruccion", "decidido_por", "previo_sha256"}
+    excluidos = {"accion", "instruccion", "decidido_por", "previo_sha256", "previo_verificado"}
     if decision.sustitutiva not in ("AMPARAR", "NEGAR"):
         excluidos.add("derechos")
     user = "\n".join(
@@ -702,7 +685,8 @@ def nodo_caso_concreto(state: Estado, cfg: Config, cliente: LLMClient) -> dict:
             seccion("METADATOS", _json(md.model_dump(mode="json"))),
             seccion("ANTECEDENTES", ap.antecedentes_hechos + "\n\n" + contestaciones),
             seccion("CRONOLOGIA", cronologia),
-            seccion("DOCUMENTOS", documentos),
+            seccion("DOCUMENTOS", plan.texto),
+            *([seccion(contexto_documentos.TITULO_OMISIONES, plan.omitidos)] if plan.omitidos else []),
             seccion("SENTENCIA IMPUGNADA", ap.sentencia_impugnada),
             seccion("IMPUGNACION", ap.impugnacion),
             seccion("PRUEBAS NUEVAS", _json(ap.pruebas_nuevas_2a)),
@@ -713,14 +697,14 @@ def nodo_caso_concreto(state: Estado, cfg: Config, cliente: LLMClient) -> dict:
             *_correcciones(state, "caso_concreto", None, "caso"),
         ]
     )
-    caso, llamada, intentos = _llamar(cliente, cfg, state, "caso_concreto", user, CasoConcretoLLM)
+    caso, llamada, intentos = _llamar(cliente, cfg, state, "caso_concreto", user, CasoConcretoLLM, lectura_parcial=bool(plan.recortes))
     alertas = {k: v for k, v in (state.get("alertas") or {}).items()}
-    alertas["documentos_caso"] = alertas_docs
+    alertas["documentos_caso"] = [r.aviso(caso=True) for r in plan.recortes]
     return {"caso": caso.model_dump(mode="json"), "intentos": intentos, "bitacora": [llamada], "alertas": alertas}
 
 
 def _ingesta_con_decision(ing: Ingesta, decision: Decision, ordenes: str = "") -> Ingesta:
-    texto = json.dumps(decision.model_dump(mode="json", exclude={"previo_sha256"}), ensure_ascii=False)
+    texto = json.dumps(decision.model_dump(mode="json", exclude={"previo_sha256", "previo_verificado"}), ensure_ascii=False)
     fuente = Doc(
         doc_id="decision",
         ruta="decision",
@@ -772,8 +756,13 @@ def nodo_ensamblar(state: Estado, cfg: Config) -> dict:
     return {"salidas": salidas}
 
 
-def construir(cfg: Config, llm: LLMClient, checkpointer: Any, jev: JevClient | None = None):
+def construir(
+    cfg: Config, llm: LLMClient, checkpointer: Any, jev: JevClient | None = None, *, caso_dir: Path | None = None
+):
     verificador_jev = jev if jev is not None else cliente_jev(cfg)
+
+    def local(state: Estado) -> Estado:
+        return {**state, "caso_dir": str(caso_dir)} if caso_dir is not None else state
 
     def tras_validar_apertura(state: Estado) -> Literal["apertura", "apoderados"]:
         reintentar = state.get("errores") and state.get("intentos", {}).get("apertura", 0) < cfg.max_intentos
@@ -798,16 +787,16 @@ def construir(cfg: Config, llm: LLMClient, checkpointer: Any, jev: JevClient | N
         return "caso_concreto" if reintentar else "ensamblar"
 
     g = StateGraph(Estado)
-    g.add_node("apertura", lambda s: nodo_apertura(s, cfg, llm))
+    g.add_node("apertura", lambda s: nodo_apertura(local(s), cfg, llm))
     g.add_node("validar_apertura", lambda s: nodo_validar_apertura(s, cfg, verificador_jev))
-    g.add_node("apoderados", lambda s: nodo_apoderados(s, cfg, llm))
-    g.add_node("consideraciones", lambda s: nodo_consideraciones(s, cfg, llm))
+    g.add_node("apoderados", lambda s: nodo_apoderados(local(s), cfg, llm))
+    g.add_node("consideraciones", lambda s: nodo_consideraciones(local(s), cfg, llm))
     g.add_node("verificar_consideraciones", lambda s: nodo_verificar_consideraciones(s, cfg))
     g.add_node("decision", nodo_decision)
-    g.add_node("restaurar_decision", correcciones.restaurar_archivo)
-    g.add_node("caso_concreto", lambda s: nodo_caso_concreto(s, cfg, llm))
+    g.add_node("restaurar_decision", lambda s: correcciones.restaurar_archivo(local(s)))
+    g.add_node("caso_concreto", lambda s: nodo_caso_concreto(local(s), cfg, llm))
     g.add_node("validar_caso", lambda s: nodo_validar_caso(s, cfg))
-    g.add_node("ensamblar", lambda s: nodo_ensamblar(s, cfg))
+    g.add_node("ensamblar", lambda s: nodo_ensamblar(local(s), cfg))
 
     g.add_edge(START, "apertura")
     g.add_edge("apertura", "validar_apertura")

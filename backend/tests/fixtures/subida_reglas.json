@@ -1,0 +1,159 @@
+[
+  {
+    "nombre": "la carpeta del caso con la primera y la segunda instancia hermanas",
+    "rutas": [
+      "Tutela 2026-00412/01PrimeraInstancia/C01Principal/001.pdf",
+      "Tutela 2026-00412/01PrimeraInstancia/C01Principal/002.pdf",
+      "Tutela 2026-00412/02SegundaInstancia/otro.pdf",
+      "Tutela 2026-00412/.DS_Store"
+    ],
+    "raiz": "Tutela 2026-00412",
+    "leidos": ["01PrimeraInstancia/C01Principal/001.pdf", "01PrimeraInstancia/C01Principal/002.pdf"],
+    "omitidos": [],
+    "ignorados": ["02SegundaInstancia"]
+  },
+  {
+    "nombre": "01PrimeraInstancia como raíz",
+    "rutas": ["01PrimeraInstancia/C01Principal/001.pdf", "01PrimeraInstancia/C01Principal/002.docx"],
+    "raiz": "01PrimeraInstancia",
+    "leidos": ["C01Principal/001.pdf", "C01Principal/002.docx"],
+    "omitidos": [],
+    "ignorados": []
+  },
+  {
+    "nombre": "la carpeta raíz se llama «segunda instancia» y el servidor la quita",
+    "rutas": ["Fallo segunda instancia 2026-00412/C01Principal/001.pdf", "Fallo segunda instancia 2026-00412/C01Principal/002.pdf"],
+    "raiz": "Fallo segunda instancia 2026-00412",
+    "leidos": ["C01Principal/001.pdf", "C01Principal/002.pdf"],
+    "omitidos": [],
+    "ignorados": []
+  },
+  {
+    "nombre": "la carpeta raíz nombra un circuito",
+    "rutas": ["Tutela Juzgado Penal del Circuito de Cali/01PrimeraInstancia/C01Principal/001.pdf"],
+    "raiz": "Tutela Juzgado Penal del Circuito de Cali",
+    "leidos": ["01PrimeraInstancia/C01Principal/001.pdf"],
+    "omitidos": [],
+    "ignorados": []
+  },
+  {
+    "nombre": "la carpeta raíz es 02SegundaInstancia",
+    "rutas": ["02SegundaInstancia/C01Principal/001.pdf"],
+    "raiz": "02SegundaInstancia",
+    "leidos": ["C01Principal/001.pdf"],
+    "omitidos": [],
+    "ignorados": []
+  },
+  {
+    "nombre": "una subcarpeta «segunda» dentro de la primera instancia sí se lee",
+    "rutas": [
+      "Tutela/01PrimeraInstancia/C01Principal/001.pdf",
+      "Tutela/01PrimeraInstancia/C01Principal/Anexos segunda/002.pdf",
+      "Tutela/01PrimeraInstancia/Circuito/003.pdf"
+    ],
+    "raiz": "Tutela",
+    "leidos": [
+      "01PrimeraInstancia/C01Principal/001.pdf",
+      "01PrimeraInstancia/C01Principal/Anexos segunda/002.pdf",
+      "01PrimeraInstancia/Circuito/003.pdf"
+    ],
+    "omitidos": [],
+    "ignorados": []
+  },
+  {
+    "nombre": "sin raíz común y sin carpeta de primera instancia: se mira el primer nivel",
+    "rutas": ["A/x.pdf", "02Segunda/y.pdf", "Cuaderno circuito/z.pdf"],
+    "raiz": null,
+    "leidos": ["A/x.pdf"],
+    "omitidos": [],
+    "ignorados": ["02Segunda", "Cuaderno circuito"]
+  },
+  {
+    "nombre": "la primera instancia está un nivel más abajo y la segunda es su hermana",
+    "rutas": [
+      "Exp/Documentos/01PrimeraInstancia/C01/a.pdf",
+      "Exp/Documentos/02SegundaInstancia/b.pdf",
+      "Exp/Documentos/02SegundaInstancia/sub/c.pdf",
+      "Exp/Otros/d.pdf"
+    ],
+    "raiz": "Exp",
+    "leidos": ["Documentos/01PrimeraInstancia/C01/a.pdf", "Otros/d.pdf"],
+    "omitidos": [],
+    "ignorados": ["Documentos/02SegundaInstancia"]
+  },
+  {
+    "nombre": "un .zip no es legible y su carpeta no deja nada para leer",
+    "rutas": ["zipdir/Tutela 2026-00412.zip"],
+    "raiz": "zipdir",
+    "leidos": [],
+    "omitidos": ["Tutela 2026-00412.zip"],
+    "ignorados": []
+  },
+  {
+    "nombre": "imágenes, Word antiguo y archivos sin extensión se omiten; los temporales y Thumbs.db ni se mencionan",
+    "rutas": [
+      "Exp/foto.JPG",
+      "Exp/escrito.doc",
+      "Exp/LEEME",
+      "Exp/~$escrito.docx",
+      "Exp/Thumbs.db",
+      "Exp/THUMBS.DB",
+      "Exp/.oculto/a.pdf",
+      "Exp/Auto.PDF",
+      "Exp/nota.Txt",
+      "Exp/Escrito.DOCX"
+    ],
+    "raiz": "Exp",
+    "leidos": ["Auto.PDF", "Escrito.DOCX", "nota.Txt"],
+    "omitidos": ["escrito.doc", "foto.JPG", "LEEME"],
+    "ignorados": []
+  },
+  {
+    "nombre": "variantes del nombre de la segunda instancia",
+    "rutas": [
+      "Caso/01Primera/a.pdf",
+      "Caso/2a instancia/b.pdf",
+      "Caso/2 instancia/c.pdf",
+      "Caso/SEGUNDA/d.pdf",
+      "Caso/Segúnda Instancia/e.pdf",
+      "Caso/020 Otros/f.pdf",
+      "Caso/Anexos/g.pdf"
+    ],
+    "raiz": "Caso",
+    "leidos": ["01Primera/a.pdf", "020 Otros/f.pdf", "Anexos/g.pdf"],
+    "omitidos": [],
+    "ignorados": ["2 instancia", "2a instancia", "SEGUNDA", "Segúnda Instancia"]
+  },
+  {
+    "nombre": "archivos sueltos sin carpeta",
+    "rutas": ["001.pdf", "002.txt", "foto.png"],
+    "raiz": null,
+    "leidos": ["001.pdf", "002.txt"],
+    "omitidos": ["foto.png"],
+    "ignorados": []
+  },
+  {
+    "nombre": "un archivo suelto junto a una carpeta: no hay raíz que quitar",
+    "rutas": ["01PrimeraInstancia/C01Principal/001.pdf", "nota.pdf"],
+    "raiz": null,
+    "leidos": ["01PrimeraInstancia/C01Principal/001.pdf", "nota.pdf"],
+    "omitidos": [],
+    "ignorados": []
+  },
+  {
+    "nombre": "solo carpetas de segunda instancia",
+    "rutas": ["Caso/02SegundaInstancia/a.pdf", "Caso/02SegundaInstancia/b/c.pdf"],
+    "raiz": "Caso",
+    "leidos": [],
+    "omitidos": [],
+    "ignorados": ["02SegundaInstancia"]
+  },
+  {
+    "nombre": "una carpeta que se llama primera y también nombra un circuito es de primera",
+    "rutas": ["Tutela/01PrimeraInstancia Circuito de Cali/a.pdf", "Tutela/02SegundaInstancia/b.pdf"],
+    "raiz": "Tutela",
+    "leidos": ["01PrimeraInstancia Circuito de Cali/a.pdf"],
+    "omitidos": [],
+    "ignorados": ["02SegundaInstancia"]
+  }
+]

@@ -39,6 +39,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/casos/repetidos": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Comprobar Repetidos
+         * @description Avisa, sin impedir nada, de los casos que ya tienen los mismos archivos (ruta y tamaño) o el mismo nombre escrito.
+         */
+        post: operations["comprobar_repetidos_api_casos_repetidos_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/casos/{caso_id}": {
         parameters: {
             query?: never;
@@ -278,7 +298,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Estado Caso */
+        /**
+         * Estado Caso
+         * @description Cuando el caso espera una decisión, payload incluye previo_sha256 del DOCX (null si falta) y punto_decision del estado presentado. Devuélvalos dentro de decision al enviar desde esa vista.
+         */
         get: operations["estado_caso_api_casos__caso_id__estado_get"];
         put?: never;
         post?: never;
@@ -316,6 +339,23 @@ export interface paths {
         get: operations["pagina_expediente_api_casos__caso_id__expediente__doc_id__paginas__n__get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/casos/{caso_id}/formato": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Aplicar Formato Al Caso */
+        post: operations["aplicar_formato_al_caso_api_casos__caso_id__formato_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -816,6 +856,13 @@ export interface components {
             /** Sin Apoderado */
             sin_apoderado: components["schemas"]["ParteSinApoderadoVista"][];
         };
+        /** ArchivoPrevio */
+        ArchivoPrevio: {
+            /** Ruta */
+            ruta: string;
+            /** Tam */
+            tam: number;
+        };
         /** Bloque */
         Bloque: {
             fuente?: components["schemas"]["Fuente"] | null;
@@ -879,6 +926,18 @@ export interface components {
             /** Grupo */
             grupo: string;
             /**
+             * Max Caracteres
+             * @default 500
+             */
+            max_caracteres: number;
+            /** Max Lineas */
+            max_lineas?: number | null;
+            /**
+             * Obligatorio
+             * @default false
+             */
+            obligatorio: boolean;
+            /**
              * Tipo
              * @enum {string}
              */
@@ -900,6 +959,25 @@ export interface components {
             id: string;
             /** Papelera */
             papelera: string;
+        };
+        /** CasoRef */
+        CasoRef: {
+            /** Id */
+            id: string;
+            /** Nombre */
+            nombre: string;
+        };
+        /** CasoRepetido */
+        CasoRepetido: {
+            /** Id */
+            id: string;
+            /**
+             * Motivo
+             * @enum {string}
+             */
+            motivo: "archivos" | "nombre";
+            /** Nombre */
+            nombre: string;
         };
         /** CasoRestaurado */
         CasoRestaurado: {
@@ -934,6 +1012,11 @@ export interface components {
             job_activo: string | null;
             /** Juzgado A Quo */
             juzgado_a_quo: string | null;
+            /**
+             * Mismo Radicado
+             * @description Los otros casos con el mismo radicado (el expediente se subió más de una vez). No se guarda con el resumen: se calcula al responder.
+             */
+            mismo_radicado?: components["schemas"]["CasoRef"][];
             /** N Alertas */
             n_alertas: number;
             /** N Insumos */
@@ -1351,6 +1434,15 @@ export interface components {
             /** Mensaje */
             mensaje: string;
         };
+        /** FormatoAplicado */
+        FormatoAplicado: {
+            /**
+             * Plantilla Gen
+             * @enum {string}
+             */
+            plantilla_gen: "A" | "B";
+            valores: components["schemas"]["Despacho"];
+        };
         /** FormatoCuerpo */
         FormatoCuerpo: {
             /**
@@ -1612,6 +1704,11 @@ export interface components {
             /** Proveedor */
             proveedor?: ("anthropic" | "gemini") | null;
         };
+        /** RepetidosRespuesta */
+        RepetidosRespuesta: {
+            /** Repetidos */
+            repetidos: components["schemas"]["CasoRepetido"][];
+        };
         /** ResolverCuerpo */
         ResolverCuerpo: {
             /** Elecciones */
@@ -1655,7 +1752,10 @@ export interface components {
              * @description Al iniciar, doc_id de las piezas obligatorias que se acepta no poder leer.
              */
             confirmar_sin_texto?: string[];
-            /** Decision */
+            /**
+             * Decision
+             * @description Para decidir o pedir correcciones. Envíe previo_sha256 del borrador revisado y, al decidir desde /estado, punto_decision de ese mismo payload. Si no coinciden se devuelve 409. Los clientes anteriores pueden omitir ambos (sin comprobación de versión).
+             */
             decision?: {
                 [key: string]: unknown;
             } | null;
@@ -1683,6 +1783,16 @@ export interface components {
             negrita?: boolean;
             /** Texto */
             texto: string;
+        };
+        /**
+         * SubidaPrevia
+         * @description POST /api/casos/repetidos: lo que se va a subir (nombre y, de cada archivo, su ruta y tamaño), sin los archivos.
+         */
+        SubidaPrevia: {
+            /** Archivos */
+            archivos: components["schemas"]["ArchivoPrevio"][];
+            /** Nombre */
+            nombre?: string | null;
         };
         /**
          * Termino
@@ -1893,6 +2003,53 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["CasoCreado"];
                 };
+            };
+            /** @description La subida no se puede guardar (sin documentos legibles, nombre demasiado largo, más de 1000 archivos o rutas repetidas); `detail` dice qué hacer. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    comprobar_repetidos_api_casos_repetidos_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubidaPrevia"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RepetidosRespuesta"];
+                };
+            };
+            /** @description La subida no es válida (ver `detail`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -2791,6 +2948,51 @@ export interface operations {
             };
         };
     };
+    aplicar_formato_al_caso_api_casos__caso_id__formato_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                caso_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FormatoAplicado"];
+                };
+            };
+            /** @description Caso no encontrado. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description La redacción ya inició o hay una ejecución en curso: el caso conserva su formato. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     resumen_del_caso_api_casos__caso_id__resumen_get: {
         parameters: {
             query?: never;
@@ -2883,7 +3085,7 @@ export interface operations {
                     "application/json": components["schemas"]["JobInicio"];
                 };
             };
-            /** @description Ya hay una ejecución en curso, o el caso ya tiene trabajo y falta `descartar`. */
+            /** @description El borrador cambió (codigo: borrador_cambiado), hay una ejecución en curso, hay revisiones pendientes, o el caso ya tiene trabajo y falta `descartar`. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -3083,6 +3285,13 @@ export interface operations {
                 content: {
                     "application/json": unknown;
                 };
+            };
+            /** @description Caso no encontrado o sin archivos generados. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

@@ -1121,7 +1121,7 @@ function ordenCard(o, i) {
       <div class="campo"><label>Plazo</label><input type="number" min="1" data-of="n" value="${o.n}"></div>
       <div class="campo"><label>Unidad</label><select data-of="u">${UNIDADES.map(([v, t]) => `<option value="${v}" ${o.u === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
     </div>
-    <div class="campo"><label>Qué debe hacer</label><textarea data-of="conducta" placeholder="Autorizar y entregar el medicamento prescrito sin dilaciones">${esc(o.conducta)}</textarea></div>
+    <div class="campo"><label>Qué debe hacer</label><textarea data-of="conducta" placeholder="autorice y entregue el medicamento prescrito sin dilaciones">${esc(o.conducta)}</textarea></div>
     <div class="pie"><label class="interr" style="padding:0"><input type="checkbox" data-of="via" ${o.via ? 'checked' : ''}> A través de su representante legal</label><button class="btn liviano" data-quitar-orden="${i}">Quitar orden</button></div>
   </div>`;
 }

@@ -62,6 +62,11 @@ export interface TerminoRespuesta {
   dias_restantes: number | null;
 }
 
+export interface CasoRef {
+  id: string;
+  nombre: string;
+}
+
 export interface CasoResumen {
   id: string;
   nombre: string;
@@ -93,11 +98,36 @@ export interface CasoResumen {
    * vence, o corridos) y negativo después (atraso). null cuando vence es null.
    */
   dias_restantes: number | null;
+  /** Los otros casos con el mismo radicado (el expediente se subió más de una vez). */
+  mismo_radicado?: CasoRef[];
 }
 
 export interface CrearCasoRespuesta {
   id: string;
   n_insumos: number;
+}
+
+export interface ArchivoPrevio {
+  ruta: string;
+  tam: number;
+}
+
+/** POST /api/casos/repetidos: lo que se va a subir (nombre y ruta y tamaño de cada archivo), sin los archivos. */
+export interface SubidaPrevia {
+  nombre?: string | null;
+  archivos: ArchivoPrevio[];
+}
+
+export type MotivoRepetido = "archivos" | "nombre";
+
+export interface CasoRepetido {
+  id: string;
+  nombre: string;
+  motivo: MotivoRepetido;
+}
+
+export interface RepetidosRespuesta {
+  repetidos: CasoRepetido[];
 }
 
 export interface CasoEliminado {
@@ -118,6 +148,9 @@ export interface CampoFormato {
   tipo: TipoCampo;
   grupo: string;
   documentos: string[];
+  obligatorio: boolean;
+  max_caracteres: number;
+  max_lineas?: number | null;
 }
 
 export interface Despacho {
@@ -150,6 +183,11 @@ export interface FormatoRespuesta {
 }
 
 export interface FormatoCuerpo {
+  valores: Despacho;
+  plantilla_gen: "A" | "B";
+}
+
+export interface FormatoAplicado {
   valores: Despacho;
   plantilla_gen: "A" | "B";
 }

@@ -366,6 +366,7 @@ _CAMPO_POR_ERROR = (
 
 
 _PLAZO_DE_ORDEN = re.compile(r"^El plazo de la orden (\d+)\b")
+_MISMO_TERMINO_DE_ORDEN = re.compile(r"^«Mismo término» de la orden (\d+)\b")
 
 
 def _campos_del_error(mensaje: str, dec: Decision) -> list[str]:
@@ -376,6 +377,8 @@ def _campos_del_error(mensaje: str, dec: Decision) -> list[str]:
     for campo, motivo in dec.errores_de_fechas():
         if mensaje == motivo:
             return [campo]
+    if (m := _MISMO_TERMINO_DE_ORDEN.match(mensaje)):
+        return [f"ordenes.{int(m.group(1)) - 1}.mismo_termino"]
     for prefijo, campo in _CAMPO_POR_ERROR:
         if mensaje.startswith(prefijo):
             return [campo]
@@ -500,10 +503,12 @@ def _desde_hilo(caso_dir: Path) -> Metadatos | None:
     if not ruta.is_file():
         return None
     from langgraph.checkpoint.sqlite import SqliteSaver
+    from tutela2 import hilos
 
     conexion = sqlite3.connect(ruta, timeout=ESPERA_SQLITE_S, check_same_thread=False)
     try:
-        punto = SqliteSaver(conexion).get_tuple({"configurable": {"thread_id": caso_dir.name}})
+        lector = SqliteSaver(conexion)
+        punto = lector.get_tuple(hilos.configuracion(lector, caso_dir))
     finally:
         conexion.close()
     if punto is None:

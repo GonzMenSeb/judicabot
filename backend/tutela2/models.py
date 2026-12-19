@@ -528,6 +528,7 @@ class DatosAuto(_SinControl):
     accionada: Optional[str] = None
     firmante: Optional[str] = None
     cargo_firmante: Optional[str] = None
+    accionada_revisada: bool = False
 
     @field_validator("fecha", "fecha_reparto", mode="before")
     @classmethod
@@ -557,6 +558,10 @@ _SIN_TILDES = str.maketrans("áéíóúü", "aeiouu")
 DECIDIDO_POR_PLACEHOLDERS = frozenset({"john doe", "prueba", "caso sintetico"})
 MSG_DECIDIDO_POR_VACIO = "Decidido por está vacío: en la declaración de uso de IA constará «no consta»."
 MSG_DECIDIDO_POR_PLACEHOLDER = "Decidido por parece un valor de prueba: confirme que sea el nombre de quien decide."
+MSG_MISMO_TERMINO = (
+    "«Mismo término» de la orden {n}: no hay una orden anterior con plazo a la que referirse. "
+    "Desmárquelo y fije un plazo propio, o revise el orden de los numerales."
+)
 MSG_DERECHOS_AMPARAR = "Al amparar, deje al menos un derecho en «Ampara» (si no hay ninguno, agréguelo en «Otro derecho»)."
 MSG_DERECHOS_NEGAR_AMPARA = (
     "Con «Negar el amparo» no aparecen en el RESUELVE los derechos en «Ampara»: {lista}. "
@@ -624,6 +629,7 @@ class Decision(_SinControl):
     numerales: NumeralesEstandar = NumeralesEstandar()
     decidido_por: str = ""
     previo_sha256: str = ""
+    previo_verificado: bool | None = None
     numerales_libres: list[str] = []
     orden_numerales: list[str] = []
     generar_formato: bool = False
@@ -693,13 +699,26 @@ class Decision(_SinControl):
             ):
                 # Sin derechos en la decisión el RESUELVE usa los invocados de los metadatos, que aquí no se conocen.
                 e.append(MSG_DERECHOS_AMPARAR)
-            for i, o in enumerate(self.ordenes, 1):
-                if o.verbo != "ORDENAR" or o.mismo_termino:
-                    continue  # PREVENIR y ADVERTIR no usan plazo; con «mismo término» rige el de la orden anterior
+            por_clave = {f"orden:{i}": i for i in range(len(self.ordenes))}
+            claves = dict.fromkeys([*self.orden_numerales, *por_clave])
+            con_termino = False
+            for clave in claves:
+                if clave not in por_clave:
+                    continue
+                i = por_clave[clave]
+                o = self.ordenes[i]
+                if o.verbo != "ORDENAR":
+                    con_termino = False
+                    continue
+                if o.mismo_termino:
+                    if not con_termino:
+                        e.append(MSG_MISMO_TERMINO.format(n=i + 1))
+                    continue
+                con_termino = 1 <= o.plazo.n <= PLAZO_MAXIMO
                 if o.plazo.n < 1:
-                    e.append(f"El plazo de la orden {i} debe ser mayor que cero.")
+                    e.append(f"El plazo de la orden {i + 1} debe ser mayor que cero.")
                 elif o.plazo.n > PLAZO_MAXIMO:
-                    e.append(f"El plazo de la orden {i} no puede superar {PLAZO_MAXIMO:,}.".replace(",", "."))
+                    e.append(f"El plazo de la orden {i + 1} no puede superar {PLAZO_MAXIMO:,}.".replace(",", "."))
         for k in self.orden_numerales:
             if not self._clave_valida(k):
                 e.append(f"Clave de numeral inválida en el orden: {k!r}.")

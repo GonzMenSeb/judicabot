@@ -3,10 +3,11 @@ import { api, ErrorApi } from "../../api";
 import type { ApoderadosRespuesta, CasoResumen, JobInicio, ProveedorCaso } from "../../api/contrato";
 import { limiteCaso } from "../avanceCaso";
 import { DATOS_PROVEEDOR, estadoServidor, jobActual, proveedorSinClave, useTitulo } from "../../estado";
-import { navegar } from "../../rutas";
+import { consulta, navegar } from "../../rutas";
 import { Aviso, Boton, Cargando, CasoNoEncontrado, Dialogo, Migas, Pasos, Vacio } from "../../ui";
 import { bloqueantes, listaNombres } from "../borrador/apoderados";
 import type { PropsVista } from "../tipos";
+import { esBorradorCambiado, esHuellaBorrador } from "../versionBorrador";
 import { borrarBorrador, guardarBorrador, leerBorrador } from "./almacen";
 import {
   aClaveApi,
@@ -57,6 +58,8 @@ function mensajeDe(e: unknown): string {
 const CAMPOS_DE_FECHA: ReadonlySet<string> = new Set(["fecha_fallo", "fecha_oficio"]);
 const EN_CURSO = "Ya hay una ejecución en curso para este caso.";
 const RECHAZADA = "Su decisión no se aplicó: corrija los campos marcados y vuelva a enviarla.";
+const SIN_VERSION = "No se pudo comprobar la versión del borrador. Revise el borrador actual y vuelva a Decisión. Si no aparece, consulte el estado en Proceso.";
+const BORRADOR_CAMBIADO = "El borrador cambió desde que abrió esta pantalla. Revise el borrador actual antes de volver a enviar.";
 const esBloqueoApoderados = (mensaje: string) => mensaje.startsWith("Hay apoderados no verificados");
 
 function accionDelError(mensaje: string, base: string) {
@@ -121,6 +124,7 @@ export default function Decision({ caso }: PropsVista) {
   }
 
   const base = `#/segunda/${codificar(caso)}`;
+  const previoMostrado = new URLSearchParams(consulta.value).get("previo");
 
   return (
     <div data-vista="decision">
@@ -134,22 +138,22 @@ export default function Decision({ caso }: PropsVista) {
           </div>
         )}
       </div>
-      <Pasos caso={caso} actual="decision" limite={limiteCaso(resumen, datos?.estado ?? null)} />
+      <Pasos caso={caso} actual="decision" limite={limiteCaso(resumen, datos?.estado ?? null)} hrefDecision={previoMostrado === null ? undefined : `${base}/decision?previo=${encodeURIComponent(previoMostrado)}`} />
       {error && (
         <Aviso tipo="error" titulo="No se pudo cargar la decisión" acciones={<Boton onClick={() => setIntento((n) => n + 1)}>Reintentar</Boton>}>
           {error}
         </Aviso>
       )}
       {!error && !datos && <Cargando texto="Cargando la decisión…" />}
-      {datos && <Contenido caso={caso} datos={datos} base={base} />}
+      {datos && <Contenido caso={caso} datos={datos} base={base} previoMostrado={previoMostrado} />}
     </div>
   );
 }
 
-function Contenido({ caso, datos, base }: { caso: string; datos: Datos; base: string }) {
+function Contenido({ caso, datos, base, previoMostrado }: { caso: string; datos: Datos; base: string; previoMostrado: string | null }) {
   const { estado } = datos;
   if (estado.estado === "esperando_decision" && estado.payload) {
-    return <Editor caso={caso} payload={estado.payload} proveedor={estado.proveedor_llm ?? null} config={datos.config} bloqueado={Boolean(estado.job_activo)} base={base} />;
+    return <Editor key={`${estado.payload.punto_decision}:${estado.payload.previo_sha256}`} caso={caso} payload={estado.payload} proveedor={estado.proveedor_llm ?? null} config={datos.config} bloqueado={Boolean(estado.job_activo)} base={base} avisosContexto={estado.resumen?.avisos_contexto ?? []} previoMostrado={previoMostrado} />;
   }
   // Una ejecución en curso manda sobre el estado: el hilo a medias se lee como «error» o «terminado».
   const enCurso = Boolean(estado.job_activo) || estado.estado === "corriendo";
@@ -191,17 +195,32 @@ interface PropsEditor {
   config: ConfigCaso | null;
   bloqueado: boolean;
   base: string;
+  avisosContexto: string[];
+  previoMostrado: string | null;
 }
 
-function Editor({ caso, payload, proveedor, config, bloqueado, base }: PropsEditor) {
+function AvisosDeLectura({ avisos }: { avisos: string[] }) {
+  if (!avisos.length) return null;
+  return (
+    <div class="dec-avisos">
+      <Aviso tipo="alerta" class="aviso-lectura" titulo="El modelo no leerá todo el expediente al redactar el caso concreto">
+        <ul>{avisos.map((aviso) => <li key={aviso}>{aviso}</li>)}</ul>
+      </Aviso>
+    </div>
+  );
+}
+
+function Editor({ caso, payload, proveedor, config, bloqueado, base, avisosContexto, previoMostrado }: PropsEditor) {
+  const [guardado] = useState(() => leerBorrador(caso, payload));
   const [f, setF] = useState<Formulario>(
-    () => leerBorrador(caso, payload) ?? formularioInicial(payload, config?.despacho?.juez ?? ""),
+    () => guardado?.formulario ?? formularioInicial(payload, config?.despacho?.juez ?? ""),
   );
   const erroresServidor = payload.errores ?? [];
   const [mostrar, setMostrar] = useState(erroresServidor.length > 0);
   const [confirmar, setConfirmar] = useState(false);
   const [enviando, setEnviando] = useState(false);
   const [errorEnvio, setErrorEnvio] = useState<string | null>(null);
+  const [obsoleto, setObsoleto] = useState<string | null>(null);
   const [rechazo, setRechazo] = useState<{ cuerpo: string; hallazgos: Hallazgo[] } | null>(null);
   const [apoderados, setApoderados] = useState<ApoderadosRespuesta | null>(null);
   const [consultaApoderados, setConsultaApoderados] = useState(0);
@@ -215,10 +234,15 @@ function Editor({ caso, payload, proveedor, config, bloqueado, base }: PropsEdit
 
   const sinRevisar = bloqueantes(apoderados);
   const nombresSinRevisar = [...new Set(sinRevisar.map((a) => a.nombre))];
+  const huella = esHuellaBorrador(payload.previo_sha256) ? payload.previo_sha256 : null;
+  const punto = typeof payload.punto_decision === "string" && payload.punto_decision.trim() ? payload.punto_decision : null;
+  const revisado = huella !== null && previoMostrado === huella;
+  const borradorDistinto = (previoMostrado !== null && !revisado) || (guardado?.anterior && !revisado);
+  const problemaVersion = obsoleto ?? (!huella || !punto ? SIN_VERSION : borradorDistinto ? BORRADOR_CAMBIADO : null);
 
   useEffect(() => {
-    guardarBorrador(caso, f);
-  }, [caso, f]);
+    guardarBorrador(caso, payload, f, Boolean(obsoleto || borradorDistinto));
+  }, [caso, payload, f, obsoleto, borradorDistinto]);
 
   const decision = useMemo(() => aDecision(f), [f]);
   const cuerpoActual = useMemo(() => JSON.stringify(decision), [decision]);
@@ -259,7 +283,9 @@ function Editor({ caso, payload, proveedor, config, bloqueado, base }: PropsEdit
 
   const cortos = [...new Set(hallazgos.map(resumenCorto))];
   const estado =
-    sinRevisar.length > 0
+    problemaVersion
+      ? "Revise la versión actual del borrador antes de enviar."
+      : sinRevisar.length > 0
       ? "Revise en el borrador los apoderados no verificados antes de enviar."
       : cortos.length
         ? `Para enviar falta: ${cortos.join(", ")}.`
@@ -281,6 +307,7 @@ function Editor({ caso, payload, proveedor, config, bloqueado, base }: PropsEdit
   }, [confirmar, enviando, hallazgos]);
 
   const intentar = () => {
+    if (problemaVersion) return;
     if (hallazgos.length) {
       mostrarErrores();
       return;
@@ -295,6 +322,7 @@ function Editor({ caso, payload, proveedor, config, bloqueado, base }: PropsEdit
   };
 
   const enviar = async () => {
+    if (problemaVersion || !huella || !punto) return;
     if (hallazgos.length) {
       setConfirmar(false);
       mostrarErrores();
@@ -302,12 +330,19 @@ function Editor({ caso, payload, proveedor, config, bloqueado, base }: PropsEdit
     }
     setEnviando(true);
     try {
-      const { job_id } = await api.post<JobInicio>(`/api/casos/${codificar(caso)}/run`, { cmd: "decidir", decision });
+      const { job_id } = await api.post<JobInicio>(`/api/casos/${codificar(caso)}/run`, {
+        cmd: "decidir", decision: { ...decision, previo_sha256: huella, punto_decision: punto },
+      });
       jobActual.value = job_id;
       navegar(`${base}/proceso`);
     } catch (e) {
       setConfirmar(false);
       setEnviando(false);
+      if (esBorradorCambiado(e)) {
+        setObsoleto(e.message);
+        requestAnimationFrame(() => enfocar("dec-revisar-borrador"));
+        return;
+      }
       const rechazadosPorElServidor = e instanceof ErrorApi && e.estado === 422 ? leerHallazgos(e.detalle) : null;
       if (rechazadosPorElServidor) {
         setRechazo({ cuerpo: cuerpoActual, hallazgos: rechazadosPorElServidor });
@@ -330,6 +365,16 @@ function Editor({ caso, payload, proveedor, config, bloqueado, base }: PropsEdit
   return (
     <>
       <Contexto payload={payload} />
+      <AvisosDeLectura avisos={avisosContexto} />
+      {problemaVersion ? (
+        <Aviso tipo="error" titulo="No se puede enviar la decisión" acciones={<Boton id="dec-revisar-borrador" href={`${base}/borrador`}>Revisar el borrador actual</Boton>}>
+          {problemaVersion} Su decisión no se envió.
+        </Aviso>
+      ) : guardado?.anterior && (
+        <Aviso tipo="alerta" titulo="Revise los campos antes de volver a enviar">
+          Se conservó lo que escribió cuando fue posible. Compruebe las disposiciones de los reparos y revise las órdenes y demás campos antes de confirmar.
+        </Aviso>
+      )}
       {bloqueado && (
         <Aviso tipo="info" acciones={<Boton href={`${base}/proceso`}>Ver el proceso</Boton>}>
           Hay una ejecución en curso para este caso. Espere a que termine para enviar la decisión.
@@ -398,7 +443,7 @@ function Editor({ caso, payload, proveedor, config, bloqueado, base }: PropsEdit
             {estado}
           </span>
           <Boton href={`${base}/borrador`}>Volver al borrador</Boton>
-          <Boton variante="sello" grande onClick={intentar} disabled={bloqueado || sinRevisar.length > 0} cargando={enviando} aria-describedby="dec-estado">
+          <Boton variante="sello" grande onClick={intentar} disabled={bloqueado || Boolean(problemaVersion) || sinRevisar.length > 0} cargando={enviando} aria-describedby="dec-estado">
             Enviar decisión y redactar
           </Boton>
         </div>
@@ -414,13 +459,16 @@ function Editor({ caso, payload, proveedor, config, bloqueado, base }: PropsEdit
             <Boton disabled={enviando} onClick={() => setConfirmar(false)}>
               Revisar
             </Boton>
-            <Boton variante="sello" cargando={enviando} disabled={hallazgos.length > 0} onClick={() => void enviar()} data-enfoque>
+            <Boton variante="sello" cargando={enviando} disabled={Boolean(problemaVersion) || hallazgos.length > 0} onClick={() => void enviar()} data-enfoque>
               Enviar decisión
             </Boton>
           </>
         }
       >
         <p>Con esto se redacta el caso concreto y se genera el fallo. Después de enviarla, la decisión no se puede cambiar desde esta pantalla.</p>
+        {avisosContexto.length > 0 && (
+          <Aviso tipo="alerta">El modelo no leerá todo el expediente. Use «Revisar» para volver a la lista de archivos afectados antes de enviar.</Aviso>
+        )}
         <ul class="dec-confirmacion">
           {decision.resultado && <li>Resultado: {decision.resultado}</li>}
           {decision.sustitutiva && <li>En su lugar: {decision.sustitutiva.replace(/_/g, " ").toLowerCase()}</li>}

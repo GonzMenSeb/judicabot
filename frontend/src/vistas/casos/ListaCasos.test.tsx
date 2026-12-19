@@ -685,6 +685,22 @@ describe("ListaCasos: fechas de «Trabajado» escritas a mano", () => {
   });
 });
 
+describe("ListaCasos: expediente subido más de una vez (#33)", () => {
+  it("marca como repetidos los casos con el mismo radicado y el título dice con cuál", () => {
+    const casos = CASOS.map((c) => (c.id === "quintero-bedoya" ? { ...c, mismo_radicado: [{ id: "quintero-bedoya-2", nombre: "Quintero Bedoya (otra copia)" }] } : c));
+    render(<ListaCasos casos={casos} proceso="segunda" />);
+    const ficha = screen.getByRole("link", { name: "Decidir: Quintero Bedoya c. EPS Horizonte Salud" }).closest("article") as HTMLElement;
+    const chip = within(ficha).getByText("Repetido");
+    expect(chip.getAttribute("title")).toBe("Mismo radicado que «Quintero Bedoya (otra copia)»");
+    expect(screen.getAllByText("Repetido")).toHaveLength(1);
+  });
+
+  it("sin repetidos no hay chip", () => {
+    render(<ListaCasos casos={CASOS} proceso="segunda" />);
+    expect(screen.queryByText("Repetido")).toBeNull();
+  });
+});
+
 describe("ListaCasos: eliminar un caso", () => {
   const ARANGO = "Arango Londoño c. EPS Ceiba Salud";
   const ENTRADA = "arango-londono@20261117T150000000000Z";

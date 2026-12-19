@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import type { Bloque, CitaVista, PaginaVista, Segmento, Vista } from "../../api/contrato";
 import { plural } from "../../estado";
 import { cx, VisorPagina } from "../../ui";
+import { partirFaltas } from "./datos";
 
 type Citas = Map<string, CitaVista>;
 
@@ -12,8 +13,27 @@ const AVISO_CITA: Record<CitaVista["estado"], string> = {
   rechazada: " (cita sin verificar)",
 };
 
+function ConFaltas({ texto }: { texto: string }) {
+  const trozos = partirFaltas(texto);
+  if (trozos.length === 1 && !trozos[0]?.falta) return <>{texto}</>;
+  return (
+    <>
+      {trozos.map((t, i) =>
+        t.falta ? (
+          <mark key={i} class="falta" title="Dato por completar: también sale resaltado en el .docx">
+            <span class="solo-lectura">Dato por completar: </span>
+            {t.texto}
+          </mark>
+        ) : (
+          t.texto
+        ),
+      )}
+    </>
+  );
+}
+
 function Texto({ segmento, citas }: { segmento: Segmento; citas: Citas }) {
-  let nodo: ComponentChildren = segmento.texto;
+  let nodo: ComponentChildren = <ConFaltas texto={segmento.texto} />;
   if (segmento.cursiva) nodo = <em>{nodo}</em>;
   if (segmento.negrita) nodo = <strong>{nodo}</strong>;
   if (segmento.cita_id) {
@@ -135,7 +155,9 @@ function PaginaFallo({ pagina, citas }: { pagina: PaginaVista; citas: Citas }) {
       {pie.length > 0 && (
         <footer class="pie-f">
           {pie.map((b, i) => (
-            <p key={`${i}-${b.id}`}>{textoDe(b)}</p>
+            <p key={`${i}-${b.id}`}>
+              <ConFaltas texto={textoDe(b)} />
+            </p>
           ))}
         </footer>
       )}

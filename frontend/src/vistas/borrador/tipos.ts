@@ -153,5 +153,5 @@ export interface UnidadEdicion {
 
 export interface CorreccionCuerpo {
   cmd: "decidir";
-  decision: { accion: "rehacer_apertura" | "rehacer_consideraciones"; instruccion: string };
+  decision: { accion: "rehacer_apertura" | "rehacer_consideraciones"; instruccion: string; previo_sha256: string };
 }

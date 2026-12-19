@@ -191,6 +191,17 @@ const plazos = (f: Formulario) =>
     .map((h) => [h.campo, h.mensaje]);
 
 describe("plazo de las órdenes", () => {
+  it("solo admite «Mismo término» después de un plazo válido en el orden del RESUELVE", () => {
+    const campos = (f: Formulario) => validar(aDecision(f)).map((h) => h.campo);
+    expect(campos(conOrdenes({ mismo: true, n: "" }))).toContain("ordenes.0.mismo_termino");
+    expect(campos(conOrdenes({ verbo: "PREVENIR" }, { mismo: true }))).toContain("ordenes.1.mismo_termino");
+    expect(campos(conOrdenes({ n: "" }, { mismo: true }))).toContain("ordenes.1.mismo_termino");
+    expect(campos(conOrdenes({ n: "48" }, { mismo: true }, { mismo: true }))).not.toContain("ordenes.2.mismo_termino");
+    const d = aDecision(conOrdenes({ n: "48" }, { mismo: true }));
+    const [error] = validar({ ...d, orden_numerales: ["orden:1", "orden:0"] });
+    expect(error).toMatchObject({ campo: "ordenes.1.mismo_termino", mensaje: expect.stringContaining("Desmárquelo y fije un plazo propio") });
+  });
+
   it("validar exige un plazo entero y en rango solo cuando la orden lo usa", () => {
     expect(plazos(conOrdenes({ n: "1.5" }))).toEqual([["ordenes.0.plazo.n", MSG.plazoEntero]]);
     expect(plazos(conOrdenes({ n: "0" }))).toEqual([["ordenes.0.plazo.n", MSG.plazo]]);

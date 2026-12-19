@@ -20,7 +20,7 @@ from langgraph.types import Command
 from test_apoderados import ABOGADA, CC_ABOGADA, CC_ABOGADA_PLANA, CONTESTACION as CONTESTACION_CON_ABOGADA, EPS, PODER, certificado
 from test_citas import CUERPO_CERCANO, NEAR_77, NEAR_79, S_CORTA, S_GRAVE, S_INMINENTE, S_SIGUE, _pagina
 from test_llm import sse
-from tutela2 import api, apoderados, cli, eventos, graph, ingest, llm, prompts
+from tutela2 import api, apoderados, cli, contexto_documentos, eventos, graph, ingest, llm, prompts
 from tutela2 import citas as citas_real
 from tutela2.config import ApoderadosConfig, Config, LLMConfig
 from tutela2.llm import AnthropicClient, ErrorLLM, FakeClient
@@ -1057,10 +1057,11 @@ def _ing_documentos(extra):
 def test_documentos_caso_prioriza_fallo_e_impugnacion_y_avisa(cfg):
     relleno = [_doc("1a", 20 + i, "contestacion", f"R{i}.pdf", ["x" * 500]) for i in range(5)]
     cfg = cfg.model_copy(update={"max_chars_documentos_caso": 1500})
-    texto, alertas = graph._documentos_caso(_ing_documentos(relleno), cfg)
+    plan = contexto_documentos.caso_concreto(_ing_documentos(relleno), cfg)
+    texto = plan.texto
     assert "| fallo_a_quo |" in texto and "| impugnacion |" in texto
     assert texto.index("| fallo_a_quo |") < texto.index("| contestacion |")
-    assert any("omitido" in a or "truncado" in a for a in alertas)
+    assert plan.recortes and all(r.doc.rol == "contestacion" for r in plan.recortes)
 
 
 def test_documentos_caso_incluye_otro_y_correo_pero_no_roles_procesales(cfg):
@@ -1068,9 +1069,10 @@ def test_documentos_caso_incluye_otro_y_correo_pero_no_roles_procesales(cfg):
         _doc("1a", 30, "otro", "Respuesta.pdf", ["respuesta sustantiva"]),
         _doc("1a", 31, "correo", "Correo.pdf", ["correo sustantivo"]),
     ]
-    texto, alertas = graph._documentos_caso(_ing_documentos(extra), cfg)
+    plan = contexto_documentos.caso_concreto(_ing_documentos(extra), cfg)
+    texto = plan.texto
     assert "| otro |" in texto and "| correo |" in texto
-    assert "| auto_admisorio |" not in texto and alertas == []
+    assert "| auto_admisorio |" not in texto and plan.recortes == []
 
 
 def test_alerta_de_documentos_omitidos_llega_al_estado(cfg, tmp_path):

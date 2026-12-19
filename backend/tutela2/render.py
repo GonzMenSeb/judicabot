@@ -1770,7 +1770,11 @@ def render_declaracion_ia(estado: dict, cfg: Config | dict, ruta: Path, hoy: dat
                 ["Fecha", _momento_largo(c.decision_raw.get("fecha")) if c.decision_raw.get("fecha") else "no consta"],
                 ["Sentido", decision_encabezado(c.decision)],
                 ["Eje de la decisión", c.decision.eje.strip() or "no consta"],
-                ["Borrador previo (sha256)", c.decision.previo_sha256 or "no consta"],
+                [
+                    "Borrador previo (sha256)",
+                    (c.decision.previo_sha256 or "no consta")
+                    + (" (versión no comprobada)" if c.decision.previo_sha256 and c.decision.previo_verificado is not True else ""),
+                ],
             ],
             [4.5, 11.6],
             etiquetas=True,
@@ -1827,4 +1831,3 @@ def render_requerimiento(ing: Ingesta | dict, cfg: Config | dict, ruta: Path, ho
     if cfg.despacho.correo:
         d.parrafo(cfg.despacho.correo, alinear="i")
     return d.guardar(ruta)
-

@@ -9,6 +9,7 @@ import subprocess
 import threading
 import unicodedata
 from collections import Counter
+from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import date
@@ -33,8 +34,9 @@ from .clasificar import (
     texto_cabecera,
 )
 from .clasificar import plano as _plano
-from . import almacenamiento, eventos
+from . import almacenamiento, contexto_documentos, eventos
 from .config import VARIABLE_CACHE, Config
+from .contexto_documentos import AVISO_REVISAR
 from .jev import JevClient, cliente_jev
 from .jev_roles import aplicar, segunda_opinion
 from .letras import letras_a_entero, letras_a_numero
@@ -48,7 +50,6 @@ OCR_DPI = 300
 EXTENSIONES = {".pdf", ".docx", ".txt"}
 ROLES_OBLIGATORIOS = ("escrito_tutela", "fallo_a_quo", "impugnacion")
 ROLES_ESPERADOS = ("auto_admisorio", "auto_concede_impugnacion", "acta_reparto_2a")
-AVISO_REVISAR = "[AVISO: el encabezado de este documento pertenece a otro radicado; verifique antes de afirmar hechos]"
 
 
 def _limpiar(texto: str) -> str:
@@ -880,13 +881,16 @@ def _fecha_correo(texto: str) -> str | None:
 
 
 _FILA_PARTE = re.compile(
-    r"\b(DEMANDANTE\s*/\s*ACCION\w*|DEMANDADO\s*/\s*INDICIADO\S*)\s*$"
+    r"\b(DEMANDANTE\s*/\s*ACCION\w*|DEMANDADO\s*/\s*INDICIADO\s*/?\s*(?:CAUS\w*)?)\s*$",
+    re.I,
 )
+_CABECERA_PARTES = re.compile(r"\bNOMBRE[ \t]+APELLIDO[ \t]+PARTE\b", re.I)
+_FIN_PARTES = re.compile(r"^\s*(?:GENERADO\b|SERVIDOR JUDICIAL\b|OBSERVACIONES?\b|FIRMA\b|P[ÁA]GINA\b)", re.I)
+_CELDA = re.compile(r"\S.*?(?=[ \t]{2,}|$)")
 _ID = re.compile(r"\b[A-Z]{0,3}\d{5,}\b")
 _TIPO_ID = re.compile(
     r"^(?:C[ÉE]DULA\s+DE\s+(?:CIUDADAN[ÍI]A|EXTRANJER[ÍI]A)|NIT|SIN\s+DOCUMENTO|PASAPORTE|TARJETA\s+DE\s+IDENTIDAD|REGISTRO\s+CIVIL|PERMISO\s+\w+(?:\s+\w+){0,3}?)\s+"
 )
-_CONTINUACION = re.compile(r"^\s*(\S.*?)\s+ANTE\s*$")
 _ETIQUETA_PARTE = re.compile(
     r"^[ \t]*(?:(Accionantes?|Accionad[oa]s?|Demandad[oa]s?|Vinculad[oa]s?)(?:[ \t]*:[ \t]*|[ \t]{2,})"
     r"|(ACCIONANTES?|ACCIONAD[OA]S?|DEMANDAD[OA]S?|VINCULAD[OA]S?)[ \t]*:?[ \t]+)(\S.*)$"
@@ -894,33 +898,112 @@ _ETIQUETA_PARTE = re.compile(
 
 
 def _nombre_fila(contenido: str) -> str:
+    contenido = contenido.lstrip()
     tipo = _TIPO_ID.match(contenido)
     resto = contenido[tipo.end() :] if tipo else contenido
-    i = _ID.search(resto)
+    i = _ID.match(resto)
     if i:
-        return resto[i.end() :].strip()
+        return resto[i.end() :].lstrip()
     if tipo and re.match(r"SIN\s+DOCUMENTO", tipo.group()):
         resto = re.sub(r"^SD(?=\s|[A-ZÁÉÍÓÚÑ])\s*", "", resto)
-    return resto.strip()
+    return resto.lstrip()
 
 
-def _partes_tabla(texto: str) -> tuple[list[str], list[str]]:
+def _nombre_dudoso(nombre: str) -> bool:
+    palabras = _plano(nombre).split()
+    return (
+        not palabras
+        or palabras[-1].rstrip(".,;:") in {"de", "del", "la", "las", "los", "y"}
+        or bool(re.search(r"\b(?:DEMANDANTE|DEMANDADO|INDICIADO|CAUSANTE|ACCIONANTE|ANTE)\b|[/:⟦�]", nombre, re.I))
+    )
+
+
+def _nombre_en_columnas(lineas: list[str], columnas: tuple[int, int, int]) -> str | None:
+    _, apellido, parte = columnas
+    valores: tuple[list[str], list[str]] = ([], [])
+    for linea in lineas:
+        for celda in _CELDA.finditer(linea.rstrip()):
+            inicio = celda.start()
+            valor = celda.group()
+            if abs(inicio - parte) <= 3 and re.fullmatch(r"(?:ACCION|CAUS)?ANTE", valor, re.I):
+                continue
+            col = int(abs(inicio - apellido) <= 3)
+            if abs(inicio - columnas[col]) > 3 or celda.end() > parte:
+                return None
+            valores[col].append(valor)
+    return " ".join([*valores[0], *valores[1]])
+
+
+def _partes_tabla(texto: str, avisos: list[str] | None = None) -> tuple[list[str], list[str]]:
     accionantes: list[str] = []
     accionadas: list[str] = []
-    lineas = texto.splitlines()
-    for k, linea in enumerate(lineas):
-        m = _FILA_PARTE.search(linea)
-        if not m:
+    lineas = texto.expandtabs().splitlines()
+    en_tabla = False
+    columnas = None
+    fila: list[str] = []
+    tiene_id = False
+
+    def cerrar() -> None:
+        if not fila:
+            return
+        marca = next(((i, m) for i, s in enumerate(fila) if (m := _FILA_PARTE.search(s))), None)
+        if not marca:
+            if avisos is not None and tiene_id:
+                avisos.append("No se pudo leer el rol o el nombre de una parte del acta; revise la fila en el original y corríjala en Documentos.")
+            return
+        i, m = marca
+        es_accionante = m[1].upper().startswith("DEMANDANTE")
+        rol = "del accionante" if es_accionante else "de la accionada"
+        izquierda = fila[i][:m.start()]
+        resto = fila[i + 1:]
+        prefijo = _nombre_fila(izquierda)
+        nombre = " ".join(prefijo.split())
+        sufijo = "ACCIONANTE" if es_accionante else "CAUSANTE"
+        rol_alineado = columnas is not None and abs(m.start() - columnas[2]) <= 3
+        if len(resto) == 1 and resto[0].strip().upper() in {sufijo, "ANTE"} and (
+            not rol_alineado or not resto[0][0].isspace() or abs(len(resto[0]) - len(resto[0].lstrip()) - m.start()) <= 3
+        ):
+            resto = []
+        if (i or resto) and rol_alineado:
+            celdas = [*fila[:i], izquierda, *resto]
+            celdas[0] = _nombre_fila(celdas[0]).rjust(len(celdas[0]))
+            nombre = _nombre_en_columnas(celdas, columnas)
+        elif i:
+            nombre = None
+        elif resto:
+            antiguo = re.fullmatch(r"[ \t]+(.+?)[ \t]{2,}ANTE\s*", resto[0], re.I) if len(resto) == 1 else None
+            nombre = f"{nombre} {antiguo[1].strip()}" if antiguo and m[1].upper().endswith("/CAUS") else None
+        if not nombre or _nombre_dudoso(nombre):
+            if avisos is not None:
+                avisos.append(f"No se pudo leer completo el nombre {rol} en el acta; verifíquelo en el original y corríjalo en Documentos.")
+            return
+        (accionantes if es_accionante else accionadas).append(nombre)
+
+    for linea in lineas:
+        if cabecera := _CABECERA_PARTES.search(linea):
+            cerrar()
+            fila, tiene_id = [], False
+            en_tabla = True
+            columnas = None
+            if re.search(r" {2,}", cabecera.group()):
+                columnas = tuple(cabecera.start() + m.start() for m in re.finditer(r"\S+", cabecera.group()))
             continue
-        contenido = " ".join(linea[: m.start()].split())
-        nombre = _nombre_fila(contenido)
-        sigue = _CONTINUACION.match(lineas[k + 1]) if k + 1 < len(lineas) else None
-        if sigue and m.group(1).startswith("DEMANDADO") and not _TIPO_ID.match(sigue.group(1)):
-            nombre = f"{nombre} {' '.join(sigue.group(1).split())}".strip()
-        if nombre:
-            (accionantes if m.group(1).startswith("DEMANDANTE") else accionadas).append(
-                nombre
-            )
+        if (en_tabla or fila) and _FIN_PARTES.match(linea):
+            cerrar()
+            break
+        nuevo_id = bool(en_tabla and (_TIPO_ID.match(linea.strip()) or _ID.match(linea.strip())))
+        marca = _FILA_PARTE.search(linea)
+        if nuevo_id or (marca and (not tiene_id or any(_FILA_PARTE.search(s) for s in fila))):
+            cerrar()
+            fila, tiene_id = [linea], nuevo_id
+            continue
+        if not linea.strip():
+            cerrar()
+            fila, tiene_id = [], False
+        elif fila:
+            fila.append(linea)
+    else:
+        cerrar()
     return accionantes, accionadas
 
 
@@ -963,20 +1046,31 @@ def _primera_pagina(d: Doc) -> str:
     return d.paginas[0].texto if d.paginas else ""
 
 
-def _partes_acta(utiles: list[Doc]) -> tuple[Doc, list[str], list[str]] | None:
+def _partes_acta(utiles: list[Doc], alertas: list[str] | None = None) -> tuple[Doc, list[str], list[str]] | None:
     actas = [d for d in utiles if d.rol == "acta_reparto_2a"]
     actas += [d for d in utiles if d.rol == "acta_reparto_1a"]
+    dudosa = None
     for d in actas:
-        acc, dem = _partes_tabla(_primera_pagina(d))
+        avisos: list[str] = []
+        acc, dem = _partes_tabla(_primera_pagina(d), avisos)
+        if avisos and dudosa is None:
+            dudosa = d
+        if alertas is not None:
+            if not (acc or dem or avisos):
+                avisos.append("No se pudieron leer los nombres de las partes en el acta; revise el original y corríjalos en Documentos.")
+            alertas.extend(f"{d.doc_id} {d.nombre}: {aviso}" for aviso in _unicos(avisos))
+            for nombres, parte in ((acc, "del accionante"), (dem, "de la accionada")):
+                if not nombres and (acc or dem) and not any(parte in a for a in avisos):
+                    alertas.append(f"{d.doc_id} {d.nombre}: No se pudo leer el nombre {parte} en el acta; revíselo y corríjalo en Documentos.")
         if acc or dem:
             return d, acc, dem
-    return None
+    return (dudosa, [], []) if dudosa is not None else None
 
 
 def _extraer_partes(
     utiles: list[Doc], alertas: list[str] | None = None
 ) -> tuple[str | None, list[str]]:
-    acta = _partes_acta(utiles)
+    acta = _partes_acta(utiles, alertas)
     if acta is not None:
         d, acc, dem = acta
         return _un_accionante(acc, d, alertas), _unicos(dem)
@@ -984,10 +1078,16 @@ def _extraer_partes(
         acc, dem = _partes_etiquetas(_primera_pagina(d))
         if acc or dem:
             if alertas is not None:
+                leidos = [f"accionante: {', '.join(acc)}"] if acc else []
+                if dem:
+                    leidos.append(f"accionada(s): {', '.join(dem)}")
                 alertas.append(
-                    f"{d.doc_id} {d.nombre}: no hay acta de reparto legible; las partes se tomaron de las etiquetas del documento, revisarlas."
+                    f"{d.doc_id} {d.nombre}: no hay acta de reparto legible; se leyeron sus etiquetas ({'; '.join(leidos)}). "
+                    "Verifique que los nombres estén completos y corríjalos en Documentos si hace falta."
                 )
-            return _un_accionante(acc, d, alertas), _unicos(dem)
+            return _un_accionante([n for n in acc if not _nombre_dudoso(n)], d, alertas), _unicos([n for n in dem if not _nombre_dudoso(n)])
+    if alertas is not None and utiles and acta is None:
+        alertas.append("No se pudieron leer los nombres del accionante ni de la accionada; revíselos en el expediente y complételos en Documentos.")
     return None, []
 
 
@@ -1037,43 +1137,54 @@ def _extraer_fechas(utiles: list[Doc]) -> Fechas:
     )
 
 
-def _recolectar(base: Path) -> tuple[list[Path], list[str], list[str]]:
-    archivos: list[Path] = []
-    alertas: list[str] = []
+@dataclass(frozen=True)
+class RutasClasificadas:
+    """Qué hace la ingesta con cada archivo: ``leidos`` se leen, ``omitidos`` tienen un formato que no se lee (se avisa) e
+    ``ignorados`` son las carpetas de segunda instancia (con todo lo que contienen). Rutas relativas a ``insumos/``."""
+
+    leidos: list[tuple[str, ...]]
+    omitidos: list[tuple[str, ...]]
+    ignorados: list[str]
+
+
+def _es_basura(nombre: str) -> bool:
+    return nombre.startswith((".", "~$")) or nombre.lower() == "thumbs.db"
+
+
+def clasificar_rutas(rutas: Iterable[tuple[str, ...]]) -> RutasClasificadas:
+    """La regla de ``_recolectar`` sobre rutas de archivos, para decidir antes de guardar nada qué se leería.
+
+    Una carpeta de segunda instancia solo se ignora al nivel de la primera carpeta «primera» (o en la raíz de ``insumos/``
+    si no hay ninguna), y una que además se llama «primera» (``01PrimeraInstancia Circuito de Cali``) es de primera. El
+    frontend repite la regla en ``clasificarSeleccion`` (``carpeta.ts``): los dos lados se comprueban con
+    ``tests/fixtures/subida_reglas.json``.
+    """
+    ordenadas = sorted(rutas, key=lambda r: "/".join(r).casefold())
+    nivel = min((i for r in ordenadas for i, c in enumerate(r[:-1]) if _es_primera(c)), default=0)
+    leidos: list[tuple[str, ...]] = []
+    omitidos: list[tuple[str, ...]] = []
     ignorados: list[str] = []
-    todos = sorted(
-        base.rglob("*"), key=lambda p: p.relative_to(base).as_posix().casefold()
-    )
-    nivel = min(
-        (
-            i
-            for p in todos
-            for i, c in enumerate(p.relative_to(base).parts[:-1])
-            if _es_primera(c)
-        ),
-        default=0,
-    )
-    for p in todos:
-        if (
-            not p.is_file()
-            or p.name.startswith((".", "~$"))
-            or p.name.lower() == "thumbs.db"
-        ):
+    for partes in ordenadas:
+        if _es_basura(partes[-1]):
             continue
-        partes = p.relative_to(base).parts
-        i = nivel if len(partes) > nivel + 1 and es_segunda(partes[nivel]) else None
-        if i is not None:
-            carpeta = "/".join(partes[: i + 1])
+        if len(partes) > nivel + 1 and es_segunda(partes[nivel]) and not _es_primera(partes[nivel]):
+            carpeta = "/".join(partes[: nivel + 1])
             if carpeta not in ignorados:
                 ignorados.append(carpeta)
-            continue
-        if p.suffix.lower() in EXTENSIONES:
-            archivos.append(p)
+        elif Path(partes[-1]).suffix.lower() in EXTENSIONES:
+            leidos.append(partes)
         else:
-            alertas.append(
-                f"{p.relative_to(base).as_posix()}: formato no soportado ({p.suffix or 'sin extensión'}); se omite."
-            )
-    return archivos, alertas, ignorados
+            omitidos.append(partes)
+    return RutasClasificadas(leidos, omitidos, ignorados)
+
+
+def _recolectar(base: Path) -> tuple[list[Path], list[str], list[str]]:
+    clasificadas = clasificar_rutas(p.relative_to(base).parts for p in base.rglob("*") if p.is_file())
+    alertas = [
+        f"{'/'.join(r)}: formato no soportado ({Path(r[-1]).suffix or 'sin extensión'}); se omite."
+        for r in clasificadas.omitidos
+    ]
+    return [base.joinpath(*r) for r in clasificadas.leidos], alertas, clasificadas.ignorados
 
 
 def _cuis_cabecera(d: Doc) -> Counter:
@@ -1163,7 +1274,12 @@ _JUZGADO_PENAL = re.compile(
     r"juzgado\s+(\d+|[^\W\d_]+(?:\s+y\s+[^\W\d_]+)?)\s+(?:\(\s*\d+\s*\)\s+)?penal\s+municipal"
 )
 _JUZGADO = re.compile(
-    r"Juzgado\s+([^\W\d_]+(?:\s+(?:y\s+)?[^\W\d_]+){0,2}?)\s+(?:\(\s*\d+\s*\)\s+)?Penal\s+Municipal(?:\s+de\s+Medell[ií]n)?,?\s+con\s+Funci(ón|ones|on)\s+de\s+(Conocimiento|Control\s+de\s+Garant[ií]as)",
+    r"\bJuzgado\s+(\d{1,3}[º°]?|[^\W\d_]+(?:\s+(?:y\s+)?[^\W\d_]+){0,2}?)"
+    r"\s+(?:\(\s*(\d{1,3})\s*\)\s+)?Penal\s+Municipal\b",
+    re.I,
+)
+_FUNCION_JUZGADO = re.compile(
+    r"(?:\s+de\s+Medell[ií]n\b)?,?\s+(?:con\s+Funci(ón|ones|on)\s+)?de\s+(Conocimiento|Control\s+de\s+Garant[ií]as)\b",
     re.I,
 )
 
@@ -1179,41 +1295,49 @@ def _juzgado_a_quo(docs: list[Doc], cui_1a: str | None, alertas: list[str]) -> d
     if ref is None:
         return {}
     fallo = next((d for d in docs if d.rol == "fallo_a_quo" and not d.ruido), None)
-    hallados = list(_JUZGADO.finditer(fallo.texto())) if fallo else []
-    coincidentes = [
-        m for m in hallados if letras_a_numero(m.group(1)) == ref.numero
-    ]
-    coincide = coincidentes[0] if coincidentes else None
-    if coincide is not None:
-        funcion = (
-            "control_garantias"
-            if "garant" in _plano(coincide.group(3))
-            else "conocimiento"
-        )
+    texto = fallo.texto() if fallo else ""
+    hallados: list[int] = []
+    coincidentes: list[tuple[str, bool]] = []
+    motivo = ""
+    for m in _JUZGADO.finditer(texto):
+        n = m.group(1).rstrip("º°")
+        numero = int(n) if n.isdecimal() else letras_a_numero(n)
+        if numero is not None:
+            hallados.append(numero)
+        if numero != ref.numero:
+            continue
+        if m[2] and int(m[2]) != numero:
+            motivo = "el número entre paréntesis no coincide con el nombre escrito"
+            continue
+        f = _FUNCION_JUZGADO.match(texto, m.end())
+        if not f:
+            continue
+        funcion = "control_garantias" if "garant" in _plano(f[2]) else "conocimiento"
         if funcion != ref.funcion:
-            alertas.append(
-                f"El fallo de 1.ª instancia nombra un juzgado de función distinta a la del radicado ({ref.funcion})."
-            )
+            motivo = "el fallo de 1.ª instancia nombra un juzgado de función distinta a la del radicado"
+            continue
+        letras = ref.letras if n.isdecimal() or numero <= 10 else _titulo(n)
+        coincidentes.append((letras, (f[1] or "").lower() == "ones"))
+    if coincidentes:
+        if motivo:
+            alertas.append(f"Juzgado de origen: {motivo}; se conserva la mención que sí coincide con el radicado. Verifique el nombre.")
         j = Juzgado(
             numero=ref.numero,
             funcion=ref.funcion,
-            letras=Counter(_titulo(m.group(1)) for m in coincidentes).most_common(
-                1
-            )[0][0],
-            plural=2 * sum(m.group(2).lower() == "ones" for m in coincidentes)
-            > len(coincidentes),
+            letras=Counter(letras for letras, _ in coincidentes).most_common(1)[0][0],
+            plural=2 * sum(plural for _, plural in coincidentes) > len(coincidentes),
         )
         derivado = False
     else:
         j, derivado = ref, True
-        if hallados:
-            alertas.append(
-                f"El juzgado nombrado en el fallo ('{hallados[0].group(1)}') no coincide con el número del radicado ({ref.numero}); se deriva del radicado."
-            )
-        elif fallo is not None:
-            alertas.append(
-                "No se encontró el nombre del juzgado de origen en el fallo de 1.ª instancia; se deriva del radicado."
-            )
+        if not motivo:
+            if hallados and ref.numero not in hallados:
+                motivo = f"el juzgado nombrado en el fallo no coincide con el número del radicado ({ref.numero})"
+            elif hallados:
+                motivo = "la mención del juzgado en el fallo no permite leer el nombre completo"
+            else:
+                motivo = "no se pudo identificar el juzgado en el fallo de 1.ª instancia" if fallo else "no hay fallo de 1.ª instancia legible"
+        alertas.append(f"Juzgado de origen: {motivo}; se deriva del radicado como «{nombre_juzgado(j, 'cuerpo')}». Verifique el nombre antes de usarlo.")
     return {
         "juzgado_a_quo": nombre_juzgado(j, "cuerpo"),
         "juzgado_a_quo_numero": j.numero,
@@ -1731,26 +1855,12 @@ def _emitir_faltantes(ing: Ingesta) -> None:
 def texto_para_llm(
     ing: Ingesta, roles: set[str] | None = None, max_chars: int = 120000
 ) -> str:
-    bloques = []
-    for d in ing.documentos:
-        if d.ruido or d.doc_id in ing.docs_ajenos or d.rol == "producto_despacho":
-            continue
-        if roles is not None and d.rol not in roles:
-            continue
-        cuerpo = "\n".join(
-            f"[p. {p.n}]\n{p.texto}" for p in d.paginas if p.texto and not p.ruido
-        )
-        if not cuerpo:
-            continue
-        if len(cuerpo) > max_chars:
-            cuerpo = cuerpo[:max_chars] + "\n[... TRUNCADO ...]"
-            alerta = f"{d.doc_id} {d.nombre}: texto truncado a {max_chars} caracteres para el LLM."
-            if alerta not in ing.alertas:
-                ing.alertas.append(alerta)
-        if d.doc_id in ing.docs_revisar:
-            cuerpo = f"{AVISO_REVISAR}\n{cuerpo}"
-        bloques.append(f"### DOC {d.doc_id} | {d.rol} | {d.nombre}\n{cuerpo}")
-    return "\n\n".join(bloques)
+    plan = contexto_documentos.apertura(ing, max_chars, roles)
+    for recorte in plan.recortes:
+        alerta = f"{recorte.doc.doc_id} {recorte.doc.nombre}: texto truncado a {max_chars} caracteres para el LLM."
+        if alerta not in ing.alertas:
+            ing.alertas.append(alerta)
+    return plan.texto
 
 
 ETIQUETA_CERTIFICADO = "· CERTIFICADO DE EXISTENCIA"

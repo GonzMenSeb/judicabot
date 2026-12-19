@@ -60,6 +60,26 @@ def test_login_incorrecto_no_da_cookie(cliente):
     assert r.status_code == 401 and "set-cookie" not in r.headers
 
 
+def test_el_formulario_tiene_una_politica_para_su_script(cliente):
+    r = cliente.get("/login")
+    script = re.search(r"<script>([^<]+)</script>", r.text)
+    assert script is not None
+    huella = base64.b64encode(hashlib.sha256(script[1].encode()).digest()).decode()
+    csp = r.headers["content-security-policy"]
+    assert f"script-src 'sha256-{huella}'" in csp and "form-action 'self'" in csp
+
+
+@pytest.mark.parametrize(("destino", "esperado"), [
+    ("#/segunda/caso-1/borrador", "/#/segunda/caso-1/borrador"),
+    ("#/segunda?e=decidir,error&f=semana", "/#/segunda?e=decidir,error&f=semana"),
+    ("", "/"),
+    ("/ayuda", "/"),
+])
+def test_login_recupera_solo_el_marcador_de_la_aplicacion(cliente, destino, esperado):
+    r = cliente.post("/login", data={"password": "clave-de-prueba", "destino": destino})
+    assert r.status_code == 303 and r.headers["location"] == esperado
+
+
 def test_bloqueo_tras_demasiados_fallos(cliente):
     cabeceras = {"content-type": "application/x-www-form-urlencoded"}
     for _ in range(acceso.MAX_FALLOS):
@@ -164,30 +184,6 @@ def test_un_cliente_sin_fallos_recientes_no_deja_rastro(monkeypatch):
     assert acceso._fallos == {}
 
 
-def test_la_api_sin_sesion_responde_401_en_espanol_con_la_accion(cliente):
-    r = cliente.get("/api/casos")
-    assert r.status_code == 401 and r.json() == {"detail": acceso.SESION_VENCIDA}
-    assert "Entre de nuevo" in acceso.SESION_VENCIDA
-
-
-def test_los_modulos_de_la_interfaz_sin_sesion_responden_401_y_no_el_login_en_html(cliente):
-    for ruta in ("/assets/Configuracion-abc123.js", "/assets/inexistente.css"):
-        r = cliente.get(ruta, headers={"sec-fetch-mode": "cors", "sec-fetch-dest": "script"})
-        assert r.status_code == 401 and r.headers["content-type"] == "application/json"
-        assert cliente.get(ruta).status_code == 401
-
-
-def test_una_peticion_que_no_es_navegacion_no_se_redirige_al_login(cliente):
-    assert cliente.get("/marca.svg", headers={"sec-fetch-mode": "no-cors", "sec-fetch-dest": "image"}).status_code == 401
-    assert cliente.get("/", headers={"sec-fetch-mode": "cors"}).status_code == 401
-
-
-def test_una_navegacion_sin_sesion_si_se_redirige_al_login(cliente):
-    for cabeceras in ({"sec-fetch-mode": "navigate", "sec-fetch-dest": "document"}, {}):
-        r = cliente.get("/segunda", headers=cabeceras)
-        assert r.status_code == 303 and r.headers["location"] == "/login"
-
-
 def test_el_formulario_de_acceso_lleva_el_destino_y_su_script_cabe_en_la_politica(cliente):
     r = cliente.get("/login")
     assert 'name="destino"' in r.text
@@ -196,7 +192,6 @@ def test_el_formulario_de_acceso_lleva_el_destino_y_su_script_cabe_en_la_politic
     politica = r.headers["content-security-policy"]
     assert f"script-src 'sha256-{resumen}'" in politica and "unsafe-inline'" not in politica.split("script-src")[1]
     assert "location.hash" in script and "default-src 'none'" in politica
-    assert "no-store" in r.headers["cache-control"]
 
 
 def test_las_demas_paginas_html_conservan_la_politica_general(cliente):

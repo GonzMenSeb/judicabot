@@ -64,6 +64,7 @@ def api(monkeypatch) -> types.SimpleNamespace:
     fake.prompts_default = lambda: {"apertura": "texto apertura"}
     fake.nuevo, fake.decidir, fake.continuar, fake.estado = nuevo, decidir, continuar, estado
     fake.iniciar, fake.revisar = iniciar, revisar
+    fake.previo_vigente = lambda caso_dir, decision: True
     monkeypatch.setitem(sys.modules, "tutela2.api", fake)
     return types.SimpleNamespace(modulo=fake, llamadas=llamadas, soltar=soltar)
 
@@ -559,6 +560,18 @@ def test_zip_con_rutas_relativas(cliente, caso, con_salidas):
     assert not any(n.startswith(("/", "..")) for n in nombres)
     assert all(b"SECRETO" not in z for z in [r.content])
     assert cliente.get("/api/casos/nada/zip").status_code == 404
+
+
+def test_zip_de_un_caso_sin_archivos_generados_responde_404_con_mensaje(cliente, caso, tmp_path):
+    r = cliente.get(f"/api/casos/{caso}/zip")
+    assert r.status_code == 404
+    assert r.json()["detail"] == "Este caso aún no tiene archivos generados para descargar."
+    trabajo = tmp_path / "casos" / caso / "salidas" / "trabajo"
+    trabajo.mkdir(parents=True)
+    (trabajo / "previo.vista.json").write_bytes(b"{}")
+    assert cliente.get(f"/api/casos/{caso}/zip").status_code == 404
+    (trabajo / "previo.docx").write_bytes(b"PK")
+    assert cliente.get(f"/api/casos/{caso}/zip").status_code == 200
 
 
 def test_run_iniciar(cliente, caso, api):

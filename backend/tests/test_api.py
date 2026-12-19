@@ -1,14 +1,19 @@
 from __future__ import annotations
 
 import json
+import shutil
 import sqlite3
+import threading
+import zipfile
 from datetime import datetime
+from io import BytesIO
 
 import pytest
 from docx import Document
 from fastapi.testclient import TestClient
 from langgraph.types import Command
-from test_graph import AUTO, DECISION, FALLO_DOCX, Verificador, ingesta_sintetica
+from test_contexto_documentos import piezas_largas
+from test_graph import AUTO, DECISION, FALLO_DOCX, Verificador, _doc, ingesta_sintetica
 
 from tutela2 import (
     api,
@@ -22,6 +27,8 @@ from tutela2 import (
     ingest,
     llm,
     registro_apoderados,
+    render,
+    resumen_caso,
     server,
     termino,
 )
@@ -85,6 +92,337 @@ def test_flujo_nuevo_revisar_iniciar_decidir(caso):
     r = api.revisar(caso, {"1a-003": "contestacion"}, None)
     assert not r["ok"] and r["error"]
     assert api.iniciar(caso)["ok"] is False
+
+
+def _iniciar_con_borrador(caso):
+    r = api.iniciar(caso)
+    assert r["ok"] and r["estado"] == "esperando_decision", r["error"]
+    return r["resumen"]
+
+
+def _version_de(estado):
+    return {k: estado["payload"][k] for k in ("previo_sha256", "punto_decision")}
+
+
+def test_decision_obsoleta_no_crea_job_ni_cambia_la_auditoria(caso, monkeypatch):
+    assert api.nuevo(caso)["ok"]
+    inicial = api.iniciar(caso)
+    version1 = _version_de(inicial)
+    cfg = cfgmod.cargar(caso).model_copy(update={"max_bloques_tematicos": 1})
+    (caso / "config.json").write_text(cfg.model_dump_json(), encoding="utf-8")
+    correccion = {"accion": "rehacer_consideraciones", "instruccion": "Combine los bloques en la sección V."}
+    nueva = api.decidir(caso, {**correccion, **version1})
+    assert nueva["ok"] and nueva["estado"] == "esperando_decision"
+    version2 = _version_de(nueva)
+    assert version2["previo_sha256"] != version1["previo_sha256"]
+    assert nueva["resumen"]["decision"]["previo_sha256"] == version1["previo_sha256"]
+    previo = caso / "salidas/trabajo/previo.docx"
+    assert version2["previo_sha256"] == correcciones.huella(previo)
+
+    monkeypatch.setenv("CASOS_DIR", str(caso.parent))
+    monkeypatch.setattr(server, "JOBS", {})
+    http = TestClient(server.app, base_url="http://127.0.0.1")
+    url = f"/api/casos/{caso.name}"
+    archivos = (caso / "hilo.sqlite", caso / "decision.json", previo)
+    antes = [archivo.read_bytes() for archivo in archivos]
+    cliente = llm.FakeClient()
+    monkeypatch.setattr(llm, "cliente_para", lambda cfg: pytest.fail("No debe preparar la IA al rechazar una versión"))
+    for enviada in ({**DECISION, **version1}, {**correccion, "previo_sha256": version1["previo_sha256"]}, {**DECISION, "punto_decision": version2["punto_decision"]}):
+        respuesta = http.post(f"{url}/run", json={"cmd": "decidir", "decision": enviada})
+        assert respuesta.status_code == 409
+        assert respuesta.json()["detail"]["codigo"] == "borrador_cambiado"
+        assert api.decidir(caso, enviada)["error"] == api.BORRADOR_CAMBIADO
+    assert server.JOBS == {}
+    assert [archivo.read_bytes() for archivo in archivos] == antes
+    assert api.estado(caso)["resumen"]["decision"] == nueva["resumen"]["decision"]
+    assert not (caso / "salidas" / FALLO_DOCX).exists()
+
+    monkeypatch.setattr(llm, "cliente_para", lambda cfg: cliente)
+    fin = api.decidir(caso, {**DECISION, **version2})
+    assert fin["ok"] and fin["estado"] == "terminado"
+    assert [nodo for nodo, _ in cliente.llamadas] == ["caso_concreto"]
+    assert fin["resumen"]["decision"]["previo_sha256"] == version2["previo_sha256"]
+    assert fin["resumen"]["decision"]["previo_verificado"] is True
+    guardada = json.loads((caso / "decision.json").read_text(encoding="utf-8"))
+    assert guardada["previo_sha256"] == version2["previo_sha256"] and "punto_decision" not in guardada
+    informe = Document(caso / "salidas/trabajo/declaracion_ia.docx")
+    assert ["Borrador previo (sha256)", version2["previo_sha256"]] in [
+        [celda.text for celda in fila.cells] for tabla in informe.tables for fila in tabla.rows
+    ]
+
+
+def test_decidir_rechaza_version_si_falta_el_docx(caso, monkeypatch):
+    assert api.nuevo(caso)["ok"]
+    version = _version_de(api.iniciar(caso))
+    (caso / "salidas/trabajo/previo.docx").unlink()
+    assert api.estado(caso)["payload"]["previo_sha256"] is None
+    monkeypatch.setattr(llm, "cliente_para", lambda cfg: pytest.fail("No debe preparar la IA sin el borrador"))
+    assert api.decidir(caso, {**DECISION, **version})["error"] == api.BORRADOR_CAMBIADO
+    assert not (caso / "decision.json").exists()
+
+
+def test_cli_conserva_contrato_sin_version_y_distingue_la_auditoria(caso, capsys):
+    assert api.nuevo(caso)["ok"]
+    version = _version_de(api.iniciar(caso))
+    archivo = caso / "entrada.json"
+    argv = ["decidir", "--caso", str(caso), "--decision", str(archivo)]
+    archivo.write_text(json.dumps({**DECISION, "previo_sha256": "0" * 64}), encoding="utf-8")
+    assert cli.main(argv) == 1
+    assert json.loads(capsys.readouterr().out)["error"] == api.BORRADOR_CAMBIADO
+    assert not (caso / "decision.json").exists()
+    archivo.write_text(json.dumps({**DECISION, "previo_verificado": True}), encoding="utf-8")
+    assert cli.main(argv) == 0
+    decision = json.loads(capsys.readouterr().out)["resumen"]["decision"]
+    assert decision["previo_sha256"] == version["previo_sha256"]
+    assert decision["previo_verificado"] is False
+    informe = Document(caso / "salidas/trabajo/declaracion_ia.docx")
+    assert ["Borrador previo (sha256)", f"{version['previo_sha256']} (versión no comprobada)"] in [
+        [celda.text for celda in fila.cells] for tabla in informe.tables for fila in tabla.rows
+    ]
+
+
+@pytest.mark.parametrize("copiar_y_renombrar", [False, True])
+def test_decidir_caso_restaurado_conserva_el_borrador_y_publica_el_fallo(caso, tmp_path, monkeypatch, copiar_y_renombrar):
+    acta = caso / "insumos/2a/001ActaRepartoSegunda.pdf"
+    acta.parent.mkdir()
+    acta.write_bytes(b"Acta sintetica")
+    assert api.nuevo(caso)["ok"]
+    assert api.revisar(caso, {"1a-003": "anexo"}, {"firmante": "Firmante de prueba"})["ok"]
+    antes = _iniciar_con_borrador(caso)
+    pieza = "apertura.antecedentes_hechos"
+    original = api.ediciones(caso)["piezas"][pieza]["parrafos"][0]
+    marca = "Esta frase se corrigió a mano antes del traslado."
+    api.editar_pieza(caso, pieza, 0, original, f"{original} {marca}")
+    guardados = {
+        p: (caso / p).read_bytes()
+        for p in ("caso.json", "auto.json", ediciones.ARCHIVO, "salidas/trabajo/previo.docx", str(acta.relative_to(caso)))
+    }
+    base = tmp_path / "restaurados"
+    base.mkdir()
+    restaurado = base / ("con-nuevo-nombre" if copiar_y_renombrar else caso.name)
+    if copiar_y_renombrar:
+        shutil.copytree(caso, restaurado)
+    else:
+        caso.rename(restaurado)
+
+    monkeypatch.setenv("CASOS_DIR", str(base))
+    monkeypatch.setattr(server, "JOBS", {})
+    fin = threading.Event()
+    ejecutar = server._ejecutar
+
+    def notificar_fin(*args):
+        try:
+            ejecutar(*args)
+        finally:
+            fin.set()
+
+    monkeypatch.setattr(server, "_ejecutar", notificar_fin)
+    http = TestClient(server.app, base_url="http://127.0.0.1")
+    url = f"/api/casos/{restaurado.name}"
+    estado = http.get(f"{url}/estado").json()
+    assert estado["estado"] == "esperando_decision"
+    assert _version_de(estado)["previo_sha256"] == correcciones.huella(restaurado / "salidas/trabajo/previo.docx")
+    assert estado["resumen"]["bitacora"] == antes["bitacora"]
+    assert estado["resumen"]["citas"] == antes["citas"]
+    hilo = restaurado / "hilo.sqlite"
+    checkpoint = hilo.read_bytes()
+    assert not api.revisar(restaurado)["ok"]
+    assert not api.iniciar(restaurado)["ok"]
+    assert hilo.read_bytes() == checkpoint
+    assert all((restaurado / p).read_bytes() == contenido for p, contenido in guardados.items())
+
+    r = http.post(f"{url}/run", json={"cmd": "decidir", "decision": {**DECISION, **_version_de(estado)}})
+    assert r.status_code == 200, r.text
+    assert fin.wait(timeout=10)
+    trabajo = http.get(f"/api/jobs/{r.json()['job_id']}").json()
+    assert trabajo["estado"] == "terminado", trabajo["error"]
+    respuesta = http.get(f"{url}/estado").json()
+    assert respuesta["estado"] == "terminado" and respuesta["error"] is None
+    assert respuesta["resumen"]["decision"]["previo_verificado"] is True
+    assert respuesta["resumen"]["bitacora"][: len(antes["bitacora"])] == antes["bitacora"]
+    assert respuesta["resumen"]["citas"] == antes["citas"]
+    esperados = {
+        FALLO_DOCX, "por_radicar/OficioRemiteCorteConstitucional.docx", "borradores_correo/NotificacionFalloPartes.docx",
+        "trabajo/informe_verificacion.docx", "trabajo/declaracion_ia.docx", "trabajo/previo.docx",
+    }
+    assert esperados <= set(respuesta["salidas"])
+    assert all((restaurado / "salidas" / p).is_file() for p in esperados)
+    assert all((restaurado / p).read_bytes() == contenido for p, contenido in guardados.items())
+    fallo = Document(restaurado / "salidas" / FALLO_DOCX)
+    assert marca in "\n".join(p.text for p in fallo.paragraphs)
+    auto = Document(restaurado / "salidas" / AUTO)
+    assert "FIRMANTE DE PRUEBA" in "\n".join(p.text for p in auto.paragraphs)
+    assert http.get(f"{url}/vista/fallo").status_code == 200
+    descarga = http.get(f"{url}/zip")
+    assert descarga.status_code == 200
+    with zipfile.ZipFile(BytesIO(descarga.content)) as archivo:
+        assert esperados <= set(archivo.namelist())
+    resumen = next(c for c in http.get("/api/casos").json() if c["id"] == restaurado.name)
+    assert (resumen["estado"], resumen["siguiente_paso"]) == ("terminado", "Ver el fallo")
+    if copiar_y_renombrar:
+        assert (caso / "hilo.sqlite").read_bytes() == checkpoint
+        assert not (caso / "decision.json").exists() and not (caso / "salidas" / FALLO_DOCX).exists()
+    else:
+        assert not caso.exists()
+
+
+def test_continuar_caso_movido_registra_el_fallo_local_y_no_repite_el_borrador(caso, tmp_path, monkeypatch):
+    assert api.nuevo(caso)["ok"]
+    antes = _iniciar_con_borrador(caso)
+    base = tmp_path / "otra-raiz"
+    base.mkdir()
+    actual = caso.rename(base / caso.name)
+
+    class FallaCaso(llm.FakeClient):
+        def estructurado(self, nodo, *_):
+            assert nodo == "caso_concreto"
+            raise ErrorLLM("Fallo sintético del caso concreto.")
+
+    monkeypatch.setattr(llm, "cliente_para", lambda cfg: FallaCaso())
+    respuesta = api.decidir(actual, DECISION)
+    assert not respuesta["ok"] and respuesta["estado"] == "error"
+    assert [f["nodo"] for f in fallos.leer(actual)] == ["caso_concreto"]
+    decision = (actual / "decision.json").read_bytes()
+    assert not caso.exists()
+    cliente = llm.FakeClient()
+    monkeypatch.setattr(llm, "cliente_para", lambda cfg: cliente)
+    respuesta = api.continuar(actual)
+    assert respuesta["ok"] and respuesta["estado"] == "terminado", respuesta["error"]
+    assert set(nodo for nodo, _ in cliente.llamadas) == {"caso_concreto"}
+    assert respuesta["resumen"]["bitacora"][: len(antes["bitacora"])] == antes["bitacora"]
+    assert (actual / "decision.json").read_bytes() == decision
+    assert (actual / "salidas" / FALLO_DOCX).is_file() and not caso.exists()
+
+
+def test_historial_ambiguo_no_se_reinicia_ni_pierde_las_ediciones(caso):
+    assert api.nuevo(caso)["ok"] and api.iniciar(caso)["ok"]
+    pieza = "apertura.antecedentes_hechos"
+    original = api.ediciones(caso)["piezas"][pieza]["parrafos"][0]
+    api.editar_pieza(caso, pieza, 0, original, f"{original} Corrección guardada.")
+    with sqlite3.connect(caso / "hilo.sqlite") as con:
+        con.execute("INSERT INTO checkpoints (thread_id, checkpoint_id) VALUES ('otro-hilo', '0')")
+        hilos = con.execute("SELECT DISTINCT thread_id FROM checkpoints ORDER BY thread_id").fetchall()
+    previo = caso / "salidas/trabajo/previo.docx"
+    contenido = previo.read_bytes()
+    capa = (caso / ediciones.ARCHIVO).read_bytes()
+    for operacion in (api.estado, api.revisar, api.iniciar, api.continuar, lambda c: api.decidir(c, DECISION)):
+        respuesta = operacion(caso)
+        assert not respuesta["ok"] and respuesta["estado"] == "error"
+        assert "identificar un único historial" in respuesta["error"]
+    with sqlite3.connect(caso / "hilo.sqlite") as con:
+        assert hilos == con.execute("SELECT DISTINCT thread_id FROM checkpoints ORDER BY thread_id").fetchall()
+    assert previo.read_bytes() == contenido and not (caso / "decision.json").exists()
+    assert (caso / ediciones.ARCHIVO).read_bytes() == capa
+
+
+def test_no_termina_si_el_render_no_escribe_el_fallo(caso, monkeypatch):
+    assert api.nuevo(caso)["ok"] and api.iniciar(caso)["ok"]
+    with monkeypatch.context() as mp:
+        mp.setattr(render, "render_fallo", lambda *args, **kwargs: None)
+        respuesta = api.decidir(caso, DECISION)
+    assert not respuesta["ok"] and respuesta["estado"] == "error"
+    assert api.estado(caso)["estado"] == "error"
+    assert not (caso / "salidas" / FALLO_DOCX).exists()
+    assert api.continuar(caso)["estado"] == "terminado"
+
+
+def test_no_anuncia_fallo_terminado_con_salidas_incompletas(caso):
+    assert api.nuevo(caso)["ok"] and api.iniciar(caso)["ok"]
+    assert api.decidir(caso, DECISION)["estado"] == "terminado"
+    assert resumen_caso.leer(caso)["estado"] == "terminado"
+    (caso / "salidas" / FALLO_DOCX).unlink()
+    sin_fallo = resumen_caso.leer(caso)
+    assert (sin_fallo["estado"], sin_fallo["siguiente_paso"]) == ("error", "Revisar el error")
+    previo = (caso / "salidas/trabajo/previo.docx").read_bytes()
+    decision = (caso / "decision.json").read_bytes()
+    for respuesta in (api.estado(caso), api.continuar(caso)):
+        assert not respuesta["ok"] and respuesta["estado"] == "error"
+        assert "faltan archivos finales" in respuesta["error"]
+    assert (caso / "salidas/trabajo/previo.docx").read_bytes() == previo
+    assert (caso / "decision.json").read_bytes() == decision
+
+
+def test_continuar_sin_checkpoint_no_da_por_buena_una_copia_incompleta(caso):
+    assert api.nuevo(caso)["ok"]
+    hilo = caso / "hilo.sqlite"
+    hilo.touch()
+    respuesta = api.continuar(caso)
+    assert not respuesta["ok"] and "No hay un historial de redacción" in respuesta["error"]
+    assert hilo.is_file()
+
+
+@pytest.mark.parametrize("personalizado", [False, True])
+def test_avisos_documentos_anticipan_exactamente_los_recortes_de_cada_fase(caso, monkeypatch, personalizado):
+    ing = piezas_largas()
+    for n, rol in enumerate(["memorial", "anexo", "otro"], 10):
+        ing.documentos.append(_doc("1a", n, rol, f"{n:03}.pdf", [f"ZZPIEZA{n} " + "Hecho sintético. " * 5700]))
+    monkeypatch.setattr(ingest, "ingerir", lambda *_: ing)
+    llamadas = {}
+    if personalizado:
+        cfg = cfgmod.cargar(caso)
+        cfg.prompts_override = {"apertura": "Redacta el borrador.", "caso_concreto": "Aplica la decisión judicial."}
+        cfgmod.guardar(caso, cfg)
+
+    class Captura(llm.FakeClient):
+        def estructurado(self, nodo, system, user, schema, cfg):
+            llamadas[nodo] = (system, llm.leer_secciones(user))
+            return super().estructurado(nodo, system, user, schema, cfg)
+
+    monkeypatch.setattr(llm, "cliente_para", lambda *_: Captura())
+    preapertura = api.nuevo(caso)["resumen"]["avisos_contexto"]
+    assert len(preapertura) == 2
+    assert "sección III" in preapertura[0] and "reparos y las peticiones" in preapertura[1]
+    assert api.estado(caso)["resumen"]["avisos_contexto"] == preapertura
+    assert llamadas == {}
+
+    invocado = api.iniciar(caso)
+    assert invocado["estado"] == "esperando_decision", invocado.get("error")
+    assert "caso_concreto" not in llamadas
+    _, apertura = llamadas["apertura"]
+    assert all(m in apertura["DOCUMENTOS"] for m in ("ZZCOLA005", "ZZJUEZ", "ZZREPARO3", "ZZPETICION", "ZZPIEZA12"))
+    assert invocado["resumen"]["alertas"]["lectura_apertura"] == [
+        v.replace("recibirá", "recibió").replace("quedará", "quedó") for v in preapertura
+    ]
+
+    (caso / "caso.json").write_text(ing.model_copy(update={"documentos": []}).model_dump_json(), encoding="utf-8")
+    predecision = api.estado(caso)["resumen"]["avisos_contexto"]
+    assert len(predecision) == 5
+    assert "010.pdf" in predecision[2] and "recibirá solo una parte" in predecision[2]
+    assert "011.pdf" in predecision[3] and "no recibirá ningún texto" in predecision[3]
+    assert "012.pdf" in predecision[4] and "no recibirá ningún texto" in predecision[4]
+
+    terminado = api.decidir(caso, DECISION)
+    assert terminado["estado"] == "terminado", terminado.get("error")
+    system, concreto = llamadas["caso_concreto"]
+    assert system.startswith("Aplica la decisión judicial.") is personalizado
+    assert "ni deduzcas que un hecho o una prueba no consta" in system
+    assert all(m in concreto["DOCUMENTOS"] for m in ("ZZCOLA005", "ZZJUEZ", "ZZREPARO3", "ZZPETICION", "ZZPIEZA10"))
+    assert all(m not in concreto["DOCUMENTOS"] for m in ("ZZPIEZA11", "ZZPIEZA12"))
+    assert concreto["DOCUMENTOS OMITIDOS"] == "1a-011, 1a-012"
+    assert terminado["resumen"]["alertas"]["documentos_caso"] == [
+        v.replace("recibirá", "recibió").replace("quedará", "quedó") for v in predecision
+    ]
+
+
+@pytest.mark.parametrize("anterior,avisar", [("EPS A, IPS B", False), ("EPS EJEMPLO, SEDE NORTE", True)])
+def test_accionada_guardada_antes_no_fusiona_partes_y_se_puede_confirmar(caso, monkeypatch, anterior, avisar):
+    ing = ingesta_sintetica()
+    ing.metadatos.accionadas = ["EPS A", "IPS B"]
+    monkeypatch.setattr(ingest, "ingerir", lambda *_: ing)
+    api.nuevo(caso)
+    (caso / "auto.json").write_text(json.dumps({"accionada": anterior}), encoding="utf-8")
+
+    resumen = api.estado(caso)["resumen"]
+    assert resumen["metadatos"]["accionadas"] == ["EPS A", "IPS B"]
+    assert resumen["auto"]["accionada"] == "EPS A; IPS B"
+    assert any("El auto anterior guardó" in a for a in resumen["alertas"]) is avisar
+    assert api.revisar(caso, auto={"firmante": "Ana Ejemplo"})["resumen"]["metadatos"]["accionadas"] == ["EPS A", "IPS B"]
+
+    corregida = "EPS EJEMPLO, SEDE NORTE"
+    assert api.revisar(caso, auto={"accionada": corregida})["ok"]
+    resumen = api.iniciar(caso)["resumen"]
+    assert resumen["metadatos"]["accionadas"] == [corregida]
+    assert not any("El auto anterior guardó" in a for a in resumen["alertas"]["ingesta"])
 
 
 def test_documento_para_revisar_se_expone_y_no_bloquea_iniciar(caso, monkeypatch):
@@ -553,6 +891,7 @@ def test_descartar_recupera_borrador_ediciones_y_decision_anterior_sin_ia(caso, 
     pieza = "apertura.antecedentes_hechos"
     parrafo = anterior["resumen"]["apertura"]["antecedentes_hechos"].split("\n\n")[0]
     editado = api.editar_pieza(caso, pieza, 0, parrafo, "Párrafo editado por la persona.")
+    antes_de_corregir = api.estado(caso)
     previo = caso / "salidas" / "trabajo" / "previo.docx"
     archivos = {p: p.read_bytes() for p in (previo, caso / ediciones.ARCHIVO, caso / "caso.json")}
 
@@ -579,7 +918,11 @@ def test_descartar_recupera_borrador_ediciones_y_decision_anterior_sin_ia(caso, 
     assert not restaurado["tope_intentos"]
     for campo in ("apertura", "consideraciones", "citas", "decision", "bitacora"):
         assert restaurado["resumen"][campo] == anterior["resumen"][campo]
-    assert restaurado["payload"] == anterior["payload"]
+    assert {k: v for k, v in restaurado["payload"].items() if k != "punto_decision"} == {
+        k: v for k, v in antes_de_corregir["payload"].items() if k != "punto_decision"
+    }
+    assert _version_de(restaurado)["punto_decision"] != _version_de(antes_de_corregir)["punto_decision"]
+    assert api.decidir(caso, {**DECISION, **_version_de(antes_de_corregir)})["error"] == api.BORRADOR_CAMBIADO
     assert api.ediciones(caso) == editado
     assert {p: p.read_bytes() for p in archivos} == archivos
     assert decision.read_bytes() == decision_previa
@@ -602,9 +945,10 @@ def test_descartar_recupera_borrador_ediciones_y_decision_anterior_sin_ia(caso, 
     assert api.decidir(caso, DECISION)["estado"] == "terminado"
 
 
-def test_descartar_tras_redaccion_parcial_conserva_llamadas_y_reanuda_el_descarte_local(caso, monkeypatch):
+@pytest.mark.parametrize("mover", [False, True])
+def test_descartar_tras_redaccion_parcial_conserva_llamadas_y_reanuda_el_descarte_local(caso, monkeypatch, mover):
     assert api.nuevo(caso)["ok"]
-    anterior = api.iniciar(caso)
+    anterior = _iniciar_con_borrador(caso)
     fake = llm.FakeClient()
     llamar = fake.estructurado
 
@@ -617,25 +961,32 @@ def test_descartar_tras_redaccion_parcial_conserva_llamadas_y_reanuda_el_descart
     monkeypatch.setattr(llm, "cliente_para", lambda cfg: fake)
     assert not api.decidir(caso, {"accion": "rehacer_apertura", "instruccion": "Revisar la apertura."})["ok"]
     detenido = api.estado(caso)
-    assert len(detenido["resumen"]["bitacora"]) > len(anterior["resumen"]["bitacora"])
+    assert len(detenido["resumen"]["bitacora"]) > len(anterior["bitacora"])
     original = correcciones.restaurar_archivo
 
     def interrumpir(state):
-        original(state)
-        raise OSError("Interrupción sintética después de restaurar decision.json.")
+        if not mover:
+            original(state)
+        raise OSError("Interrupción sintética al restaurar decision.json.")
 
     monkeypatch.setattr(correcciones, "restaurar_archivo", interrumpir)
     with pytest.raises(OSError, match="sintética"):
         api.descartar_correccion(caso, detenido["correccion_descartable"])
-    assert not (caso / "decision.json").exists()
+    assert (caso / "decision.json").exists() == mover
     assert api.estado(caso)["estado"] == "error"
 
+    contenido = (caso / "salidas/trabajo/previo.docx").read_bytes()
+    actual = caso.rename(caso.with_name("caso-restaurado")) if mover else caso
     monkeypatch.setattr(correcciones, "restaurar_archivo", original)
     monkeypatch.setattr(llm, "cliente_para", lambda cfg: pytest.fail("La restauración pendiente es local"))
-    restaurado = api.continuar(caso)
+    restaurado = api.continuar(actual)
     assert restaurado["estado"] == "esperando_decision" and restaurado["correccion_descartada"]
     assert restaurado["resumen"]["bitacora"] == detenido["resumen"]["bitacora"]
-    assert restaurado["resumen"]["citas"] == anterior["resumen"]["citas"]
+    assert restaurado["resumen"]["citas"] == anterior["citas"]
+    assert not (actual / "decision.json").exists()
+    assert (actual / "salidas/trabajo/previo.docx").read_bytes() == contenido
+    if mover:
+        assert not caso.exists()
 
 
 @pytest.mark.parametrize("cambio", ["decision", "ediciones", "apoderados"])

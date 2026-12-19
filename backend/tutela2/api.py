@@ -20,12 +20,14 @@ from tutela2 import ediciones as ed
 from tutela2 import (
     almacenamiento,
     citas,
+    contexto_documentos,
     correcciones,
     descarte,
     estado_apoderados,
     expediente,
     fallos,
     graph,
+    hilos,
     ingest,
     llm,
     prompts,
@@ -90,18 +92,39 @@ def _doc_resumen(ing: Ingesta, d: Any) -> dict:
 
 def _resumen_ingesta(caso_dir: Path, ing: Ingesta) -> dict:
     ruidosos = {d.doc_id for d in ing.documentos if d.ruido}
+    try:
+        guardado = expediente.leer_auto(caso_dir)
+        auto_ilegible = False
+    except expediente.AutoIlegible as e:
+        guardado = e.recuperado
+        auto_ilegible = True
+    md = expediente.metadatos_con_partes(ing.metadatos, guardado)
+    auto = expediente.auto_efectivo(caso_dir, md, guardado or DatosAuto()).model_dump(mode="json", exclude={"accionada_revisada"})
+    auto["accionada"] = "; ".join(md.accionadas) or None
     return {
         "n_documentos": len(ing.documentos),
         "documentos": [_doc_resumen(ing, d) for d in ing.documentos],
         "faltantes": ing.faltantes,
         "obligatorios_sin_texto": [d.doc_id for d in ingest.obligatorios_sin_texto(ing)],
         "esperados_faltantes": ing.esperados_faltantes,
-        "alertas": ing.alertas,
+        "alertas": _alertas_de_partes(ing, guardado, md),
         "docs_ajenos": ing.docs_ajenos,
         "docs_revisar": [i for i in ing.docs_revisar if i not in ruidosos],
-        "metadatos": ing.metadatos.model_dump(mode="json"),
-        "auto": expediente.auto_efectivo(caso_dir, ing.metadatos).model_dump(mode="json"),
+        "metadatos": md.model_dump(mode="json"),
+        "auto": auto,
+        "auto_ilegible": auto_ilegible,
     }
+
+
+def _alertas_de_partes(ing: Ingesta, guardado: DatosAuto | None, md: Metadatos) -> list[str]:
+    anterior = expediente.accionada_anterior(guardado)
+    if not anterior or anterior == ", ".join(md.accionadas):
+        return ing.alertas
+    aviso = (
+        f"El auto anterior guardó «{anterior}» separado por comas; no se puede distinguir qué comas son parte de un nombre. "
+        "Se conservan los datos de la lectura. Revise el campo Accionada en Documentos y guarde las correcciones; separe varias partes con punto y coma."
+    )
+    return [*ing.alertas, aviso]
 
 
 def _resumen(valores: dict) -> dict:
@@ -134,7 +157,9 @@ def _borrar_hilo(caso_dir: Path) -> None:
 def _grafo(caso_dir: Path, cfg: Config, cliente: Any = None) -> Iterator[tuple[Any, dict]]:
     conexion = sqlite3.connect(caso_dir / "hilo.sqlite", check_same_thread=False)
     try:
-        yield graph.construir(cfg, cliente, SqliteSaver(conexion)), {"configurable": {"thread_id": caso_dir.name}}
+        checkpointer = SqliteSaver(conexion)
+        hilo = hilos.configuracion(checkpointer, caso_dir)
+        yield graph.construir(cfg, cliente, checkpointer, caso_dir=caso_dir.resolve()), hilo
     finally:
         conexion.close()
 
@@ -159,7 +184,7 @@ def _grafo_de_lectura(caso_dir: Path) -> Iterator[tuple[Any, dict]]:
     try:
         lector = copy.copy(_LECTOR)
         lector.checkpointer = SqliteSaver(conexion)
-        yield lector, {"configurable": {"thread_id": caso_dir.name}}
+        yield lector, hilos.configuracion(lector.checkpointer, caso_dir)
     finally:
         conexion.close()
 
@@ -200,7 +225,7 @@ def _clasificar(snap: Any) -> tuple[str, dict | None, str | None]:
 
 
 def _regenerar_previo(caso_dir: Path, cfg: Config, valores: dict, capa: dict) -> None:
-    render.render_previo(ed.aplicar(valores, capa), cfg, salidas.trabajo(caso_dir) / "previo.docx")
+    render.render_previo(ed.aplicar({**valores, "caso_dir": str(caso_dir)}, capa), cfg, salidas.trabajo(caso_dir) / "previo.docx")
 
 
 def _guardar_capa(caso_dir: Path, cfg: Config, valores: dict, antes: dict, capa: dict, eventos: list[dict]) -> None:
@@ -238,11 +263,25 @@ def _leer_estado(g: Any, hilo: dict, cfg: Config, caso_dir: Path, regenerar_prev
     valores = dict(snap.values)
     if estado == "esperando_decision" and regenerar_previo:
         _sincronizar(caso_dir, cfg, valores, regenerar=True)
+    if estado == "esperando_decision":
+        payload = {**payload, "previo_sha256": _huella_previo(caso_dir), "punto_decision": correcciones.punto(snap)}
     tope = _mensaje_tope(snap, cfg, caso_dir) if estado == "error" else None
     respuesta = _respuesta(
         estado, caso_dir, ok=estado != "error", payload=payload, resumen=_resumen(valores), error=tope or error
     )
     respuesta["tope_intentos"] = tope is not None
+    if estado == "terminado" and (respuesta["resumen"]["decision"] or {}).get("accion") == "decidir":
+        existentes = set(respuesta["salidas"])
+        if set(valores.get("salidas") or {}) - existentes or not salidas.hay_fallo(existentes):
+            respuesta.update(
+                ok=False, estado="error", salidas_incompletas=True,
+                error="La decisión quedó registrada, pero faltan archivos finales en esta carpeta. "
+                "Pida al administrador recuperar las salidas de este caso de una copia completa. "
+                "No vuelva a procesar los documentos.",
+            )
+    if estado == "esperando_decision" and valores.get("ingesta") is not None:
+        plan = contexto_documentos.caso_concreto(Ingesta.model_validate(valores["ingesta"]), cfg)
+        respuesta["resumen"]["avisos_contexto"] = [r.aviso(caso=True, previo=True) for r in plan.recortes]
     if estado == "esperando_decision" and valores.get("restauracion_correccion"):
         respuesta["correccion_descartada"] = True
     if estado == "error":
@@ -275,6 +314,8 @@ def _fallo(caso_dir: Path, e: Exception) -> dict:
     del_disco = almacenamiento.describir(e, caso_dir)
     if del_disco:
         log.error("Falló la operación sobre %s: %s", caso_dir.name, del_disco)
+    elif isinstance(e, ArchivoIlegible):
+        log.error("Falló la operación sobre %s: %s (%s)", caso_dir.name, e, e.__cause__)
     else:
         log.exception("Falló la operación sobre %s", caso_dir.name)
     if _hilo_ilegible(e):
@@ -285,26 +326,47 @@ def _fallo(caso_dir: Path, e: Exception) -> dict:
     return _respuesta("error", caso_dir, ok=False, error=del_disco or str(e) or type(e).__name__)
 
 
+class ArchivoIlegible(Exception):
+    """Un archivo del caso que la aplicación escribió (``caso.json``) no se puede interpretar; el mensaje ya está en español."""
+
+
+INGESTA_ILEGIBLE = (
+    "No se pudo leer el resultado de la lectura de este caso (caso.json está dañado o es de una versión anterior). "
+    "Pulse «Procesar los documentos» para volver a leerlos; se pierden los roles que corrigió a mano."
+)
+ROLES_NO_CONSERVADOS = (
+    "No se pudo leer la lectura anterior del caso (caso.json estaba dañado): los documentos se leyeron de nuevo "
+    "y los roles que se habían corregido a mano no se conservaron. Revise los roles."
+)
+
+
 def _cargar_ingesta(caso_dir: Path) -> Ingesta | None:
     caso_json = caso_dir / "caso.json"
     if not caso_json.exists():
         return None
-    return Ingesta.model_validate_json(caso_json.read_text(encoding="utf-8"))
+    try:
+        return Ingesta.model_validate_json(caso_json.read_text(encoding="utf-8"))
+    except ValueError as e:
+        raise ArchivoIlegible(INGESTA_ILEGIBLE) from e
 
 
-def _respuesta_revision(caso_dir: Path, ing: Ingesta) -> dict:
+def _respuesta_revision(caso_dir: Path, ing: Ingesta, cfg: Config) -> dict:
     estado = "revision" if ing.completo else "incompleto"
-    return _respuesta(estado, caso_dir, resumen=_resumen_ingesta(caso_dir, ing))
+    resumen = _resumen_ingesta(caso_dir, ing)
+    plan = contexto_documentos.apertura(ing, cfg.max_chars_documento)
+    resumen["avisos_contexto"] = [r.aviso(previo=True) for r in plan.recortes]
+    return _respuesta(estado, caso_dir, resumen=resumen)
 
 
-def _generar_previos(caso_dir: Path, ing: Ingesta, cfg: Config, auto: DatosAuto | None = None) -> None:
-    efectivo = expediente.auto_efectivo(caso_dir, ing.metadatos, auto)
-    expediente.generar_previos(caso_dir, ing, cfg, efectivo)
+def _generar_previos(caso_dir: Path, ing: Ingesta, cfg: Config, efectivo: DatosAuto, guardar_auto: DatosAuto | None = None) -> None:
+    expediente.generar_previos(caso_dir, ing, cfg, efectivo, guardar_auto)
     requerimiento = salidas.trabajo(caso_dir) / "requerimiento.docx"
     if ing.completo:
         requerimiento.unlink(missing_ok=True)
     else:
-        render.render_requerimiento(ing, cfg, requerimiento)
+        guardado = guardar_auto if guardar_auto is not None else expediente.leer_auto(caso_dir)
+        md = expediente.metadatos_con_partes(ing.metadatos, guardado)
+        render.render_requerimiento(ing.model_copy(update={"metadatos": md}), cfg, requerimiento)
 
 
 def _rechazo_descarte(caso_dir: Path, trabajo: list[str], cmd: descarte.Comando) -> dict:
@@ -352,21 +414,35 @@ def nuevo(caso_dir: str | Path, descartar: bool = False) -> dict:
             return _rechazo_descarte(caso_dir, trabajo, "nuevo")
         cfg = cfgmod.cargar(caso_dir)
         roles_usuario: dict[str, str] = {}
-        previa = _cargar_ingesta(caso_dir)
+        try:
+            previa = _cargar_ingesta(caso_dir)
+            roles_perdidos = False
+        except ArchivoIlegible as e:
+            log.warning("%s: se vuelve a leer el expediente sin los roles anteriores (%s)", caso_dir.name, e.__cause__)
+            previa, roles_perdidos = None, True
         if previa is not None:
             roles_usuario = {d.sha256: d.rol for d in previa.documentos if d.rol_origen == "usuario"}
         ing = ingest.ingerir(caso_dir, cfg)
+        if roles_perdidos:
+            ing = ing.model_copy(update={"alertas": [ROLES_NO_CONSERVADOS, *ing.alertas]})
         if previa is not None and previa.llamadas_jev:
             ing = ing.model_copy(update={"llamadas_jev": [*previa.llamadas_jev, *ing.llamadas_jev]})
         if roles_usuario:
             roles = {d.doc_id: roles_usuario[d.sha256] for d in ing.documentos if d.sha256 in roles_usuario}
             if roles:
                 ing = ingest.reaplicar(ing, roles)
+        try:
+            efectivo = expediente.auto_efectivo(caso_dir, ing.metadatos)
+        except expediente.AutoIlegible as e:
+            if trabajo:
+                return _respuesta("error", caso_dir, ok=False, error=str(e))
+            almacenamiento.escribir_atomico(caso_dir / "caso.json", ing.model_dump_json(indent=2))
+            return _respuesta_revision(caso_dir, ing, cfg)
         # La ingesta ya salió bien: solo ahora se descarta, así que una ingesta fallida no destruye el trabajo.
         respaldo = _descartar_trabajo(caso_dir)
-        (caso_dir / "caso.json").write_text(ing.model_dump_json(indent=2), encoding="utf-8")
-        _generar_previos(caso_dir, ing, cfg)
-        respuesta = _respuesta_revision(caso_dir, ing)
+        almacenamiento.escribir_atomico(caso_dir / "caso.json", ing.model_dump_json(indent=2))
+        _generar_previos(caso_dir, ing, cfg, efectivo)
+        respuesta = _respuesta_revision(caso_dir, ing, cfg)
         if respaldo:
             respuesta["papelera"] = respaldo
         return respuesta
@@ -378,7 +454,7 @@ def _motivo_auto(cambios: Any) -> str | None:
     """Por qué `cambios` no puede ser un conjunto de campos del auto (no es un objeto o trae claves desconocidas), o None."""
     if not isinstance(cambios, dict):
         return "Los datos del auto deben ser un objeto con sus campos."
-    campos = list(DatosAuto.model_fields)
+    campos = [campo for campo in DatosAuto.model_fields if campo in expediente.CAMPOS_AUTO]
     desconocidos = sorted(k for k in cambios if k not in campos)
     if desconocidos:
         return f"Campos del auto desconocidos: {', '.join(desconocidos)}. Los válidos son: {', '.join(campos)}."
@@ -389,8 +465,7 @@ def _motivo_auto(cambios: Any) -> str | None:
 def revisar(caso_dir: str | Path, roles: dict[str, str] | None = None, auto: dict | None = None) -> dict:
     caso_dir = Path(caso_dir).resolve()
     try:
-        # Antes de _hilo_vigente, que con un hilo vacío borra la decisión; y antes de escribir nada: generar_previos
-        # rehace C01Principal y se llevaría el fallo de una redacción cuyo historial se perdió.
+        # generar_previos rehace C01Principal y se llevaría el fallo de una redacción cuyo historial se perdió.
         perdido = descarte.trabajo_huerfano(caso_dir)
         if perdido:
             return _rechazo_descarte(caso_dir, perdido, "revisar")
@@ -418,30 +493,29 @@ def revisar(caso_dir: str | Path, roles: dict[str, str] | None = None, auto: dic
                     error=f"Documento o rol inválido: {', '.join(malos)}.",
                 )
             ing = ingest.reaplicar(ing, roles)
-        nuevo_auto = None
-        if auto is not None:
-            try:
-                nuevo_auto = expediente.auto_con_cambios(caso_dir, ing.metadatos, auto)
-            except expediente.AutoInvalido as e:
-                # Antes de escribir nada: unos roles que sí eran válidos tampoco se guardan con un auto rechazado.
-                respuesta = _respuesta_revision(caso_dir, guardada)
-                respuesta.update(ok=False, error=str(e), errores=e.errores)
-                return respuesta
-            except ValidationError as e:
-                return _respuesta(
-                    "revision" if ing.completo else "incompleto",
-                    caso_dir,
-                    ok=False,
-                    error=f"Datos del auto no válidos: {validacion.motivos(e)}",
-                )
+        try:
+            nuevo_auto = expediente.auto_con_cambios(caso_dir, ing.metadatos, auto) if auto is not None else None
+            efectivo = expediente.auto_efectivo(caso_dir, ing.metadatos, nuevo_auto)
+        except expediente.AutoIlegible as e:
+            respuesta = _respuesta_revision(caso_dir, guardada, cfg)
+            respuesta.update(ok=False, error=str(e))
+            return respuesta
+        except expediente.AutoInvalido as e:
+            # Antes de escribir nada: unos roles que sí eran válidos tampoco se guardan con un auto rechazado.
+            respuesta = _respuesta_revision(caso_dir, guardada, cfg)
+            respuesta.update(ok=False, error=str(e), errores=e.errores)
+            return respuesta
+        except ValidationError as e:
+            return _respuesta(
+                "revision" if ing.completo else "incompleto",
+                caso_dir,
+                ok=False,
+                error=f"Datos del auto no válidos: {validacion.motivos(e)}",
+            )
+        _generar_previos(caso_dir, ing, cfg, efectivo, nuevo_auto)
         if roles:
-            (caso_dir / "caso.json").write_text(ing.model_dump_json(indent=2), encoding="utf-8")
-        if nuevo_auto is not None:
-            _generar_previos(caso_dir, ing, cfg, nuevo_auto)
-            (caso_dir / "auto.json").write_text(nuevo_auto.model_dump_json(indent=2), encoding="utf-8")
-        else:
-            _generar_previos(caso_dir, ing, cfg)
-        return _respuesta_revision(caso_dir, ing)
+            almacenamiento.escribir_atomico(caso_dir / "caso.json", ing.model_dump_json(indent=2))
+        return _respuesta_revision(caso_dir, ing, cfg)
     except Exception as e:
         return _fallo(caso_dir, e)
 
@@ -450,9 +524,6 @@ def revisar(caso_dir: str | Path, roles: dict[str, str] | None = None, auto: dic
 def iniciar(caso_dir: str | Path, descartar: bool = False, confirmar_sin_texto: list[str] | None = None) -> dict:
     caso_dir = Path(caso_dir).resolve()
     try:
-        # Se calcula antes y, si hay trabajo huérfano, no se llama a _hilo_vigente: con un hilo vacío lo borra y se lleva
-        # decision.json (y la copia de la papelera ya no la tendría), aunque el usuario se niegue. Sin datos en el hilo
-        # _hilo_vigente respondería False de todos modos.
         perdido = descarte.trabajo_huerfano(caso_dir)
         if not perdido and _hilo_vigente(caso_dir):
             actual = estado(caso_dir)
@@ -470,6 +541,11 @@ def iniciar(caso_dir: str | Path, descartar: bool = False, confirmar_sin_texto: 
             )
         if perdido and not descartar:
             return _rechazo_descarte(caso_dir, perdido, "iniciar")
+        try:
+            guardado = expediente.leer_auto(caso_dir)
+            efectivo = expediente.auto_efectivo(caso_dir, ing.metadatos, guardado or DatosAuto())
+        except expediente.AutoIlegible as e:
+            return _respuesta("revision", caso_dir, ok=False, error=str(e), resumen=_resumen_ingesta(caso_dir, ing))
         if aviso := ingest.aviso_sin_texto(ing, confirmar_sin_texto):
             return _respuesta("revision", caso_dir, ok=False, resumen=_resumen_ingesta(caso_dir, ing), error=aviso)
         cfg = cfgmod.cargar(caso_dir)
@@ -481,7 +557,9 @@ def iniciar(caso_dir: str | Path, descartar: bool = False, confirmar_sin_texto: 
         if perdido:
             # Ya pasaron las comprobaciones previas a la IA: un fallo de ellas no destruye el trabajo.
             respaldo = _descartar_trabajo(caso_dir)
-            _generar_previos(caso_dir, ing, cfg)
+            _generar_previos(caso_dir, ing, cfg, efectivo)
+        md = expediente.metadatos_con_partes(ing.metadatos, guardado)
+        ing = ing.model_copy(update={"metadatos": md, "alertas": _alertas_de_partes(ing, guardado, md)})
         with _grafo(caso_dir, cfg, cliente) as (g, hilo):
             g.invoke(graph.estado_inicial(caso_dir, cfg, ing), hilo, durability="sync")
             respuesta = _leer_estado(g, hilo, cfg, caso_dir, regenerar_previo=True)
@@ -495,11 +573,10 @@ def iniciar(caso_dir: str | Path, descartar: bool = False, confirmar_sin_texto: 
 def _hilo_vigente(caso_dir: Path) -> bool:
     if not (caso_dir / "hilo.sqlite").exists():
         return False
-    cfg = cfgmod.cargar(caso_dir)
-    with _grafo(caso_dir, cfg) as (g, hilo):
+    with _grafo_de_lectura(caso_dir) as (g, hilo):
         vacio = _clasificar(g.get_state(hilo))[0] == "sin_iniciar"
-    if vacio:
-        _borrar_hilo(caso_dir)
+    if vacio and descarte.hilo_con_datos(caso_dir):
+        raise hilos.HistorialNoReconocido()
     return not vacio
 
 
@@ -512,8 +589,13 @@ def estado(caso_dir: str | Path) -> dict:
                 respuesta = _leer_estado(g, hilo, cfg, caso_dir)
             if respuesta["estado"] != "sin_iniciar":
                 return respuesta
+            if descarte.hilo_con_datos(caso_dir):
+                raise hilos.HistorialNoReconocido()
         ing = _cargar_ingesta(caso_dir)
-        respuesta = _respuesta("sin_iniciar", caso_dir) if ing is None else _respuesta_revision(caso_dir, ing)
+        respuesta = (
+            _respuesta("sin_iniciar", caso_dir)
+            if ing is None else _respuesta_revision(caso_dir, ing, cfgmod.cargar(caso_dir))
+        )
         # Salidas o decisión sin un hilo que las respalde: el historial se perdió y «Iniciar redacción» las descartaría.
         perdido = descarte.trabajo_huerfano(caso_dir)
         if perdido:
@@ -531,6 +613,36 @@ def _decision_valida(decision: dict) -> bool:
         return False
 
 
+BORRADOR_CAMBIADO = (
+    "El borrador cambió desde que abrió esta pantalla o ya no está disponible. "
+    "Revise el borrador actual antes de volver a enviar."
+)
+
+
+def _huella_previo(caso_dir: Path) -> str | None:
+    return correcciones.huella(salidas.trabajo(caso_dir) / "previo.docx")
+
+
+def _exige_version(decision: dict) -> bool:
+    return decision.get("previo_sha256", "") != "" or "punto_decision" in decision
+
+
+def _version_coincide(decision: dict, snap: Any, huella: str | None) -> bool:
+    return bool(huella and decision.get("previo_sha256") == huella) and (
+        "punto_decision" not in decision or decision["punto_decision"] == correcciones.punto(snap)
+    )
+
+
+def previo_vigente(caso_dir: Path, decision: dict) -> bool:
+    if not _exige_version(decision):
+        return True
+    if not (caso_dir / "hilo.sqlite").is_file():
+        return False
+    with _grafo_de_lectura(caso_dir) as (g, hilo):
+        snap = g.get_state(hilo)
+        return _clasificar(snap)[0] == "esperando_decision" and _version_coincide(decision, snap, _huella_previo(caso_dir))
+
+
 @resumen_caso.tras_transicion
 def decidir(caso_dir: str | Path, decision: dict) -> dict:
     caso_dir = Path(caso_dir).resolve()
@@ -541,37 +653,51 @@ def decidir(caso_dir: str | Path, decision: dict) -> dict:
                 actual["estado"], caso_dir, ok=False, error="No hay una decisión pendiente: el caso no se ha iniciado."
             )
         cfg = cfgmod.cargar(caso_dir)
-        with _grafo(caso_dir, cfg, llm.cliente_para(cfg)) as (g, hilo):
+        with _grafo(caso_dir, cfg) as (g, hilo):
             antes = g.get_state(hilo)
-            actual, _, _ = _clasificar(antes)
-            if actual != "esperando_decision":
-                mensaje = f"No hay una decisión pendiente (estado: {actual})."
-                if actual == "error":
-                    mensaje += " Reanude la ejecución desde Proceso (o con `tutela2 continuar`), sin volver a enviar la decisión."
-                return _respuesta(actual, caso_dir, ok=False, error=mensaje)
-            if not isinstance(decision, dict) or not decision:
-                return _respuesta(actual, caso_dir, ok=False, error="Falta la decisión: debe ser un objeto con sus campos.")
-            valores = dict(antes.values)
-            capa, _ = _sincronizar(caso_dir, cfg, valores)
-            if capa["conflictos"]:
-                return _respuesta(
-                    actual,
-                    caso_dir,
-                    ok=False,
-                    error="Hay conflictos de edición sin resolver en el borrador: resuélvalos antes de continuar.",
-                )
+        actual, _, _ = _clasificar(antes)
+        if actual != "esperando_decision":
+            mensaje = f"No hay una decisión pendiente (estado: {actual})."
+            if actual == "error":
+                mensaje += " Reanude la ejecución desde Proceso (o con `tutela2 continuar`), sin volver a enviar la decisión."
+            return _respuesta(actual, caso_dir, ok=False, error=mensaje)
+        if not isinstance(decision, dict) or not decision:
+            return _respuesta(actual, caso_dir, ok=False, error="Falta la decisión: debe ser un objeto con sus campos.")
+        version_solicitada = _exige_version(decision)
+        huella_previo = _huella_previo(caso_dir)
+        if version_solicitada and not _version_coincide(decision, antes, huella_previo):
+            return _respuesta(actual, caso_dir, ok=False, error=BORRADOR_CAMBIADO)
+        valores = dict(antes.values)
+        capa, sincronizado = _sincronizar(caso_dir, cfg, valores)
+        if sincronizado:
+            huella_previo = _huella_previo(caso_dir)
+            if version_solicitada and not _version_coincide(decision, antes, huella_previo):
+                return _respuesta(actual, caso_dir, ok=False, error=BORRADOR_CAMBIADO)
+        if capa["conflictos"]:
+            return _respuesta(
+                actual,
+                caso_dir,
+                ok=False,
+                error="Hay conflictos de edición sin resolver en el borrador: resuélvalos antes de continuar.",
+            )
+        with _grafo(caso_dir, cfg, llm.cliente_para(cfg)) as (g, hilo):
+            if version_solicitada and (
+                correcciones.punto(g.get_state(hilo)) != correcciones.punto(antes) or _huella_previo(caso_dir) != huella_previo
+            ):
+                return _respuesta(actual, caso_dir, ok=False, error=BORRADOR_CAMBIADO)
             decision = normalizar_decision(decision)
             if isinstance(decision, dict) and decision.get("accion") == "decidir":
                 try:
+                    expediente.leer_auto(caso_dir)
                     registro_apoderados.espejar_si_falta(caso_dir, lambda: antes.values.get("apoderados"))
                     pendientes = estado_apoderados.bloqueos(caso_dir)
-                except registro_apoderados.RegistroInvalido as e:
+                except (expediente.AutoIlegible, registro_apoderados.RegistroInvalido) as e:
                     return _respuesta(actual, caso_dir, ok=False, error=str(e))
                 if pendientes:
                     return _respuesta(actual, caso_dir, ok=False, error=estado_apoderados.mensaje_bloqueo(pendientes))
+            decision.pop("punto_decision", None)
+            decision.pop("previo_verificado", None)
             enviada = json.dumps(decision, ensure_ascii=False, indent=2).encode("utf-8")
-            previo = salidas.trabajo(caso_dir) / "previo.docx"
-            huella_previo = correcciones.huella(previo)
             if not decision.get("previo_sha256") and huella_previo:
                 decision = {**decision, "previo_sha256": huella_previo}
             n_antes = len(antes.values.get("decisiones") or [])
@@ -590,7 +716,8 @@ def decidir(caso_dir: str | Path, decision: dict) -> dict:
                     "estado": {campo: valores.get(campo) for campo in correcciones.BORRADOR},
                 }
             if valida:
-                (caso_dir / "decision.json").write_bytes(enviada)
+                almacenamiento.escribir_atomico(caso_dir / "decision.json", enviada)
+            decision["previo_verificado"] = version_solicitada
             g.invoke(
                 Command(update=actualizacion, resume=decision) if actualizacion else Command(resume=decision),
                 hilo,
@@ -672,7 +799,7 @@ def _mensaje_tope(snap: Any, cfg: Config, caso_dir: Path) -> str | None:
 
 def _completar_descarte(g: Any, hilo: dict, cfg: Config, caso_dir: Path) -> dict:
     snap = g.get_state(hilo)
-    if not correcciones.en_restauracion(snap) or snap.values.get("caso_dir") != str(caso_dir):
+    if not correcciones.en_restauracion(snap):
         raise correcciones.NoDescartable("No se puede completar la restauración en este punto del historial.")
     g.invoke(None, hilo, durability="sync")
     return _leer_estado(g, hilo, cfg, caso_dir)
@@ -690,7 +817,7 @@ def descartar_correccion(caso_dir: str | Path, punto: str) -> dict:
             raise correcciones.NoDescartable("El estado del caso cambió. Recargue Proceso antes de descartar la corrección.")
         if not correcciones.en_restauracion(snap):
             actualizacion = correcciones.plan(snap, caso_dir)
-            g.update_state(hilo, {**actualizacion, "caso_dir": str(caso_dir)}, as_node="decision")
+            g.update_state(hilo, actualizacion, as_node="decision")
         return _completar_descarte(g, hilo, cfg, caso_dir)
 
 
@@ -707,6 +834,8 @@ def continuar(caso_dir: str | Path, forzar: bool = False) -> dict:
         with _grafo(caso_dir, cfg, llm.cliente_para(cfg)) as (g, hilo):
             snap = g.get_state(hilo)
             actual, _, _ = _clasificar(snap)
+            if actual == "sin_iniciar":
+                return _respuesta(actual, caso_dir, ok=False, error="No hay un historial de redacción que se pueda continuar.")
             if actual == "error" and not forzar:
                 respuesta = _leer_estado(g, hilo, cfg, caso_dir)
                 if respuesta["tope_intentos"]:

@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from tutela2 import radicado
-from tutela2.letras import fecha_corta, fecha_larga, numero_a_letras, numero_titulo
+from tutela2.letras import fecha_corta, fecha_larga, numero_a_letras, numero_de_juzgado
 from tutela2.models import Compulsa, Decision, Metadatos, Orden, Plazo
 
 SUBTITULO_COMPETENCIA = "Competencia"
@@ -116,7 +116,7 @@ def juzgado(md: Metadatos, forma: str) -> str:
     j = radicado.Juzgado(
         numero=md.juzgado_a_quo_numero,
         funcion=md.juzgado_a_quo_funcion,
-        letras=md.juzgado_a_quo_letras or numero_titulo(md.juzgado_a_quo_numero),
+        letras=md.juzgado_a_quo_letras or numero_de_juzgado(md.juzgado_a_quo_numero),
         plural=md.juzgado_a_quo_plural,
     )
     return radicado.nombre_juzgado(j, forma)

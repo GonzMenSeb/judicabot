@@ -22,6 +22,7 @@ export interface PropsPasos {
    */
   limite?: EtapaPaso;
   detalles?: Partial<Record<EtapaPaso, string>>;
+  hrefDecision?: string;
 }
 
 const indiceDe = (etapa: EtapaPaso) => PASOS.findIndex((p) => p.id === etapa);
@@ -39,7 +40,7 @@ const TEXTO_ESTADO: Record<EstadoPaso, string> = {
   bloqueado: " (aún no disponible)",
 };
 
-export function Pasos({ caso, actual, limite, detalles }: PropsPasos) {
+export function Pasos({ caso, actual, limite, detalles, hrefDecision }: PropsPasos) {
   const ia = indiceDe(actual);
   const il = limite ? indiceDe(limite) : ia;
   return (
@@ -66,7 +67,7 @@ export function Pasos({ caso, actual, limite, detalles }: PropsPasos) {
               ) : (
                 <a
                   class="paso-enlace"
-                  href={`#/segunda/${encodeURIComponent(caso)}/${paso.id}`}
+                  href={(paso.id === "decision" && hrefDecision) || `#/segunda/${encodeURIComponent(caso)}/${paso.id}`}
                   aria-current={estado === "actual" ? "step" : undefined}
                 >
                   {contenido}
