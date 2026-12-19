@@ -2,7 +2,13 @@ from __future__ import annotations
 
 import pytest
 
-from tutela2.clasificar import candidato, clasificar, resolver_caso
+from tutela2.clasificar import (
+    candidato,
+    clasificar,
+    radicado_corto_del_caso,
+    radicados_cortos,
+    resolver_caso,
+)
 from tutela2.models import Doc, Pagina
 
 PREFIJO = "05001408803320270000100"[:21]
@@ -694,3 +700,97 @@ def test_la_respuesta_de_la_accionada_que_dice_impugno_la_pretension_no_es_impug
         "Me opongo a las pretensiones: impugno los hechos 3 y 4 por no ser ciertos. Solicito se declare improcedente la tutela. " + "texto " * 20
     )
     assert rol(texto) == "contestacion"
+
+
+# --- dos fallos del mismo caso: manda la fecha del encabezado --------------------------------------------------------
+
+
+def fallo_con(cui: str, fecha: str, paginas: int, nombre: str, doc_id: str, juzgado: str = "JUZGADO TREINTA Y TRES PENAL MUNICIPAL") -> Doc:
+    cabeza = f"{juzgado}\nMedellín, {fecha}\nRadicado {cui}\n{FALLO_PAGINA}"
+    d = doc([cabeza] + [FALLO_PAGINA] * (paginas - 1), nombre, doc_id)
+    d.rol = "fallo_a_quo"
+    return d
+
+
+FECHAS = {"1a-001": "2027-03-12", "1a-002": "2027-06-30"}
+
+
+def test_con_dos_fallos_del_caso_se_conserva_el_mas_reciente_aunque_sea_mas_corto():
+    original = fallo_con(CUI, "12 de marzo de 2027", 8, "005.pdf", "1a-001")
+    nuevo = fallo_con(CUI, "30 de junio de 2027", 5, "010.pdf", "1a-002")
+    resolver_caso([original, nuevo], PREFIJO, lambda d: FECHAS[d.doc_id])
+    assert (original.rol, nuevo.rol) == ("otro", "fallo_a_quo")
+    assert "1a-002" in original.evidencia and "reciente" in original.evidencia
+
+
+def test_el_orden_de_los_archivos_no_decide_entre_dos_fallos():
+    nuevo = fallo_con(CUI, "30 de junio de 2027", 5, "001.pdf", "1a-002")
+    original = fallo_con(CUI, "12 de marzo de 2027", 8, "002.pdf", "1a-001")
+    resolver_caso([nuevo, original], PREFIJO, lambda d: FECHAS[d.doc_id])
+    assert (nuevo.rol, original.rol) == ("fallo_a_quo", "otro")
+
+
+@pytest.mark.parametrize(
+    "fechas",
+    [
+        {"1a-001": "2027-03-12", "1a-002": "2027-03-12"},
+        {"1a-001": "2027-03-12", "1a-002": None},
+        {"1a-001": None, "1a-002": None},
+    ],
+)
+def test_sin_fechas_distintas_y_legibles_se_conserva_el_de_mas_paginas(fechas):
+    corto = fallo_con(CUI, "12 de marzo de 2027", 5, "005.pdf", "1a-001")
+    largo = fallo_con(CUI, "12 de marzo de 2027", 8, "010.pdf", "1a-002")
+    resolver_caso([corto, largo], PREFIJO, lambda d: fechas[d.doc_id])
+    assert (corto.rol, largo.rol) == ("otro", "fallo_a_quo")
+    assert "más páginas" in corto.evidencia
+
+
+def test_la_fecha_no_rescata_a_un_fallo_de_otro_radicado_ni_al_del_circuito():
+    del_caso = fallo_con(CUI, "12 de marzo de 2027", 6, "005.pdf", "1a-001")
+    ajeno_reciente = fallo_con(OTRO_CUI, "30 de junio de 2027", 6, "010.pdf", "1a-002")
+    resolver_caso([del_caso, ajeno_reciente], PREFIJO, lambda d: FECHAS[d.doc_id])
+    assert (del_caso.rol, ajeno_reciente.rol) == ("fallo_a_quo", "otro")
+    municipal = fallo_con(CUI, "12 de marzo de 2027", 6, "005.pdf", "1a-001")
+    circuito = fallo_con(CUI, "30 de junio de 2027", 6, "010.pdf", "1a-002", "JUZGADO TERCERO PENAL DEL CIRCUITO")
+    resolver_caso([municipal, circuito], PREFIJO, lambda d: FECHAS[d.doc_id])
+    assert (municipal.rol, circuito.rol) == ("fallo_a_quo", "otro")
+
+
+# --- un fallo con otro radicado: único candidato se conserva ----------------------------------------------------------
+
+
+def test_el_unico_fallo_con_otro_radicado_se_conserva_para_que_la_ingesta_avise():
+    solo = fallo_con(OTRO_CUI, "12 de marzo de 2027", 6, "005.pdf", "1a-001")
+    resolver_caso([solo], PREFIJO)
+    assert solo.rol == "fallo_a_quo"
+
+
+def test_dos_fallos_con_otro_radicado_se_conservan_uno_solo():
+    uno = fallo_con(OTRO_CUI, "12 de marzo de 2027", 6, "005.pdf", "1a-001")
+    otro = fallo_con(OTRO_CUI, "30 de junio de 2027", 6, "010.pdf", "1a-002")
+    resolver_caso([uno, otro], PREFIJO, lambda d: FECHAS[d.doc_id])
+    assert sorted(d.rol for d in (uno, otro)) == ["fallo_a_quo", "otro"]
+
+
+# --- radicados cortos ----------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "texto,esperados",
+    [
+        ("Radicado 2027-00987 de la accionante", ["2027-00987"]),
+        ("Rad. 2027 - 00987-01", ["2027-00987"]),
+        ("2027/00987 y 2026-00412 y 2027-00987", ["2027-00987", "2026-00412"]),
+        ("Medellín, 2027-09-28", []),
+        ("Fecha 28/09/2027 8:12", []),
+        ("Teléfono 3001234567 y cédula 12345678", []),
+        (f"CUI {CUI}", []),
+    ],
+)
+def test_radicados_cortos(texto, esperados):
+    assert radicados_cortos(texto) == esperados
+
+
+def test_radicado_corto_del_caso():
+    assert radicado_corto_del_caso(PREFIJO) == "2027-00001"

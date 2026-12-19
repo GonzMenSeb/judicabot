@@ -2344,3 +2344,135 @@ def test_escrito_que_solo_nombra_la_impugnacion_no_la_reemplaza_pero_se_senala_c
     assert d.rol != "impugnacion" and ing.faltantes == ["impugnacion"]
     aviso = alertas_de(ing, d.doc_id, "podría ser la pieza que falta", "Impugnación")
     assert len(aviso) == 1 and "providencia del juzgado" in aviso[0]
+
+
+def test_con_dos_fallos_del_caso_se_conserva_el_mas_reciente_y_el_aviso_da_las_dos_fechas(tmp_path):
+    caso_sintetico(tmp_path)
+    escribir(tmp_path, P1 + "010FalloPosterior.txt", FALLO.replace("doce (12) de marzo", "treinta (30) de junio"))
+    ing = ingerir(tmp_path, Config())
+    anulado, vigente = por_nombre(ing, "004Fallo.txt"), por_nombre(ing, "010FalloPosterior.txt")
+    assert (anulado.rol, vigente.rol) == ("otro", "fallo_a_quo")
+    assert ing.metadatos.fechas.fallo_a_quo == "2027-06-30"
+    aviso = alertas_de(ing, anulado.doc_id, "Otra sentencia del mismo caso")
+    assert len(aviso) == 1
+    assert "004Fallo.txt 12/03/2027" in aviso[0] and "010FalloPosterior.txt 30/06/2027" in aviso[0]
+    assert "cámbiele el rol a «Fallo de primera instancia»" in aviso[0]
+
+
+def test_el_orden_de_los_archivos_no_decide_entre_dos_fallos_con_fechas_distintas(tmp_path):
+    caso_sintetico(tmp_path)
+    escribir(tmp_path, P1 + "004Fallo.txt", FALLO.replace("doce (12) de marzo", "treinta (30) de junio"))
+    escribir(tmp_path, P1 + "010FalloAnterior.txt", FALLO)
+    ing = ingerir(tmp_path, Config())
+    assert por_nombre(ing, "004Fallo.txt").rol == "fallo_a_quo"
+    assert por_nombre(ing, "010FalloAnterior.txt").rol == "otro"
+    assert ing.metadatos.fechas.fallo_a_quo == "2027-06-30"
+
+
+def test_fallos_con_la_misma_fecha_se_desempatan_por_paginas_y_el_aviso_lo_dice(tmp_path):
+    caso_sintetico(tmp_path)
+    escribir(tmp_path, P1 + "010FalloCopia.txt", FALLO + "\fpágina adicional " + "texto " * 100)
+    ing = ingerir(tmp_path, Config())
+    assert por_nombre(ing, "010FalloCopia.txt").rol == "fallo_a_quo"
+    aviso = alertas_de(ing, "Otra sentencia del mismo caso", "por tener más páginas")
+    assert len(aviso) == 1 and "12/03/2027" in aviso[0]
+
+
+def test_el_unico_fallo_con_otro_cui_se_conserva_y_se_avisa(tmp_path):
+    caso_sintetico(tmp_path)
+    escribir(tmp_path, P1 + "004Fallo.txt", fallo(JUZGADO_33, OTRO_CUI))
+    ing = ingerir(tmp_path, Config())
+    d = por_nombre(ing, "004Fallo.txt")
+    assert d.rol == "fallo_a_quo" and d.doc_id not in ing.docs_ajenos
+    assert ing.faltantes == [] and ing.completo
+    aviso = alertas_de(ing, d.doc_id, "es fallo_a_quo", OTRO_CUI, "revisar")
+    assert len(aviso) == 1 and "cámbiele el rol" in aviso[0]
+
+
+def test_el_fallo_de_otro_cui_se_descarta_si_hay_otro_fallo_del_caso(tmp_path):
+    caso_sintetico(tmp_path)
+    escribir(tmp_path, P1 + "010FalloAjeno.txt", fallo(JUZGADO_33, OTRO_CUI))
+    ing = ingerir(tmp_path, Config())
+    assert por_nombre(ing, "004Fallo.txt").rol == "fallo_a_quo"
+    ajeno = por_nombre(ing, "010FalloAjeno.txt")
+    assert ajeno.rol == "otro" and "Sentencia de otro radicado" in ajeno.evidencia
+
+
+def foraneo(radicado: str, accionante: str = "JUAN OTRO", accionada: str = "OTRA EPS") -> str:
+    return (
+        f"JUZGADO NOVENO PENAL MUNICIPAL\nMedellín, quince (15) de septiembre de dos mil veintisiete (2027)\nRadicado {radicado}\n"
+        f"SE ADMITE la acción de tutela promovida por {accionante} contra {accionada}. Notifíquese y cúmplase.\n"
+    )
+
+
+def test_documentos_de_otro_proceso_sin_cui_de_23_digitos_no_entran_como_si_fueran_del_caso(tmp_path):
+    caso_sintetico(tmp_path)
+    escribir(tmp_path, P1 + "010AdmiteOtro.txt", foraneo("2026-00991"))
+    escribir(tmp_path, P1 + "011AdmiteOtro2.txt", foraneo("2026-00992"))
+    ing = ingerir(tmp_path, Config())
+    primero, segundo = por_nombre(ing, "010AdmiteOtro.txt"), por_nombre(ing, "011AdmiteOtro2.txt")
+    assert {primero.doc_id, segundo.doc_id} <= set(ing.docs_ajenos)
+    assert por_nombre(ing, "003Admite.txt").doc_id not in ing.docs_ajenos
+    assert alertas_de(ing, primero.doc_id, "sus radicados (2026-00991)", "se trata como ajeno")
+    assert alertas_de(ing, segundo.doc_id, "sus radicados (2026-00992)", "se trata como ajeno")
+    llm = texto_para_llm(ing, max_chars=100000)
+    assert "JUAN OTRO" not in llm and "OTRA EPS" not in llm
+    assert not alertas_de(ing, "Hay más de un documento con rol auto_admisorio")
+
+
+def test_documento_de_otro_radicado_corto_que_nombra_a_las_partes_del_caso_queda_para_revisar(tmp_path):
+    caso_sintetico(tmp_path)
+    escribir(
+        tmp_path, P1 + "010AdmiteOtro.txt", foraneo("2026-00991", "MARIA PRUEBA UNO", "ENTIDAD DE PRUEBA S.A. DE MEDELLIN")
+    )
+    ing = ingerir(tmp_path, Config())
+    d = por_nombre(ing, "010AdmiteOtro.txt")
+    assert d.doc_id in ing.docs_revisar and d.doc_id not in ing.docs_ajenos
+    assert alertas_de(ing, d.doc_id, "sus radicados (2026-00991)", "queda para revisar")
+
+
+@pytest.mark.parametrize(
+    "texto",
+    [
+        f"JUZGADO TREINTA Y TRES PENAL MUNICIPAL\nMedellín, 16 de septiembre de 2027\nRadicado 2027-00001\nSE ADMITE la acción de tutela. Notifíquese y cúmplase.\n",
+        "JUZGADO TREINTA Y TRES PENAL MUNICIPAL\nMedellín, 2027-09-16\nSE ADMITE la acción de tutela. Notifíquese y cúmplase.\n",
+        "JUZGADO TREINTA Y TRES PENAL MUNICIPAL\nFecha 16/09/2027 8:12\nRad. 2027 - 00001 - 00\nSE ADMITE la acción de tutela. Notifíquese y cúmplase.\n",
+    ],
+)
+def test_un_auto_con_el_radicado_corto_del_caso_o_con_una_fecha_no_es_ajeno(tmp_path, texto):
+    caso_sintetico(tmp_path)
+    escribir(tmp_path, P1 + "010Admite2.txt", texto)
+    ing = ingerir(tmp_path, Config())
+    d = por_nombre(ing, "010Admite2.txt")
+    assert d.doc_id not in ing.docs_ajenos and d.doc_id not in ing.docs_revisar
+    assert not alertas_de(ing, d.doc_id, "no corresponden al caso")
+
+
+def test_actas_con_radicados_distintos_se_resuelve_por_el_resto_del_expediente_y_se_avisa(tmp_path):
+    caso_sintetico(tmp_path)
+    escribir(tmp_path, P1 + "001ActaReparto.txt", ACTA.format(rad="05001408800920260099900", clase="TUTELA"))
+    ing = ingerir(tmp_path, Config())
+    assert ing.metadatos.cui_1a == CUI
+    aviso = alertas_de(ing, "Radicados distintos entre las actas de reparto")
+    assert len(aviso) == 1
+    assert "050014088009202600999 en 001ActaReparto.txt" in aviso[0] and "050014088033202700001 en 008Acta.txt" in aviso[0]
+    assert "se toma 050014088033202700001 porque en todo el expediente lo traen" in aviso[0]
+    acta_equivocada = por_nombre(ing, "001ActaReparto.txt")
+    assert acta_equivocada.doc_id in ing.docs_revisar or acta_equivocada.doc_id in ing.docs_ajenos
+    assert por_nombre(ing, "004Fallo.txt").rol == "fallo_a_quo" and ing.faltantes == []
+
+
+def test_actas_con_radicados_distintos_y_sin_otro_documento_que_desempate_gana_la_de_la_impugnacion(tmp_path):
+    escribir(tmp_path, P1 + "001ActaReparto.txt", ACTA.format(rad="05001408800920260099900", clase="TUTELA"))
+    escribir(tmp_path, P1 + "002ActaImpugnacion.txt", ACTA.format(rad=CUI[:21] + "01", clase="IMPUGNACIÓN TUTELA"))
+    ing = ingerir(tmp_path, Config())
+    assert ing.metadatos.cui_1a == CUI
+    aviso = alertas_de(ing, "Radicados distintos entre las actas de reparto", "ningún otro documento desempata")
+    assert len(aviso) == 1 and "del acta de la impugnación o el primero por orden de archivo" in aviso[0]
+
+
+def test_actas_del_mismo_caso_no_generan_aviso_de_radicados_distintos(tmp_path):
+    caso_sintetico(tmp_path)
+    ing = ingerir(tmp_path, Config())
+    assert not alertas_de(ing, "Radicados distintos")
+    assert ing.metadatos.cui_1a == CUI and ing.metadatos.cui_2a == CUI[:21] + "01"

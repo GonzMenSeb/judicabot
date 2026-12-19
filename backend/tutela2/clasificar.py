@@ -7,6 +7,7 @@ from bisect import bisect_right
 from collections import Counter
 from dataclasses import dataclass, field
 from functools import cached_property
+from typing import Callable
 
 from .models import Doc, Rol
 
@@ -34,6 +35,22 @@ def menciona_radicado(texto: str, prefijo: str) -> bool:
     anio, seq = prefijo[12:16], int(prefijo[16:21])
     corto = rf"{anio}[ \-/]?0*{seq}(?:[ \-]?0[01])?"
     return re.search(rf"(?<!\d)(?:{prefijo}|{corto})(?!\d)", texto) is not None
+
+
+_RADICADO_CORTO = re.compile(r"(?<![\d/\-])(20\d{2}) ?[\-/] ?(\d{5})(?:[ \-]?0[01])?(?![\d/\-])")
+
+
+def radicados_cortos(texto: str) -> list[str]:
+    """Los radicados cortos «AAAA-NNNNN» que nombra el texto, sin repetir y en el orden en que aparecen.
+
+    Solo reconoce la forma con año, guion o raya y cinco dígitos: así no confunde con ella una fecha («2026-09-28»)
+    ni un CUI escrito con espacios."""
+    vistos = {f"{m.group(1)}-{m.group(2)}": None for m in _RADICADO_CORTO.finditer(texto.replace("\u200b", ""))}
+    return list(vistos)
+
+
+def radicado_corto_del_caso(prefijo: str) -> str:
+    return f"{prefijo[12:16]}-{prefijo[16:21]}"
 
 
 MAX_EVIDENCIA = 160
@@ -613,43 +630,69 @@ def _cabecera_cuis(d: Doc) -> list[str]:
     return list(Counter(extraer_cuis(texto_cabecera(d))))
 
 
-def resolver_caso(docs: list[Doc], prefijo: str | None) -> None:
+def _fallo_de_otro_radicado(d: Doc, prefijo: str) -> list[str]:
+    cuis = _cabecera_cuis(d)
+    if cuis and not any(c.startswith(prefijo) for c in cuis) and not menciona_radicado(texto_cabecera(d), prefijo):
+        return cuis
+    return []
+
+
+def _elegir_fallo(
+    fallos: list[Doc], prefijo: str | None, fecha_de: Callable[[Doc], str | None] | None
+) -> tuple[Doc, str]:
+    """El fallo que se conserva entre varios y por qué (el motivo va a la evidencia de los otros).
+
+    Primero manda lo que dice el expediente del fallo (su CUI es el del caso, no es del Circuito, es de un juzgado
+    municipal); entre los que empatan, la fecha de su encabezado: el más reciente es el vigente, p. ej. el dictado tras
+    una nulidad. Sin fechas legibles en todos, el que tiene más páginas y, a igualdad, el primero por orden de archivo."""
+
+    def clave(d: Doc) -> tuple[bool, bool, bool]:
+        cabeza = plano(texto_cabecera(d)[:1500])
+        circuito = re.search(r"penal\s+del\s+circuito|juzgado[^.\n]{0,40}circuito", cabeza)
+        return (
+            prefijo is not None and any(c.startswith(prefijo) for c in _cabecera_cuis(d)),
+            circuito is None,
+            re.search(r"penal\s+municipal", cabeza) is not None,
+        )
+
+    mejor = max(clave(d) for d in fallos)
+    finalistas = [d for d in fallos if clave(d) == mejor]
+    motivo = "por su radicado y su juzgado" if len(finalistas) < len(fallos) else "por tener más páginas"
+    if len(finalistas) > 1 and fecha_de is not None:
+        fechas = {d.doc_id: fecha_de(d) for d in finalistas}
+        if all(fechas.values()) and len(set(fechas.values())) > 1:
+            reciente = max(fechas.values())
+            finalistas = [d for d in finalistas if fechas[d.doc_id] == reciente]
+            motivo = "por ser el más reciente"
+    return max(finalistas, key=lambda d: len(d.paginas)), motivo
+
+
+def resolver_caso(
+    docs: list[Doc], prefijo: str | None, fecha_de: Callable[[Doc], str | None] | None = None
+) -> None:
+    """Deja un solo fallo y una sola acta de impugnación vigentes.
+
+    Un fallo con el CUI de otro radicado solo se descarta si hay otro fallo del caso que lo sustituya: si es el único
+    candidato (el CUI del encabezado pudo escribirse mal) se conserva y la ingesta avisa «sus CUIs no corresponden al
+    caso; revisar», como con la impugnación. `fecha_de` lee la fecha del encabezado de un fallo."""
     fallos = [d for d in docs if d.rol == "fallo_a_quo"]
     if prefijo is not None:
-        for d in fallos:
-            cuis = _cabecera_cuis(d)
-            cabecera = texto_cabecera(d)
-            if (
-                cuis
-                and not any(c.startswith(prefijo) for c in cuis)
-                and not menciona_radicado(cabecera, prefijo)
-            ):
-                d.rol, d.evidencia = (
-                    "otro",
-                    f"Sentencia de otro radicado ({', '.join(cuis)})."[:MAX_EVIDENCIA],
-                )
+        ajenos = {d.doc_id: cuis for d in fallos if (cuis := _fallo_de_otro_radicado(d, prefijo))}
+        if len(ajenos) < len(fallos):
+            for d in fallos:
+                if d.doc_id in ajenos:
+                    d.rol, d.evidencia = (
+                        "otro",
+                        f"Sentencia de otro radicado ({', '.join(ajenos[d.doc_id])}); hay otra del caso."[:MAX_EVIDENCIA],
+                    )
     fallos = [d for d in docs if d.rol == "fallo_a_quo"]
     if len(fallos) > 1:
-
-        def propio(d: Doc) -> tuple[bool, bool, bool, int]:
-            cabeza = plano(texto_cabecera(d)[:1500])
-            circuito = re.search(r"penal\s+del\s+circuito|juzgado[^.\n]{0,40}circuito", cabeza)
-            return (
-                prefijo is not None
-                and any(c.startswith(prefijo) for c in _cabecera_cuis(d)),
-                circuito is None,
-                re.search(r"penal\s+municipal", cabeza) is not None,
-                len(d.paginas),
-            )
-
-        elegido = max(fallos, key=propio)
+        elegido, motivo = _elegir_fallo(fallos, prefijo, fecha_de)
         for d in fallos:
             if d is not elegido:
                 d.rol, d.evidencia = (
                     "otro",
-                    f"Otra sentencia del mismo caso; se conserva {elegido.doc_id} como fallo de 1.ª instancia."[
-                        :MAX_EVIDENCIA
-                    ],
+                    f"Otra sentencia del mismo caso; se conserva {elegido.doc_id} {motivo}."[:MAX_EVIDENCIA],
                 )
     actas = [d for d in docs if d.rol == "acta_reparto_2a"]
     for d in actas[:-1]:

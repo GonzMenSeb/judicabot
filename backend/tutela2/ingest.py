@@ -10,6 +10,7 @@ import threading
 import unicodedata
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
@@ -17,6 +18,7 @@ from docx import Document
 from pypdf import PdfReader
 
 from .clasificar import (
+    ENCABEZADO,
     MIN_CHARS_FALLO,
     candidato,
     clasificar,
@@ -24,6 +26,8 @@ from .clasificar import (
     largo_visible,
     menciona_radicado,
     miles,
+    radicado_corto_del_caso,
+    radicados_cortos,
     remitente,
     resolver_caso,
     texto_cabecera,
@@ -1085,15 +1089,74 @@ ROLES_ANCLA = (
 )
 
 
-def _prefijo_caso(docs: list[Doc]) -> str | None:
+@dataclass
+class _Discrepancia:
+    fuente: str
+    elegido: str
+    propios: dict[str, list[Doc]]
+    apoyo: dict[str, int]
+    empate: bool
+
+
+def _por_prefijo(fuente: list[Doc]) -> dict[str, list[Doc]]:
+    """Documentos que traen cada radicado (sus primeros 21 dígitos) en el encabezado; un voto por documento."""
+    por_prefijo: dict[str, list[Doc]] = {}
+    for d in fuente:
+        for prefijo in dict.fromkeys(cui[:21] for cui in _cuis_cabecera(d)):
+            por_prefijo.setdefault(prefijo, []).append(d)
+    return por_prefijo
+
+
+def _decidir_prefijo(docs: list[Doc]) -> tuple[str | None, _Discrepancia | None]:
+    """Radicado del caso y, si los documentos que lo fijan no coinciden entre sí, en qué discrepan.
+
+    Lo fijan las actas de reparto; sin ellas, las piezas principales; sin ellas, cualquier documento. Si esos documentos
+    traen radicados distintos (p. ej. el acta de otro proceso), decide cuántos documentos del expediente traen cada uno y,
+    en un empate, el del acta de la impugnación y luego el primero por orden de archivo: nunca el azar de un recuento."""
     actas = [d for d in docs if d.rol in ("acta_reparto_2a", "acta_reparto_1a")]
-    for fuente in (actas, [d for d in docs if d.rol in ROLES_ANCLA], docs):
-        votos: Counter = Counter()
-        for d in fuente:
-            votos.update({cui[:21] for cui in _cuis_cabecera(d)})
-        if votos:
-            return votos.most_common(1)[0][0]
-    return None
+    anclas = [d for d in docs if d.rol in ROLES_ANCLA]
+    fuentes = (
+        (actas, "las actas de reparto"),
+        (anclas, "las piezas principales (escrito, auto, fallo e impugnación)"),
+        (docs, "los documentos"),
+    )
+    for fuente, nombre in fuentes:
+        propios = _por_prefijo(fuente)
+        if not propios:
+            continue
+        if len(propios) == 1:
+            return next(iter(propios)), None
+        todos = _por_prefijo(docs)
+        apoyo = {p: len(todos.get(p, [])) for p in propios}
+        empatados = [p for p in propios if apoyo[p] == max(apoyo.values())]
+        preferidos = [
+            p
+            for d in sorted(actas, key=lambda d: d.rol != "acta_reparto_2a")
+            for p in dict.fromkeys(cui[:21] for cui in _cuis_cabecera(d))
+            if p in empatados
+        ]
+        elegido = (preferidos or empatados)[0]
+        return elegido, _Discrepancia(nombre, elegido, propios, apoyo, len(empatados) > 1)
+    return None, None
+
+
+def _prefijo_caso(docs: list[Doc]) -> str | None:
+    return _decidir_prefijo(docs)[0]
+
+
+def _alerta_discrepancia(d: _Discrepancia) -> str:
+    detalle = "; ".join(
+        f"{prefijo} en {', '.join(x.nombre for x in docs)}" for prefijo, docs in d.propios.items()
+    )
+    if d.empate:
+        decide = f"ningún otro documento desempata; se toma {d.elegido} por ser el del acta de la impugnación o el primero por orden de archivo"
+    else:
+        otros = " y ".join(f"{n} el {p}" for p, n in d.apoyo.items() if p != d.elegido)
+        decide = f"se toma {d.elegido} porque en todo el expediente lo traen {d.apoyo[d.elegido]} documentos, frente a {otros}"
+    return (
+        f"Radicados distintos entre {d.fuente}: {detalle}; {decide}. Los documentos con otro radicado quedan «ajenos» o «para "
+        "revisar»; si el radicado correcto es el otro, retire el documento equivocado y vuelva a procesar."
+    )
 
 
 _JUZGADO_PENAL = re.compile(
@@ -1178,15 +1241,27 @@ def _nombra_juzgado(texto: str, numero: int) -> bool:
     return False
 
 
-def _cuis_ajenos(d: Doc, prefijo: str) -> list[str]:
+def _ids_ajenos(d: Doc, prefijo: str) -> list[str]:
+    """Con qué radicados en su encabezado un documento deja de ser de este caso (vacío si es del caso o no se sabe).
+
+    Son sus CUIs si ninguno es del caso. Un documento sin CUI (muchos autos solo traen el radicado corto «AAAA-NNNNN»)
+    es de otro proceso si nombra otro radicado corto y no nombra el del caso."""
     if d.rol_origen == "usuario":
         return []
     cabecera = list(_cuis_cabecera(d))
-    if not cabecera or any(c.startswith(prefijo) for c in cabecera):
+    texto = texto_cabecera(d)
+    if cabecera:
+        if any(c.startswith(prefijo) for c in cabecera) or menciona_radicado(texto, prefijo):
+            return []
+        return cabecera
+    if menciona_radicado(texto, prefijo):
         return []
-    if menciona_radicado(texto_cabecera(d), prefijo):
-        return []
-    return cabecera
+    propio = radicado_corto_del_caso(prefijo)
+    return [r for r in radicados_cortos(texto[:ENCABEZADO]) if r != propio]
+
+
+def _rotulo_ids(ids: list[str]) -> str:
+    return "CUIs" if all(len(i) == 23 for i in ids) else "radicados"
 
 
 def _nombra_al_caso(
@@ -1231,7 +1306,7 @@ def _pertenencia(
     ajenos: dict[str, str] = {}
     revisar: list[str] = []
     alertas: list[str] = []
-    fuera = {d.doc_id: c for d in docs if (c := _cuis_ajenos(d, prefijo))}
+    fuera = {d.doc_id: c for d in docs if (c := _ids_ajenos(d, prefijo))}
     acta = _partes_acta(
         [
             d
@@ -1251,17 +1326,18 @@ def _pertenencia(
                 continue
             if d.rol in ROLES_OBLIGATORIOS:
                 alertas.append(
-                    f"{d.doc_id} {d.nombre}: es {d.rol} pero sus CUIs ({', '.join(cabecera)}) no corresponden al caso {prefijo}; revisar."
+                    f"{d.doc_id} {d.nombre}: es {d.rol} pero sus {_rotulo_ids(cabecera)} ({', '.join(cabecera)}) no corresponden al caso {prefijo}; revisar. "
+                    "Se usa como tal; si no es de este caso, cámbiele el rol."
                 )
                 continue
             nombra = _nombra_al_caso(d, accionantes, accionadas, juzgado)
             if nombra:
                 revisar.append(d.doc_id)
                 alertas.append(
-                    f"{d.doc_id} {d.nombre}: sus CUIs ({', '.join(cabecera)}) no corresponden al caso {prefijo}, pero el texto nombra {nombra}; queda para revisar y se entrega al modelo con una marca."
+                    f"{d.doc_id} {d.nombre}: sus {_rotulo_ids(cabecera)} ({', '.join(cabecera)}) no corresponden al caso {prefijo}, pero el texto nombra {nombra}; queda para revisar y se entrega al modelo con una marca."
                 )
                 continue
-            motivo = f"sus CUIs ({', '.join(cabecera)}) no corresponden al caso {prefijo}; se trata como ajeno."
+            motivo = f"sus {_rotulo_ids(cabecera)} ({', '.join(cabecera)}) no corresponden al caso {prefijo}; se trata como ajeno."
         ajenos[d.doc_id] = motivo
         alertas.append(f"{d.doc_id} {d.nombre}: {motivo}")
     return ajenos, revisar, alertas
@@ -1295,6 +1371,26 @@ PIEZAS_UNICAS = (
 )
 
 
+def _fecha_fallo(d: Doc) -> str | None:
+    return _fecha_encabezado(d.texto())
+
+
+def _dmy(iso: str | None) -> str:
+    return f"{iso[8:]}/{iso[5:7]}/{iso[:4]}" if iso else "no legible"
+
+
+def _alerta_otra_sentencia(d: Doc, docs: list[Doc]) -> str:
+    texto = f"{d.doc_id} {d.nombre}: {d.evidencia}"
+    m = re.match(r"Otra sentencia del mismo caso; se conserva (\S+)", d.evidencia)
+    conservado = next((x for x in docs if m and x.doc_id == m.group(1) and x.rol == "fallo_a_quo"), None)
+    if conservado is None:
+        return texto
+    return (
+        f"{texto} Fecha del encabezado: {d.nombre} {_dmy(_fecha_fallo(d))}, {conservado.nombre} {_dmy(_fecha_fallo(conservado))}. "
+        f"Si el fallo impugnado es {d.nombre}, cámbiele el rol a «Fallo de primera instancia»."
+    )
+
+
 def _alerta_repetidos(rol: str, varios: list[Doc]) -> str:
     lista = ", ".join(
         f"{d.doc_id} {d.nombre}" + (f" (de {quien})" if (quien := remitente(d)) else "") for d in varios
@@ -1324,7 +1420,7 @@ def _derivar(
 
     for d in docs:
         d.cuis = list(Counter(extraer_cuis(d.texto())))
-    prefijo = _prefijo_caso(docs)
+    prefijo, discrepancia = _decidir_prefijo(docs)
     ajenos_sin_jev = None
     if any(d.rol_origen == "jev" for d in docs):
         sin_jev = [
@@ -1332,6 +1428,8 @@ def _derivar(
             for d in docs
         ]
         ajenos_sin_jev, _, _ = _pertenencia(sin_jev, _prefijo_caso(sin_jev))
+    if discrepancia is not None:
+        derivadas.append(_alerta_discrepancia(discrepancia))
     ajenos, revisar, alertas_pertenencia = _pertenencia(docs, prefijo, ajenos_sin_jev)
     derivadas += alertas_pertenencia
 
@@ -1365,7 +1463,7 @@ def _derivar(
         if d.doc_id not in ajenos and d.rol == "otro" and d.evidencia.startswith(
             ("Otra sentencia del mismo caso", "Sentencia de otro radicado")
         ):
-            derivadas.append(f"{d.doc_id} {d.nombre}: {d.evidencia}")
+            derivadas.append(_alerta_otra_sentencia(d, docs))
     for rol in PIEZAS_UNICAS:
         varios = [d for d in utiles if d.rol == rol and not d.ruido]
         if len(varios) > 1:
@@ -1524,7 +1622,7 @@ def ingerir(caso_dir: Path, cfg: Config, jev: JevClient | None = None) -> Ingest
     for d in docs:
         d.rol, d.evidencia = clasificar(d)
     prefijo = _prefijo_caso(docs)
-    resolver_caso(docs, prefijo)
+    resolver_caso(docs, prefijo, _fecha_fallo)
     alertas_jev, llamadas_jev = _segunda_opinion_jev(docs, cfg, jev)
     alertas_lectura += alertas_jev
     if cfg.jev.modo != "apagado":
@@ -1537,7 +1635,7 @@ def ingerir(caso_dir: Path, cfg: Config, jev: JevClient | None = None) -> Ingest
             {"modo": cfg.jev.modo, "consultas": len(llamadas_jev), "con_opinion": con_opinion, "alertas": alertas_jev},
         )
     if cfg.jev.modo == "relleno":
-        resolver_caso(docs, prefijo)
+        resolver_caso(docs, prefijo, _fecha_fallo)
         for d in docs:
             if d.rol_origen == "jev" and d.rol != d.jev_rol:
                 d.rol_origen = "contenido"
