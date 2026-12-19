@@ -6,8 +6,9 @@ from functools import lru_cache
 from itertools import chain, combinations
 from typing import Iterable
 
-from tutela2.letras import letras_a_numero, numero_a_letras
-from tutela2.citas import PREFIJO_REGLA, RE_SENTENCIA, cobertura, normalizar_texto, sentencias_en_texto
+from tutela2 import lectura
+from tutela2.letras import numero_a_letras
+from tutela2.citas import PREFIJO_REGLA, cobertura, medir_cobertura, normalizar_texto, sentencias_en_texto
 from tutela2.models import (
     AperturaLLM,
     CasoConcretoLLM,
@@ -39,36 +40,30 @@ COBERTURA_PASAJE_CITA = 0.5
 _VINETA = re.compile(r"^\s*(?:[-–—•·▪◦*]|\d+[.)])\s+\S")
 _ENCABEZADO = re.compile(r"^\s{0,3}#{1,6}\s+\S")
 _ROTULO = re.compile(
-    r"^\s*((?i:argumento del despacho|hechos|pretensiones|nota|borrador|problema jur[ií]dico|conclusi[oó]n|tesis)|TODO)\s*:"
+    r"^\s*((?i:argumento del despacho|hechos(?: relevantes)?|pretensiones|nota|borrador|problema jur[ií]dico|conclusi[oó]n|tesis"
+    r"|antecedentes|asunto|consideraciones|fundamentos|caso concreto|decisi[oó]n|sentencia impugnada|impugnaci[oó]n)|TODO)\s*:"
 )
+_ENFASIS_MARKDOWN = re.compile(
+    r"(?<![\w*])\*(?=[^\W_])[^*\n]{0,78}?(?<=[\w.,;:!?»”)])\*(?![\w*])|(?<!\w)_(?=[^\W_])[^_\n]{0,78}?(?<=[\w.,;:!?»”)])_(?!\w)"
+)
+_FORMATO_DE_BLOQUE = {
+    "citas en bloque (>)": re.compile(r"^\s{0,3}>\s*\S"),
+    "líneas divisorias (---)": re.compile(r"^\s{0,3}(?:-{3,}|\*{3,}|_{3,})\s*$"),
+    "tablas (|)": re.compile(r"^\s*\|"),
+}
+_TITULO_ROMANO = re.compile(r"^\s*[IVXLC]{1,6}[.)\-]\s+\S")
+_CIERRE_DE_ORACION = ".;:,!?…"
+MAX_PALABRAS_TITULO = 12
+MIN_LETRAS_TITULO_EN_MAYUSCULAS = 5
 _MARCADOR = re.compile(r"\[\[CITA:\s*([^\]\s]+)\s*\]\]")
 _MARCADOR_LAXO = re.compile(r"\[\[\s*cita\b[^\]\n]{0,80}\]{0,2}|\[\s*cita\s*:[^\]\n]{0,80}\]{0,2}", re.IGNORECASE)
 _MARCADOR_CUALQUIERA = re.compile(r"\[\[[^\]]*\]\]")
-_SIN_ANIO = re.compile(r"\b(SU|T|C)[-‑–](\d{3,4})(?![\dA-Za-z/])")
-_SUFIJOS_SOCIETARIOS = {"sas", "sa", "ltda", "esp"}
 _INFINITIVO = re.compile(r"^([A-Za-zÁÉÍÓÚÑáéíóúñ]+(?:ar|er|ir))\b")
 _NO_INFINITIVOS = {
     "primer", "tercer", "cualquier", "mujer", "lugar", "hogar", "taller", "ayer", "poder", "deber", "pesar",
 }
 
 _CUI = re.compile(r"(?<!\d)\d(?:[ \- ]?\d){22}(?!\d)")
-_NUMERO = re.compile(r"(?<![\d.,])\d{1,3}(?:[.,]\d{3})+(?!\d)|(?<![\d.,])\d{6,}(?!\d)")
-_FECHA_NUM = re.compile(r"(?<![\d/.\-])(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{4})(?!\d)")
-_FECHA_ISO = re.compile(r"(?<![\d\-/])(\d{4})[-/](\d{2})[-/](\d{2})(?!\d)")
-_MESES = {
-    "enero": 1, "ene": 1, "febrero": 2, "feb": 2, "marzo": 3, "mar": 3, "abril": 4, "abr": 4,
-    "mayo": 5, "may": 5, "junio": 6, "jun": 6, "julio": 7, "jul": 7, "agosto": 8, "ago": 8,
-    "septiembre": 9, "setiembre": 9, "sept": 9, "sep": 9, "octubre": 10, "oct": 10,
-    "noviembre": 11, "nov": 11, "diciembre": 12, "dic": 12,
-}
-_MES = "(" + "|".join(sorted(_MESES, key=len, reverse=True)) + ")"
-_FECHA_LETRAS = re.compile(
-    rf"(?<!\d)(\d{{1,2}})[º°ª]?\)?\s+(?:de\s+)?{_MES}\b\.?\s+"
-    r"(?:(?:de|del)\s+)?(?:[a-záéíóúñ ]{3,80}?\(\s*)?(\d{4})(?!\d)",
-    re.IGNORECASE,
-)
-_FECHA_MES_PRIMERO = re.compile(rf"\b{_MES}\b\.?\s+(\d{{1,2}})[º°ª]?\s+(?:de|del)\s+(\d{{4}})(?!\d)", re.IGNORECASE)
-
 _RESULTADO = {
     "CONFIRMAR": ["confirm"],
     "REVOCAR": ["revoc"],
@@ -109,24 +104,72 @@ def _resumir(lineas: list[int]) -> str:
     return vistas + ("…" if len(lineas) > MAX_LINEAS_CITADAS else "")
 
 
+def _titulos_en_texto_plano(lineas: list[str]) -> tuple[list[int], list[int]]:
+    """Líneas que son un título suelto antes de un párrafo: (probables, posibles). Probable: en mayúsculas o con numeración
+    romana; posible: una línea corta sin puntuación final, sola entre párrafos."""
+    probables: list[int] = []
+    posibles: list[int] = []
+    for k, linea in enumerate(lineas):
+        s = linea.strip()
+        if not s or s[-1] in _CIERRE_DE_ORACION or len(s.split()) > MAX_PALABRAS_TITULO:
+            continue
+        if not any(resto.strip() for resto in lineas[k + 1 :]) or _ENCABEZADO.match(linea) or _ROTULO.match(linea):
+            continue
+        letras = [c for c in s if c.isalpha()]
+        if (len(letras) >= MIN_LETRAS_TITULO_EN_MAYUSCULAS and s.upper() == s) or _TITULO_ROMANO.match(linea):
+            probables.append(k + 1)
+        elif (
+            s[0].isupper()
+            and not _VINETA.match(linea)
+            and (k == 0 or not lineas[k - 1].strip())
+            and (k + 1 < len(lineas) and not lineas[k + 1].strip())
+        ):
+            posibles.append(k + 1)
+    return probables, posibles
+
+
 def lint_prosa(texto: str, campo: str, permitir_listas: bool = False) -> list[str]:
+    texto = _MARCADOR_CUALQUIERA.sub(" ", texto)
+    lineas = texto.splitlines()
     encabezados: list[int] = []
     vinetas: list[int] = []
     rotulos: list[tuple[int, str]] = []
-    for n, linea in enumerate(texto.splitlines(), 1):
+    formatos: dict[str, list[int]] = {}
+    for n, linea in enumerate(lineas, 1):
         if _ENCABEZADO.match(linea):
             encabezados.append(n)
         elif m := _ROTULO.match(linea):
             rotulos.append((n, m.group(1)))
         elif _VINETA.match(linea):
             vinetas.append(n)
+        for etiqueta, patron in _FORMATO_DE_BLOQUE.items():
+            if patron.match(linea) and not _VINETA.match(linea):
+                formatos.setdefault(etiqueta, []).append(n)
     msgs: list[str] = []
     if encabezados:
         msgs.append(f"{BLOQUEA}{campo}: contiene encabezados markdown (líneas {_resumir(encabezados)}); debe ser prosa corrida.")
     if "**" in texto:
         msgs.append(f"{BLOQUEA}{campo}: contiene marcas de negrita markdown (**); debe ser prosa corrida.")
+    if enfasis := _ENFASIS_MARKDOWN.search(texto.replace("**", "")):
+        msgs.append(
+            f"{BLOQUEA}{campo}: contiene énfasis markdown («{enfasis.group()}»); escriba el texto sin asteriscos ni guiones "
+            "bajos, como prosa corrida."
+        )
+    for etiqueta, numeros in formatos.items():
+        msgs.append(f"{BLOQUEA}{campo}: contiene formato markdown, {etiqueta} (líneas {_resumir(numeros)}); debe ser prosa corrida.")
     for n, rotulo in rotulos[:MAX_LINEAS_CITADAS]:
         msgs.append(f"{BLOQUEA}{campo}: la línea {n} empieza con el rótulo «{rotulo}:»; debe ser prosa corrida.")
+    probables, posibles = _titulos_en_texto_plano(lineas)
+    if probables:
+        msgs.append(
+            f"{BLOQUEA}{campo}: contiene títulos de sección en texto plano (líneas {_resumir(probables)}); los títulos los "
+            "pone la plantilla, escriba solo el cuerpo en prosa corrida."
+        )
+    if posibles:
+        msgs.append(
+            f"{ALERTA}{campo}: contiene líneas que parecen títulos sueltos (líneas {_resumir(posibles)}); se espera prosa "
+            "corrida sin títulos."
+        )
     if vinetas and not permitir_listas:
         msgs.append(f"{ALERTA}{campo}: contiene viñetas o numerales (líneas {_resumir(vinetas)}); se espera prosa corrida.")
     return msgs
@@ -144,13 +187,18 @@ def anclas_literales(apertura: AperturaLLM, ing: Ingesta) -> list[str]:
             return
         if doc_id not in textos:
             textos[doc_id] = doc.texto()
-        cob = cobertura(cita, textos[doc_id], NGRAMA_ANCLA)
-        if cob is None:
+        medida = medir_cobertura(cita, textos[doc_id], NGRAMA_ANCLA)
+        if medida is None:
             msgs.append(f"{BLOQUEA}{etiqueta}: la cita literal está vacía.")
-        elif cob < COBERTURA_ANCLA:
+        elif medida.valor < COBERTURA_ANCLA and medida.causa and medida.ngramas >= COBERTURA_ANCLA:
+            msgs.append(
+                f"{BLOQUEA}{etiqueta}: la cita literal «{cita[:70]}» coincide en un {medida.ngramas:.0%} con el documento "
+                f"{doc_id}, pero no se acepta: {medida.detalle}"
+            )
+        elif medida.valor < COBERTURA_ANCLA:
             msgs.append(
                 f"{BLOQUEA}{etiqueta}: la cita literal «{cita[:70]}» no aparece en el documento {doc_id} "
-                f"(cobertura {cob:.0%}; se exige al menos {COBERTURA_ANCLA:.0%})."
+                f"(cobertura {medida.ngramas if medida.causa else medida.valor:.0%}; se exige al menos {COBERTURA_ANCLA:.0%})."
             )
 
     for i, ev in enumerate(apertura.cronologia, 1):
@@ -160,84 +208,17 @@ def anclas_literales(apertura: AperturaLLM, ing: Ingesta) -> list[str]:
     return msgs
 
 
-def _fechas(texto: str) -> set[tuple[int, int, int]]:
-    fechas = {(int(a), int(m), int(d)) for a, m, d in _FECHA_ISO.findall(texto)}
-    fechas |= {(int(a), int(m), int(d)) for d, m, a in _FECHA_NUM.findall(texto)}
-    fechas |= {(int(a), _MESES[m.lower()], int(d)) for d, m, a in _FECHA_LETRAS.findall(texto)}
-    fechas |= {(int(a), _MESES[m.lower()], int(d)) for m, d, a in _FECHA_MES_PRIMERO.findall(texto)}
-    return fechas
-
-
-_PALABRA = r"[a-záéíóúñ]+"
-_FECHA_EN_LETRAS = re.compile(
-    rf"(?<![a-záéíóúñ])({_PALABRA}(?:\s+y\s+{_PALABRA})?)\s+de\s+{_MES}\s+del?\s+((?:{_PALABRA}\s*){{1,7}})",
-    re.IGNORECASE,
-)
-
-def _a_entero(palabras: str) -> int | None:
-    t = " ".join(palabras.lower().split())
-    total = 0
-    for patron, factor, solo_singular in ((r"millón|millon|millones", 10**6, True), (r"mil", 1000, False)):
-        m = re.match(rf"^(?:(.+?)\s+)?({patron})\b\s*(.*)$", t)
-        if m:
-            if m.group(1):
-                n = letras_a_numero(m.group(1))
-            else:
-                n = None if solo_singular and m.group(2) == "millones" else 1
-            if n is None:
-                return None
-            total += n * factor
-            t = m.group(3)
-    if t:
-        n = letras_a_numero(t)
-        if n is None:
-            return None
-        total += n
-    return total or None
-
-
-def _anio_en_letras(palabras: str) -> int | None:
-    tokens = palabras.split()
-    for k in range(len(tokens), 0, -1):
-        n = _a_entero(" ".join(tokens[:k]))
-        if n is not None and 1900 <= n <= 2100:
-            return n
-    return None
-
-
-def _fechas_en_letras(texto: str) -> set[tuple[int, int, int]]:
-    plano = " ".join(texto.split())
-    fechas = set()
-    for dia, mes, anio in _FECHA_EN_LETRAS.findall(plano):
-        d, a = letras_a_numero(dia), _anio_en_letras(anio)
-        if d is not None and a is not None and 1 <= d <= 31:
-            fechas.add((a, _MESES[mes.lower()], d))
-    return fechas
-
-
-_MONTO_EN_LETRAS = re.compile(rf"((?:{_PALABRA}\s+){{1,9}}?)(?:de\s+)?pesos\b", re.IGNORECASE)
-
-
-def _montos_en_letras(texto: str) -> set[str]:
-    plano = " ".join(texto.split())
-    montos = set()
-    for m in _MONTO_EN_LETRAS.finditer(plano):
-        palabras = m.group(1).split()
-        for k in range(len(palabras)):
-            n = _a_entero(" ".join(palabras[k:]))
-            if n is not None:
-                if n >= 100_000:
-                    montos.add(str(n))
-                break
-    return montos
-
-
-def _identificadores(texto: str) -> tuple[set[str], set[str], set[tuple[int, int, int]]]:
+def _identificadores(
+    texto: str, normas_del_caso: frozenset[tuple[str, str]] | None = None
+) -> tuple[set[str], dict[str, bool], set[tuple[int, int, int]]]:
+    """Radicados, números largos (con su carácter de monto) y fechas de un texto. Con `normas_del_caso` (el texto del modelo)
+    se descartan antes las referencias a normas que los documentos no citan: su número y su fecha no son datos del caso."""
+    texto = lectura.normalizar_miles(texto)
+    if normas_del_caso is not None:
+        texto = lectura.sin_normas(texto, normas_del_caso)
     cuis = {re.sub(r"\D", "", m) for m in _CUI.findall(texto)}
     resto = _CUI.sub(" ", texto)
-    numeros = {re.sub(r"\D", "", m) for m in _NUMERO.findall(resto)}
-    numeros = {n for n in numeros if len(n) >= 6} | _montos_en_letras(resto)
-    return cuis, numeros, _fechas(resto) | _fechas_en_letras(resto)
+    return cuis, lectura.numeros_largos(resto), lectura.fechas(resto)
 
 
 def _fecha_valida(f: tuple[int, int, int]) -> bool:
@@ -248,8 +229,13 @@ def _fecha_valida(f: tuple[int, int, int]) -> bool:
     return True
 
 
+def _con_puntos(n: str) -> str:
+    return f"{int(n):,}".replace(",", ".")
+
+
 def datos_ajenos(texto: str, ing: Ingesta) -> list[str]:
-    cuis_doc, nums_doc, fechas_doc = _identificadores("\n\n".join(ing.textos_visibles()))
+    visibles = "\n\n".join(ing.textos_visibles())
+    cuis_doc, nums_doc, fechas_doc = _identificadores(visibles)
     meta = ing.metadatos
     cuis_doc |= {re.sub(r"\D", "", c) for c in (meta.cui_1a, meta.cui_2a) if c}
     fechas_doc |= {
@@ -258,16 +244,22 @@ def datos_ajenos(texto: str, ing: Ingesta) -> list[str]:
         if v and re.match(r"\d{4}-\d{2}-\d{2}", v)
     }
 
-    cuis, nums, fechas = _identificadores(texto)
+    cuis, nums, fechas = _identificadores(texto, lectura.normas_del_caso(visibles))
     msgs = [
         f"{BLOQUEA}El radicado {c} que aparece en el texto no figura en ningún documento del caso."
         for c in sorted(cuis - cuis_doc)
     ]
-    msgs += [
-        f"{BLOQUEA}El número {n} (cédula, NIT u otro identificador de 6 o más dígitos) que aparece en el texto "
-        "no figura en ningún documento del caso."
-        for n in sorted(nums - nums_doc)
-    ]
+    for n in sorted(nums.keys() - nums_doc.keys()):
+        if nums[n]:
+            msgs.append(
+                f"{BLOQUEA}La cifra ${_con_puntos(n)} que aparece en el texto no figura en ningún documento del caso; "
+                "use las cifras del expediente tal cual, sin recalcularlas, o suprímala."
+            )
+        else:
+            msgs.append(
+                f"{BLOQUEA}El número {n} (cédula, NIT u otro identificador de 6 o más dígitos) que aparece en el texto "
+                "no figura en ningún documento del caso."
+            )
     for a, m, d in sorted(fechas - fechas_doc):
         if _fecha_valida((a, m, d)):
             msgs.append(f"{BLOQUEA}La fecha {d:02d}/{m:02d}/{a} que aparece en el texto no figura en ningún documento del caso.")
@@ -276,27 +268,56 @@ def datos_ajenos(texto: str, ing: Ingesta) -> list[str]:
     return msgs
 
 
-def _nombre_comparable(nombre: str) -> str:
-    palabras = normalizar_texto(nombre).split()
-    return " ".join(p for p in palabras if len(p) > 1 and p not in _SUFIJOS_SOCIETARIOS)
+_MARCA_DE_PARTE = re.compile(r"\b(?:accionad[oa]s?|vinculad[oa]s?|demandad[oa]s?|accionantes?|peticionari[oa]s?)\b")
+_MARCA_DE_CASO = re.compile(
+    r"\b(?:presente\s+(?:caso|asunto|proceso|tutela|accion)|este\s+(?:caso|asunto)|caso\s+(?:concreto|bajo\s+estudio|sub\s+examine)"
+    r"|expediente)\b"
+)
+MAX_CHARS_ORACION_CITADA = 110
+
+
+def _identifica_a_la_parte(norm: str, m: re.Match[str]) -> bool:
+    cerca = " ".join([*norm[: m.start()].split()[-3:], *norm[m.end() :].split()[:4]])
+    return bool(_MARCA_DE_PARTE.search(cerca) or _MARCA_DE_CASO.search(norm))
+
+
+def _menciones_de_la_parte(campos: list[str], patron: re.Pattern[str]) -> list[tuple[str, bool]]:
+    """Cada oración que nombra a la parte, con si alguna de sus apariciones del nombre identifica a la parte concreta."""
+    menciones = []
+    for campo in campos:
+        for inicio, fin, _ in _oraciones(campo):
+            oracion = campo[inicio:fin]
+            norm = f" {normalizar_texto(oracion, False)} "
+            apariciones = list(patron.finditer(norm))
+            if apariciones:
+                menciones.append((oracion, any(_identifica_a_la_parte(norm, m) for m in apariciones)))
+    return menciones
 
 
 def guardia_p3(consideraciones: ConsideracionesLLM, metadatos: Metadatos) -> list[str]:
     bloques = consideraciones.bloques
-    texto = "\n".join(
-        [consideraciones.procedibilidad, *(b.titulo for b in bloques), *(b.texto for b in bloques)]
-    )
+    campos = [consideraciones.procedibilidad, *(b.titulo for b in bloques), *(b.texto for b in bloques)]
+    texto = "\n".join(campos)
     norm = f" {normalizar_texto(texto, False)} "
-    partes = [("el accionante", metadatos.accionante)]
-    partes += [("una accionada", n) for n in metadatos.accionadas]
-    partes += [("una vinculada", n) for n in metadatos.vinculadas]
+    partes = [("al accionante", metadatos.accionante)]
+    partes += [("a una accionada", n) for n in metadatos.accionadas]
+    partes += [("a una vinculada", n) for n in metadatos.vinculadas]
     msgs: list[str] = []
     for rol, nombre in partes:
-        n = _nombre_comparable(nombre or "")
-        if len(n.split()) >= 2 and f" {n} " in norm:
-            msgs.append(
-                f"{BLOQUEA}Las consideraciones mencionan a {rol} «{nombre}»; el análisis doctrinal no puede contener datos del caso."
-            )
+        patron = lectura.patron_de_nombre(nombre or "")
+        if patron is None or not patron.search(norm):
+            continue
+        menciones = _menciones_de_la_parte(campos, patron)
+        if menciones and lectura.es_institucion_nacional(nombre):
+            menciones = [x for x in menciones if x[1]]
+            if not menciones:
+                continue
+        frase = ""
+        if menciones:
+            frase = f" (en «{' '.join(menciones[0][0].split())[:MAX_CHARS_ORACION_CITADA]}»)"
+        msgs.append(
+            f"{BLOQUEA}Las consideraciones mencionan {rol} «{nombre}»{frase}; el análisis doctrinal no puede contener datos del caso."
+        )
     cuis_caso = {re.sub(r"\D", "", c) for c in (metadatos.cui_1a, metadatos.cui_2a) if c}
     for c in sorted({re.sub(r"\D", "", m) for m in _CUI.findall(texto)} & cuis_caso):
         msgs.append(f"{BLOQUEA}Las consideraciones contienen el radicado del caso ({c}); no puede aparecer en el análisis doctrinal.")
@@ -313,16 +334,14 @@ def _marcadores_mal_formados(texto: str) -> list[str]:
 
 def _menciones_sueltas(texto: str) -> tuple[set[str], set[tuple[str, int]]]:
     fuera = _MARCADOR_CUALQUIERA.sub(" ", texto)
-    completas = sentencias_en_texto(fuera)
-    sin_anio = {(t, int(n)) for t, n in _SIN_ANIO.findall(RE_SENTENCIA.sub(" ", fuera))}
-    return completas, sin_anio
+    return sentencias_en_texto(fuera), lectura.siglas_sin_anio(fuera)
 
 
 def _texto_caso(caso: CasoConcretoLLM) -> str:
     return "\n\n".join([caso.problema_juridico, *(p.texto for p in caso.parrafos), caso.conclusion])
 
 
-def subconjunto_citas(caso: CasoConcretoLLM, citas: list[CitaVerificada]) -> list[str]:
+def subconjunto_citas(caso: CasoConcretoLLM, citas: list[CitaVerificada], ing: Ingesta | None = None) -> list[str]:
     texto = _texto_caso(caso)
     por_id = {c.id: c for c in citas}
     validas = [c for c in citas if c.estado in ("ok", "alerta")]
@@ -336,11 +355,13 @@ def subconjunto_citas(caso: CasoConcretoLLM, citas: list[CitaVerificada]) -> lis
         elif cita.estado == "rechazada":
             msgs.append(f"{BLOQUEA}El marcador [[CITA:{id_}]] usa una cita rechazada ({cita.sentencia_original}).")
     completas, sin_anio = _menciones_sueltas(texto)
+    codigos_del_caso = lectura.siglas_de_codigo("\n\n".join(ing.textos_visibles())) if ing is not None else set()
+    codigos_del_caso -= lectura.siglas_presentadas_como_sentencia(texto)
     for clave in sorted(completas - claves):
         msgs.append(
             f"{BLOQUEA}La sentencia {clave} se menciona fuera de un marcador y no está entre las citas verificadas."
         )
-    for tipo, numero in sorted(sin_anio - numeros):
+    for tipo, numero in sorted(sin_anio - numeros - codigos_del_caso):
         msgs.append(
             f"{BLOQUEA}La sentencia {tipo}-{numero:03d} se menciona sin año y no está entre las citas verificadas."
         )
@@ -1197,17 +1218,95 @@ def _similitud(jaccard: float, cont: float | None) -> str:
     return f"similitud {jaccard:.0%}" + ("" if cont is None else f", contención {cont:.0%}")
 
 
+def _mayuscula_inicial(texto: str) -> str:
+    return texto[:1].upper() + texto[1:]
+
+
+def _enumerar(nombres: list[str]) -> str:
+    return nombres[0] if len(nombres) == 1 else ", ".join(nombres[:-1]) + f" y {nombres[-1]}"
+
+
+def _conjuntos_de_similares(pares: list[tuple[int, int, float, float | None]]) -> list[list[tuple[int, int, float, float | None]]]:
+    raiz: dict[int, int] = {}
+
+    def buscar(x: int) -> int:
+        raiz.setdefault(x, x)
+        while raiz[x] != x:
+            raiz[x] = raiz[raiz[x]]
+            x = raiz[x]
+        return x
+
+    for i, j, *_ in pares:
+        raiz[buscar(i)] = buscar(j)
+    conjuntos: dict[int, list[tuple[int, int, float, float | None]]] = {}
+    for par in pares:
+        conjuntos.setdefault(buscar(par[0]), []).append(par)
+    return sorted(conjuntos.values(), key=lambda c: min(p[0] for p in c))
+
+
 def duplicados(
-    parrafos: list[str], umbral: float, contencion: float | None = None, etiquetas: list[str] | None = None
+    parrafos: list[str],
+    umbral: float,
+    contencion: float | None = None,
+    etiquetas: list[str] | None = None,
+    grupos: list[str | None] | None = None,
 ) -> list[str]:
+    """Un aviso por cada conjunto de textos casi idénticos (no por pareja). Los textos de un mismo grupo (`grupos`) se
+    parecen por diseño y no se comparan entre sí; `etiquetas` nombra cada texto para que el juez lo ubique."""
+    pares = _pares_similares(parrafos, umbral, contencion)
+    if grupos:
+        pares = [p for p in pares if grupos[p[0]] is None or grupos[p[0]] != grupos[p[1]]]
     msgs: list[str] = []
-    for i, j, jaccard, cont in _pares_similares(parrafos, umbral, contencion):
-        similitud = _similitud(jaccard, cont)
+    for conjunto in _conjuntos_de_similares(pares):
+        if len(conjunto) == 1:
+            i, j, jaccard, cont = conjunto[0]
+            similitud = _similitud(jaccard, cont)
+            if etiquetas:
+                msgs.append(f"{ALERTA}{_mayuscula_inicial(etiquetas[i])} y {etiquetas[j]} son casi idénticos ({similitud}).")
+            else:
+                msgs.append(f"{ALERTA}Los párrafos {i + 1} y {j + 1} son casi idénticos ({similitud}).")
+            continue
+        indices = sorted({x for i, j, *_ in conjunto for x in (i, j)})
+        valores = [p[2] for p in conjunto]
+        similitud = f"similitud entre {min(valores):.0%} y {max(valores):.0%}"
         if etiquetas:
-            msgs.append(f"{ALERTA}{etiquetas[i].capitalize()} y {etiquetas[j]} son casi idénticos ({similitud}).")
+            msgs.append(f"{ALERTA}{_mayuscula_inicial(_enumerar([etiquetas[x] for x in indices]))} son casi idénticos ({similitud}).")
         else:
-            msgs.append(f"{ALERTA}Los párrafos {i + 1} y {j + 1} son casi idénticos ({similitud}).")
+            msgs.append(f"{ALERTA}Los párrafos {_enumerar([str(x + 1) for x in indices])} son casi idénticos ({similitud}).")
     return msgs
+
+
+def _parrafos_etiquetados(fuentes: list[tuple[str, str, str | None]]) -> tuple[list[str], list[str], list[str | None]]:
+    textos: list[str] = []
+    etiquetas: list[str] = []
+    grupos: list[str | None] = []
+    for nombre, texto, grupo in fuentes:
+        partes = [p for p in texto.split("\n\n") if p.strip()]
+        for k, parte in enumerate(partes, 1):
+            textos.append(parte)
+            etiquetas.append(nombre if len(partes) == 1 else f"el párrafo {k} de {nombre}")
+            grupos.append(grupo)
+    return textos, etiquetas, grupos
+
+
+def duplicados_apertura(apertura: AperturaLLM, umbral: float) -> list[str]:
+    fuentes: list[tuple[str, str, str | None]] = [
+        ("los antecedentes", apertura.antecedentes_hechos, None),
+        ("la sentencia impugnada", apertura.sentencia_impugnada, None),
+        ("la impugnación", apertura.impugnacion, None),
+        *((f"la contestación de {c.entidad}", c.texto, "silencio" if c.silencio else None) for c in apertura.contestaciones),
+    ]
+    textos, etiquetas, grupos = _parrafos_etiquetados(fuentes)
+    return duplicados(textos, umbral, etiquetas=etiquetas, grupos=grupos)
+
+
+def duplicados_consideraciones(cons: ConsideracionesLLM, umbral: float) -> list[str]:
+    fuentes: list[tuple[str, str, str | None]] = [
+        ("la procedibilidad", cons.procedibilidad, None),
+        *((f"el bloque {i}", b.texto, None) for i, b in enumerate(cons.bloques, 1)),
+    ]
+    textos, etiquetas, grupos = _parrafos_etiquetados(fuentes)
+    return duplicados(textos, umbral, etiquetas=etiquetas, grupos=grupos)
 
 
 def duplicados_caso(caso: CasoConcretoLLM, umbral: float, contencion: float = UMBRAL_CONTENCION) -> list[str]:
