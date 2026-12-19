@@ -87,6 +87,27 @@ def test_flujo_nuevo_revisar_iniciar_decidir(caso):
     assert api.iniciar(caso)["ok"] is False
 
 
+@pytest.mark.parametrize("anterior,avisar", [("EPS A, IPS B", False), ("EPS EJEMPLO, SEDE NORTE", True)])
+def test_accionada_guardada_antes_no_fusiona_partes_y_se_puede_confirmar(caso, monkeypatch, anterior, avisar):
+    ing = ingesta_sintetica()
+    ing.metadatos.accionadas = ["EPS A", "IPS B"]
+    monkeypatch.setattr(ingest, "ingerir", lambda *_: ing)
+    api.nuevo(caso)
+    (caso / "auto.json").write_text(json.dumps({"accionada": anterior}), encoding="utf-8")
+
+    resumen = api.estado(caso)["resumen"]
+    assert resumen["metadatos"]["accionadas"] == ["EPS A", "IPS B"]
+    assert resumen["auto"]["accionada"] == "EPS A; IPS B"
+    assert any("El auto anterior guardó" in a for a in resumen["alertas"]) is avisar
+    assert api.revisar(caso, auto={"firmante": "Ana Ejemplo"})["resumen"]["metadatos"]["accionadas"] == ["EPS A", "IPS B"]
+
+    corregida = "EPS EJEMPLO, SEDE NORTE"
+    assert api.revisar(caso, auto={"accionada": corregida})["ok"]
+    resumen = api.iniciar(caso)["resumen"]
+    assert resumen["metadatos"]["accionadas"] == [corregida]
+    assert not any("El auto anterior guardó" in a for a in resumen["alertas"]["ingesta"])
+
+
 def test_documento_para_revisar_se_expone_y_no_bloquea_iniciar(caso, monkeypatch):
     ing = ingesta_sintetica().model_copy(update={"docs_revisar": ["1a-003"]})
     monkeypatch.setattr(ingest, "ingerir", lambda d, c: ing, raising=False)

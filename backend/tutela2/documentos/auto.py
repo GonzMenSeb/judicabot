@@ -11,7 +11,7 @@ from docx.shared import Pt
 from tutela2 import fechas, formato_b
 from tutela2.festivos import siguiente_habil
 from tutela2.config import Config
-from tutela2.letras import MESES, _a_fecha, fecha_larga, numero_titulo
+from tutela2.letras import MESES, _a_fecha, fecha_larga, numero_de_juzgado
 from tutela2.models import DatosAuto, Metadatos
 from tutela2.radicado import Juzgado, juzgado_de_radicado, nombre_juzgado
 
@@ -66,7 +66,7 @@ def _juzgado(md: Metadatos) -> Juzgado | None:
         return Juzgado(
             numero=md.juzgado_a_quo_numero,
             funcion=md.juzgado_a_quo_funcion,
-            letras=md.juzgado_a_quo_letras or numero_titulo(md.juzgado_a_quo_numero),
+            letras=md.juzgado_a_quo_letras or numero_de_juzgado(md.juzgado_a_quo_numero),
             plural=md.juzgado_a_quo_plural,
         )
     return juzgado_de_radicado(md.cui_1a or "")
