@@ -1821,7 +1821,27 @@ def render_requerimiento(ing: Ingesta | dict, cfg: Config | dict, ruta: Path, ho
         f"No. {cui}, en la que figura como accionante {_o(md.accionante, 'accionante')}, la cual fue "
         "asignada por reparto a este Despacho."
     )
-    if ing.faltantes:
+    ilegibles = ing.documentos_sin_lectura() if ing.faltantes else []
+    if ing.faltantes and ilegibles:
+        d.parrafo(
+            "Al realizar la verificación de los documentos enviados, no se identificaron entre los que se pudieron "
+            "leer los siguientes:"
+        )
+        for rol in ing.faltantes:
+            d.item(ROLES_ES.get(rol, rol).capitalize())
+        nombres = ", ".join(f"«{x.nombre}»" for x in ilegibles)
+        d.parrafo(
+            f"Se recibieron además {'el archivo' if len(ilegibles) == 1 else 'los archivos'} {nombres}, cuyo contenido no se "
+            "pudo leer porque está escaneado sin texto legible o dañado; es posible que contenga alguno de esos documentos.",
+            antes=8,
+        )
+        d.parrafo(
+            "Por esta razón, solicito amablemente el envío de una versión legible (con texto que se pueda seleccionar) "
+            f"de {'ese archivo' if len(ilegibles) == 1 else 'esos archivos'} y, si algún documento de la lista anterior "
+            "no está entre ellos, también su envío, para poder dar continuidad al trámite de segunda instancia.",
+            antes=8,
+        )
+    elif ing.faltantes:
         d.parrafo(
             "Al realizar la verificación de los documentos enviados, se advierte que no se encuentran "
             "adjuntos los siguientes:"

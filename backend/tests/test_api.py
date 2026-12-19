@@ -67,7 +67,7 @@ def test_flujo_nuevo_revisar_iniciar_decidir(caso):
     assert doc["rol"] == "contestacion" and doc["rol_origen"] == "contenido"
     assert set(doc) == {
         "doc_id", "ruta", "nombre", "rol", "rol_origen", "evidencia", "paginas", "paginas_sin_texto", "ruido", "ajeno",
-        "revisar", "jev_rol", "jev_confianza", "jev_umbral",
+        "revisar", "jev_rol", "jev_confianza", "jev_umbral", "motivo_ilegible", "rol_si_es_del_caso",
     }
     assert doc["ajeno"] is False and doc["revisar"] is False and resumen["docs_revisar"] == []
     assert doc["jev_rol"] is None and doc["jev_confianza"] is None and doc["jev_umbral"] is None

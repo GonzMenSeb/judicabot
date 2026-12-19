@@ -7,6 +7,7 @@ import pytest
 from test_ingest import CUI, FALLO, OTRO_CUI, P1, caso_sintetico, escribir, pdf_en_blanco, por_nombre
 
 from tutela2 import api, graph, ingest
+from tutela2.ingest import alertas_jev
 from tutela2.clasificar import EVIDENCIA_SIN_ROL, EVIDENCIA_SIN_TEXTO
 from tutela2.config import Config, JevConfig, LLMConfig
 from tutela2.jev import ErrorJev, FakeJev
@@ -89,8 +90,8 @@ def test_sombra_nunca_cambia_el_rol_y_alerta_la_discrepancia(tmp_path):
     ing = ingest.ingerir(caso, SOMBRA, jev=fake)
     d = ing.documentos[0]
     assert (d.rol, d.rol_origen) == ("fallo_a_quo", "contenido")
-    assert any("impugnacion" in a for a in ing.alertas_lectura)
-    assert all(a in ing.alertas for a in ing.alertas_lectura)
+    assert any("«Impugnación»" in a for a in ing.alertas)
+    assert not any("Jev sugiere" in a for a in ing.alertas_lectura)
 
 
 def test_sombra_no_rellena_ni_siquiera_un_documento_sin_rasgos(tmp_path):
@@ -99,7 +100,7 @@ def test_sombra_no_rellena_ni_siquiera_un_documento_sin_rasgos(tmp_path):
     d = ing.documentos[0]
     assert (d.rol, d.rol_origen, d.evidencia) == ("otro", "contenido", EVIDENCIA_SIN_ROL)
     assert (d.jev_rol, d.jev_confianza) == ("escrito_tutela", 0.99)
-    assert any("escrito_tutela" in a for a in ing.alertas_lectura)
+    assert any("«Escrito de tutela»" in a for a in ing.alertas)
 
 
 def test_relleno_no_pisa_un_rol_decidido_por_el_codigo(tmp_path):
@@ -107,7 +108,7 @@ def test_relleno_no_pisa_un_rol_decidido_por_el_codigo(tmp_path):
     ing = ingest.ingerir(caso, RELLENO, jev=FakeJev(choice("escrito_tutela", 0.99)))
     d = ing.documentos[0]
     assert (d.rol, d.rol_origen) == ("fallo_a_quo", "contenido")
-    assert any("escrito_tutela" in a for a in ing.alertas_lectura)
+    assert any("«Escrito de tutela»" in a for a in ing.alertas)
 
 
 def test_relleno_respeta_el_umbral(tmp_path):
@@ -202,14 +203,15 @@ def test_opinion_de_jev_queda_en_el_documento_aunque_el_rol_no_cambie(tmp_path):
 
 def test_opinion_de_baja_confianza_tambien_se_guarda_sin_alerta():
     doc = doc_de(rol="fallo_a_quo", evidencia="RESUELVE")
-    alertas = aplicar([doc], [opinion(doc, "impugnacion", 0.4)], SOMBRA)
-    assert alertas == [] and (doc.jev_rol, doc.jev_confianza) == ("impugnacion", 0.4)
+    aplicar([doc], [opinion(doc, "impugnacion", 0.4)], SOMBRA)
+    assert alertas_jev([doc]) == [] and (doc.jev_rol, doc.jev_confianza) == ("impugnacion", 0.4)
 
 
 def test_relleno_asignado_conserva_la_opinion_y_la_confianza():
     doc = doc_de()
     op = OpinionRol(doc.doc_id, "escrito_tutela", 0.956, {"escrito_tutela": 0.956, "otro": 0.03}, {})
-    assert aplicar([doc], [op], RELLENO) == []
+    aplicar([doc], [op], RELLENO)
+    assert alertas_jev([doc]) == []
     assert (doc.rol, doc.rol_origen, doc.evidencia) == ("escrito_tutela", "jev", EVIDENCIA_JEV)
     assert (doc.jev_rol, doc.jev_confianza) == ("escrito_tutela", 0.956)
     assert doc.jev_probabilidades == {"escrito_tutela": 0.956, "otro": 0.03}
@@ -242,7 +244,8 @@ def test_aplicar_no_comparte_el_diccionario_de_probabilidades():
 
 def test_aplicar_apagado_no_toca_nada():
     doc = doc_de()
-    assert aplicar([doc], [opinion(doc, "escrito_tutela", 0.99)], APAGADO) == []
+    aplicar([doc], [opinion(doc, "escrito_tutela", 0.99)], APAGADO)
+    assert alertas_jev([doc]) == []
     assert (doc.rol, doc.rol_origen, doc.jev_rol, doc.jev_confianza) == ("otro", "contenido", None, None)
 
 
@@ -255,9 +258,10 @@ def test_relleno_acepta_las_dos_evidencias_de_falta_de_rasgos(evidencia):
 
 def test_relleno_no_rellena_un_otro_con_otra_evidencia():
     doc = doc_de(evidencia="Sentencia de otro radicado (05001408803320270000100).")
-    alertas = aplicar([doc], [opinion(doc, "fallo_a_quo", 0.99)], RELLENO)
+    aplicar([doc], [opinion(doc, "fallo_a_quo", 0.99)], RELLENO)
+    alertas = alertas_jev([doc])
     assert (doc.rol, doc.rol_origen) == ("otro", "contenido")
-    assert len(alertas) == 1 and "fallo_a_quo" in alertas[0]
+    assert len(alertas) == 1 and "«Fallo de primera instancia»" in alertas[0]
 
 
 def test_umbral_es_inclusivo():
@@ -269,24 +273,26 @@ def test_umbral_es_inclusivo():
 
 def test_alerta_de_discrepancia_nombra_documento_etiqueta_y_confianza():
     doc = doc_de("1a-004", rol="fallo_a_quo", evidencia="RESUELVE")
-    [alerta] = aplicar([doc], [opinion(doc, "impugnacion", 0.98)], SOMBRA)
-    assert "1a-004" in alerta and "Jev" in alerta and "impugnacion" in alerta and "fallo_a_quo" in alerta and "0.98" in alerta
+    aplicar([doc], [opinion(doc, "impugnacion", 0.98)], SOMBRA)
+    [alerta] = alertas_jev([doc])
+    assert "«1a-004.txt»" in alerta and "Jev sugiere el rol «Impugnación» (98 % de confianza)" in alerta
+    assert "quedó como «Fallo de primera instancia»" in alerta and "Aceptar" in alerta
+    assert "impugnacion" not in alerta and "fallo_a_quo" not in alerta and "0.98" not in alerta
 
 
 def test_relleno_alerta_las_discrepancias_que_no_resuelve():
     lleno, discrepante, igual = doc_de("1a-001"), doc_de("1a-002", rol="fallo_a_quo", evidencia="x"), doc_de("1a-003", rol="anexo", evidencia="x")
-    alertas = aplicar(
-        [lleno, discrepante, igual],
-        [opinion(lleno, "escrito_tutela"), opinion(discrepante, "impugnacion"), opinion(igual, "anexo")],
-        RELLENO,
-    )
+    docs = [lleno, discrepante, igual]
+    aplicar(docs, [opinion(lleno, "escrito_tutela"), opinion(discrepante, "impugnacion"), opinion(igual, "anexo")], RELLENO)
+    alertas = alertas_jev(docs)
     assert lleno.rol == "escrito_tutela" and discrepante.rol == "fallo_a_quo"
-    assert len(alertas) == 1 and "1a-002" in alertas[0]
+    assert len(alertas) == 1 and "«1a-002.txt»" in alertas[0]
 
 
 def test_aplicar_ignora_opiniones_de_documentos_desconocidos():
     doc = doc_de()
-    assert aplicar([doc], [OpinionRol("1a-999", "escrito_tutela", 0.99, {}, {})], RELLENO) == []
+    aplicar([doc], [OpinionRol("1a-999", "escrito_tutela", 0.99, {}, {})], RELLENO)
+    assert alertas_jev([doc]) == []
     assert doc.rol == "otro" and doc.jev_rol is None
 
 
@@ -310,7 +316,7 @@ def test_relleno_no_toma_el_rol_unico_que_ya_tiene_otro_documento(tmp_path):
     assert (real.rol, real.rol_origen) == ("fallo_a_quo", "contenido")
     assert (nota.rol, nota.rol_origen, nota.evidencia) == ("otro", "contenido", EVIDENCIA_SIN_ROL)
     assert (nota.jev_rol, nota.jev_confianza) == ("fallo_a_quo", 0.99)
-    assert any("doc02.txt" in a and "fallo_a_quo" in a for a in ing.alertas_lectura)
+    assert any("«doc02.txt»" in a and "«Fallo de primera instancia»" in a for a in ing.alertas)
 
 
 def extra(base: Path, nombre: str, texto: str) -> None:
@@ -340,7 +346,7 @@ def test_relleno_no_le_quita_el_acta_2a_al_acta_que_el_codigo_clasifico(tmp_path
     assert (nota.jev_rol, nota.jev_confianza) == ("acta_reparto_2a", 0.97)
     assert ing.metadatos.fechas == base.metadatos.fechas
     assert ing.esperados_faltantes == base.esperados_faltantes
-    assert any("020Nota.txt" in a and "acta_reparto_2a" in a for a in ing.alertas_lectura)
+    assert any("«020Nota.txt»" in a and "«Acta de reparto de la impugnación»" in a for a in ing.alertas)
 
 
 def test_relleno_no_le_quita_el_fallo_al_documento_que_el_codigo_clasifico(tmp_path):
@@ -471,7 +477,7 @@ def test_dos_rellenos_del_mismo_rol_unico_solo_aplican_el_primero(tmp_path):
     primero, segundo = por_nombre(ing, "doc01.txt"), por_nombre(ing, "doc02.txt")
     assert (primero.rol, primero.rol_origen) == ("acta_reparto_2a", "jev")
     assert (segundo.rol, segundo.rol_origen) == ("otro", "contenido")
-    assert any("doc02.txt" in a for a in ing.alertas_lectura)
+    assert any("«doc02.txt»" in a and "Jev sugiere" in a for a in ing.alertas)
 
 
 def test_rellenable_rechaza_un_rol_unico_ocupado_pero_no_uno_repetible():
@@ -485,9 +491,10 @@ def test_rellenable_rechaza_un_rol_unico_ocupado_pero_no_uno_repetible():
 
 def test_aplicar_conserva_el_rol_unico_del_codigo_y_alerta():
     fallo, nota = doc_de("1a-001", rol="fallo_a_quo", evidencia="RESUELVE"), doc_de("1a-002")
-    alertas = aplicar([fallo, nota], [opinion(nota, "fallo_a_quo", 0.99)], RELLENO)
+    aplicar([fallo, nota], [opinion(nota, "fallo_a_quo", 0.99)], RELLENO)
+    alertas = alertas_jev([fallo, nota])
     assert (fallo.rol, nota.rol, nota.rol_origen) == ("fallo_a_quo", "otro", "contenido")
-    assert len(alertas) == 1 and "1a-002" in alertas[0] and "fallo_a_quo" in alertas[0]
+    assert len(alertas) == 1 and "«1a-002.txt»" in alertas[0] and "«Fallo de primera instancia»" in alertas[0]
 
 
 def copia_del_fallo(base: Path) -> None:
@@ -508,8 +515,8 @@ def test_alerta_de_sombra_aparece_si_jev_discrepa_del_rol_final(tmp_path):
     ing = ingest.ingerir(tmp_path, SOMBRA, jev=FakeJev(por_nombre_jev({"012FalloCopia.txt": "fallo_a_quo"}, 0.95)))
     copia = por_nombre(ing, "012FalloCopia.txt")
     assert copia.rol == "otro" and copia.jev_rol == "fallo_a_quo"
-    [alerta] = [a for a in ing.alertas_lectura if "012FalloCopia.txt" in a]
-    assert "fallo_a_quo" in alerta and "quedó como otro" in alerta
+    [alerta] = [a for a in ing.alertas if "012FalloCopia.txt" in a and "Jev sugiere" in a]
+    assert "«Fallo de primera instancia»" in alerta and "quedó como «Otro»" in alerta
 
 
 def test_respuestas_descartadas_de_jev_quedan_en_la_bitacora(tmp_path):
