@@ -297,7 +297,7 @@ def cita_vista(cv, referencia: str) -> dict:
         "texto": cv.texto_citado,
         "fuente": referencia if cv.estado != "rechazada" else cv.sentencia_original,
         "cobertura": cv.cobertura,
-        "estado": ESTADOS_CITA[cv.estado],
+        "estado": "revisar" if cv.pasaje_del_sistema else ESTADOS_CITA[cv.estado],
         "detalle": "; ".join(cv.motivos) or None,
         "url": cv.url if cv.estado != "rechazada" and cv.url else None,
         **({"sin_relatoria": True} if cv.relatoria and cv.estado != "rechazada" else {}),

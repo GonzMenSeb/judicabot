@@ -451,6 +451,6 @@ def test_el_prompt_de_consideraciones_concilia_una_cita_por_reparo_con_el_minimo
     assert "Una cita por reparo es el piso por reparo, no el total" in prompt
     assert "propón al menos ese número de sentencias distintas en total aunque haya un solo reparo" in prompt
     assert "Nunca inventes una cita para cumplir la cobertura ni el mínimo" in prompt
-    assert "una T reiterada cuyo texto literal recuerdes vale más que una SU o una C cuyo texto no recuerdes" in prompt
+    assert "una T reiterada que sabes que existe y trata la regla vale más que una SU o una C de la que dudas" in prompt
     assert "no la propongas: enuncia la regla" not in prompt
     assert "cuando el mensaje dice cuántas se propusieron, agrega sentencias distintas hasta llegar al mínimo" in prompt

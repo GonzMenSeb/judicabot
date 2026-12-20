@@ -279,9 +279,22 @@ class AperturaLLM(_SinControl):
 
 
 class CitaPropuesta(BaseModel):
+    @model_validator(mode="before")
+    @classmethod
+    def _sin_regla_en_lo_guardado(cls, v: Any) -> Any:
+        """``regla`` es obligatoria en lo que se le pide al modelo, pero lo guardado antes de ella sigue siendo legible."""
+        return {"regla": "", **v} if isinstance(v, dict) else v
+
     id: str = Field(description="Identificador del marcador: c1, c2, ...")
     sentencia: str = Field(description="Identificador de la sentencia de la Corte Constitucional, p. ej. 'T-200 de 2022' o 'SU-082/95'")
-    texto_citado: str = Field(description="Fragmento literal de la sentencia, copiado tal cual")
+    regla: str = Field(
+        description="La regla jurídica que esta sentencia respalda, en una sola oración con tus palabras (máximo cuarenta palabras); "
+        "con ella el sistema ubica el pasaje en la sentencia"
+    )
+    texto_citado: str = Field(
+        description="Fragmento literal de la sentencia, solo si lo recuerdas palabra por palabra; si no, déjalo vacío y el sistema "
+        "lo toma de la sentencia. Nunca lo parafrasees"
+    )
     reparo_ids: list[str] = []
 
 
@@ -293,9 +306,11 @@ class BloqueLLM(BaseModel):
 
 
 class ConsideracionesLLM(_SinControl):
+    citas: list[CitaPropuesta] = Field(
+        description="Las sentencias que respaldan las reglas de los bloques, decididas antes de redactarlos: nunca vacío"
+    )
     procedibilidad: str = Field(description="Marco doctrinal de procedibilidad elegido según los reparos, sin aplicarlo al caso")
     bloques: list[BloqueLLM]
-    citas: list[CitaPropuesta]
 
 
 class CitaVerificada(BaseModel):
@@ -320,7 +335,15 @@ class CitaVerificada(BaseModel):
     estado: Literal["ok", "alerta", "rechazada"] = "rechazada"
     motivos: list[str] = []
     pasaje_cercano: Optional[str] = None
+    regla: str = ""
+    resolucion: Optional[Literal["sistema", "sin_relevancia", "sin_mayoria"]] = None
+    """Solo para las citas que el modelo propuso sin texto: ``sistema`` si el pasaje lo eligió el código en la sentencia,
+    ``sin_relevancia`` si ninguno trataba la regla, ``sin_mayoria`` si no se pudo delimitar la decisión de la mayoría."""
     _cobertura_anulada: bool = PrivateAttr(default=False)
+
+    @property
+    def pasaje_del_sistema(self) -> bool:
+        return self.resolucion == "sistema"
 
 
 RolParte = Literal["accionante", "accionada", "vinculada", "otro"]

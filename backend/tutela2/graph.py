@@ -577,8 +577,11 @@ def nodo_consideraciones(state: Estado, cfg: Config, cliente: LLMClient) -> dict
         if cfg.min_citas_ok > 0:
             limites += (
                 f"\nCitas que debes proponer: al menos {cfg.min_citas_ok} sentencias distintas en total, aunque haya menos reparos "
-                f"que ese número ({len(ap.reparos)}); cada una con un fragmento literal que puedas reproducir sin cambiar una palabra"
+                f"que ese número ({len(ap.reparos)}); cada una con su `regla` y, solo si recuerdas el fragmento palabra por palabra, "
+                "su `texto_citado` (si no, déjalo vacío: el sistema lo toma de la sentencia)"
             )
+    else:
+        limites += "\nSin verificación contra la relatoría, `texto_citado` debe ser un fragmento literal: el sistema no puede tomarlo de la sentencia"
     user = "\n".join(
         [
             seccion("REPAROS", _json([{"id": r.id, "sintesis": r.sintesis} for r in ap.reparos])),
@@ -609,12 +612,16 @@ def _registrar_cierre_de_consideraciones(state: Estado, cfg: Config, verificadas
     errores = cierre["errores"]
     ok = sum(1 for cv in verificadas if cv.estado == "ok")
     rechazadas = sum(1 for cv in verificadas if cv.estado == "rechazada")
+    elegidas = sum(1 for cv in verificadas if cv.pasaje_del_sistema)
+    sin_relevancia = sum(1 for cv in verificadas if cv.resolucion == "sin_relevancia")
     para_revisar = [cv for cv in verificadas if cv.estado == "alerta"]
     sin_acceso = lint.citas_sin_acceso(verificadas)
     sin_ubicar = [cv for cv in para_revisar if cv.pagina_ok and cv.seccion == "desconocida"]
+    sin_mayoria = [cv for cv in para_revisar if cv.resolucion == "sin_mayoria"]
     causas = [
         *([f"{len(sin_acceso)} sin acceso a la relatoría"] if sin_acceso else []),
         *([f"{len(sin_ubicar)} sin ubicar en la decisión de la mayoría"] if sin_ubicar else []),
+        *([f"{len(sin_mayoria)} sin poder delimitar la mayoría para elegir el pasaje"] if sin_mayoria else []),
     ]
     revisar = f"{len(para_revisar)} para revisar" + (f" ({', '.join(causas)})" if causas else "")
     if not errores:
@@ -628,8 +635,8 @@ def _registrar_cierre_de_consideraciones(state: Estado, cfg: Config, verificadas
     (log.warning if errores else log.info)(
         "consideraciones: %s; citas: %s, %s, %s; cierre: %s",
         cuenta(intentos, "intento"),
-        cuenta(ok, "verificada"),
-        cuenta(rechazadas, "rechazada"),
+        cuenta(ok, "verificada") + (f" ({elegidas} con el pasaje elegido por el sistema)" if elegidas else ""),
+        cuenta(rechazadas, "rechazada") + (f" ({sin_relevancia} sin pasaje pertinente en la sentencia)" if sin_relevancia else ""),
         revisar,
         motivo,
     )
@@ -640,7 +647,9 @@ def nodo_verificar_consideraciones(state: Estado, cfg: Config) -> dict:
     ap = AperturaLLM.model_validate(state["apertura"])
     md = Metadatos.model_validate(state["metadatos"])
 
-    verificadas = citas.verificar_citas(cons.citas, cfg, citas.cargar_dataset(cfg))
+    contexto = lint.contexto_de_citas(cons)
+    propuestas = [c if c.regla.strip() else c.model_copy(update={"regla": contexto.get(c.id, "")}) for c in cons.citas]
+    verificadas = citas.verificar_citas(propuestas, cfg, citas.cargar_dataset(cfg))
     por_estado = {e: sum(1 for cv in verificadas if cv.estado == e) for e in ("ok", "alerta", "rechazada")}
     eventos.emitir(
         "verificacion",
@@ -661,6 +670,8 @@ def nodo_verificar_consideraciones(state: Estado, cfg: Config) -> dict:
             mensajes.append(f"BLOQUEA: La cita {cv.id} ({cv.sentencia_original}) fue rechazada: {detalle} {REGLA_DE_ORO}")
         elif cv.estado == "alerta":
             mensajes.append(f"ALERTA: La cita {cv.id} ({cv.sentencia_original}) requiere revisión: {_unir_motivos(cv.motivos)}")
+        elif cv.pasaje_del_sistema:
+            mensajes.append(f"ALERTA: La cita {cv.id} ({cv.sentencia_original}) requiere confirmación: {_unir_motivos(cv.motivos[:1])}")
 
     mensajes += minimo
     mensajes += lint.marcadores_consideraciones(cons)
