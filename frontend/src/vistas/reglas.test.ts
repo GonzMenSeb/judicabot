@@ -58,6 +58,38 @@ describe("explicarBloqueo", () => {
   });
 });
 
+describe("el mínimo se cubre con la confirmación del juez, sin otra llamada al modelo (#295)", () => {
+  const POR_CONFIRMAR =
+    "BLOQUEA: Las consideraciones tienen 1 cita verificada; se exigen al menos 2 (propuestas: 8; rechazadas: 2; para revisar: 5, que no cuentan). " +
+    "Falta 1 confirmación del juez: hay 5 pasajes «para revisar» que el sistema eligió en la sentencia y que el juez puede confirmar con un clic en la cita " +
+    "(c2, c3, c4, c5, c6); el que lea y respalde su regla cuenta como verificado. No se repite la redacción: otra llamada al modelo no sustituye esa confirmación. " +
+    "Mientras no se confirmen, el documento conserva la marca de falta de citas de jurisprudencia y este bloqueo. Citas que no cuentan:\n" +
+    "- Cita c2 (T-200/22, para revisar): Pasaje propuesto por el sistema para revisar, con cercanía léxica del 72%.\n" +
+    "- Cita c7 (T-157/14, rechazada): Ningún pasaje de la decisión de la mayoría se acerca lo bastante a la regla.\n";
+
+  it("dice cuántas confirmaciones faltan junto al mínimo, en singular y en plural", () => {
+    expect(explicarBloqueo(POR_CONFIRMAR)).toBe(
+      "Las consideraciones tienen 1 cita verificada y se exigen al menos 2: falta 1 confirmación del juez. Citas que no cuentan: c2 (T-200/22, para revisar), c7 (T-157/14, rechazada).",
+    );
+    const varias = POR_CONFIRMAR.replace("se exigen al menos 2", "se exigen al menos 3").replace("Falta 1 confirmación", "Faltan 2 confirmaciones");
+    expect(explicarBloqueo(varias)).toContain("se exigen al menos 3: faltan 2 confirmaciones del juez.");
+  });
+
+  it("manda a confirmar los pasajes, no a pedir otra redacción", () => {
+    const e = explicarAlerta("consideraciones", POR_CONFIRMAR, true);
+    expect(e?.titulo).toContain("falta 1 confirmación del juez");
+    expect(e?.linea).toBe("No impide decidir, pero debe resolverse antes de firmar: confirme en las citas «para revisar» el pasaje que respalde su regla. No llama al modelo.");
+    expect(e?.linea).not.toMatch(/Pedir correcciones/);
+  });
+
+  it("sin pasajes que confirmar el mínimo sigue mandando a pedir la corrección", () => {
+    const e = explicarAlerta("consideraciones", MINIMO, true);
+    expect(e?.titulo).not.toMatch(/confirmación/);
+    expect(e?.linea).toMatch(/Use «Pedir correcciones» para rehacer las consideraciones/);
+    expect(gruposDeReglas({ consideraciones: [POR_CONFIRMAR] })[0]?.reglas[0]).toMatch(/^Las consideraciones tienen 1 cita verificada y se exigen al menos 2: falta 1 confirmación del juez\./);
+  });
+});
+
 describe("concordancia con un solo intento o una sola cita exigida (#256)", () => {
   it("el mínimo de una cita se lee en singular", () => {
     const una =

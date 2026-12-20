@@ -219,7 +219,8 @@ def test_277_la_copia_con_cercania_intermedia_queda_para_revisar_y_la_alta_cuent
     medio = (SU712, R_DEBIDO_PROCESO, "")
     alto = (T892, R_SUBSIDIARIEDAD, "")
     modelo = Modelo([medio, alto], [(SU712, "La autoridad debe oír y notificar al afectado antes de decidir.", P_DEBIDO_PROCESO), (T892, "La subsidiariedad.", P_SUBSIDIARIEDAD)])
-    v = correr(cfg, tmp_path, modelo)
+    v = correr(cfg.model_copy(update={"min_citas_ok": 3}), tmp_path, modelo)
+    assert modelo.n >= 2
     c = por_id(v)
     assert (c["c1"].estado, c["c1"].resolucion, c["c1"].copiado_del_sistema) == ("alerta", "sistema_a_revisar", True)
     assert c["c1"].regla_evaluada == R_DEBIDO_PROCESO

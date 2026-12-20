@@ -24,6 +24,8 @@ export const ETIQUETA_ETAPA: Record<NodoReglas, string> = {
 };
 
 const CORTES_AL_MODELO = [/\s*Regla de las citas:.*$/s, /\s*Regla de oro:.*$/s, /\s*Regla:.*$/s];
+/** Lo que falta cuando los pasajes «para revisar» bastan para el mínimo: el juez los confirma, el modelo no se vuelve a llamar. */
+const CONFIRMACIONES_DEL_JUEZ = /(?:Falta 1 confirmación|Faltan \d+ confirmaciones) del juez/;
 
 /**
  * Lo que un error bloqueante significa para quien revisa. El validador redacta sus errores como instrucciones para el
@@ -37,8 +39,9 @@ export function explicarBloqueo(mensaje: string): string {
     const [, tiene = "0", exige = "0"] = m;
     const n = Number(tiene);
     const noCuentan = [...texto.matchAll(/^- Cita (\S+) \((.+?)\):/gm)].map((c) => `${c[1]} (${c[2]})`);
+    const juez = CONFIRMACIONES_DEL_JUEZ.exec(texto)?.[0].toLowerCase();
     return (
-      `Las consideraciones tienen ${n === 1 ? "1 cita verificada" : `${n} citas verificadas`} y ${exige === "1" ? "se exige" : "se exigen"} al menos ${exige}.` +
+      `Las consideraciones tienen ${n === 1 ? "1 cita verificada" : `${n} citas verificadas`} y ${exige === "1" ? "se exige" : "se exigen"} al menos ${exige}${juez ? `: ${juez}` : ""}.` +
       (noCuentan.length > 0 ? ` Citas que no cuentan: ${noCuentan.join(", ")}.` : "")
     );
   }
@@ -107,9 +110,11 @@ export function explicarAlerta(nodo: string, mensaje: string, bloquea: boolean):
   return {
     nivel: "mal",
     titulo: explicarBloqueo(mensaje),
-    linea: etapa
-      ? `No impide decidir, pero debe corregirse antes de firmar. Use «Pedir correcciones» para rehacer ${etapa}: el sistema le envía este error al modelo.`
-      : null,
+    linea: !etapa
+      ? null
+      : CONFIRMACIONES_DEL_JUEZ.test(mensaje)
+        ? "No impide decidir, pero debe resolverse antes de firmar: confirme en las citas «para revisar» el pasaje que respalde su regla. No llama al modelo."
+        : `No impide decidir, pero debe corregirse antes de firmar. Use «Pedir correcciones» para rehacer ${etapa}: el sistema le envía este error al modelo.`,
     lineaCompleta: true,
     detalle: null,
   };
