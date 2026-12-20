@@ -883,7 +883,7 @@ def test_metadatos_del_modelo_se_muestran_al_juez_en_la_decision(cfg, tmp_path):
 
 
 def test_diferencia_entre_ingesta_y_modelo_se_alerta(cfg, tmp_path):
-    cliente = ClienteCaso(FakeClient(), accionante="MARTA EJEMPLÓ", accionadas=["Entidad Prestadora Uno"])
+    cliente = ClienteCaso(FakeClient(), accionante="MARTA EJEMPLAR", accionadas=["Entidad Prestadora Uno"])
     g, h, _ = arrancar(cfg, tmp_path, cliente=cliente)
     v = g.get_state(h).values
     alertas = [m for m in v["alertas"]["apertura"] if "la ingesta extrajo" in m]

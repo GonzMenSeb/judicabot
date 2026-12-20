@@ -153,7 +153,7 @@ def test_sin_accionadas_en_la_ingesta_se_usan_las_del_modelo_como_antes(cfg, tmp
 
 
 def test_las_demas_diferencias_de_metadatos_conservan_su_alerta_de_siempre(cfg, tmp_path):
-    cliente = ClienteCaso(FakeClient(), accionante="MARTA EJEMPLÓ", accionadas=LEIDAS_POR_EL_MODELO)
+    cliente = ClienteCaso(FakeClient(), accionante="MARTA EJEMPLAR", accionadas=LEIDAS_POR_EL_MODELO)
     valores = correr(cfg, tmp_path, ingesta_con(), cliente)
     [alerta] = alertas_de(valores, "accionante")
     assert alerta.endswith("se conserva el de la ingesta, verifique cuál es correcto.") and "'Marta Ejemplo'" in alerta
