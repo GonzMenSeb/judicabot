@@ -216,11 +216,96 @@ def test_un_bloque_con_marcador_respalda_al_reparo_aunque_la_cita_no_lo_enumere(
     assert lint.cobertura_citas_consideraciones(c, [cv("c1", "SU", 12, 2020)], REPAROS, 2026) == []
 
 
-def test_el_reparo_que_solo_tiene_citas_sin_verificar_lo_dice():
+def test_el_reparo_que_solo_tiene_citas_que_no_se_pudieron_consultar_lo_dice():
     c = cons(("Recepción", "Regla. En la [[CITA:c1]], la Corte lo explicó.", ["R1", "R2", "R3"]))
     sin_acceso = cv("c1", "SU", 12, 2020, estado="alerta", relatoria="inaccesible")
     (msg,) = lint.cobertura_citas_consideraciones(c, [sin_acceso], REPAROS, 2026)
-    assert "los reparos R1, R2 y R3 solo cuentan con citas que no se pudieron verificar contra la relatoría" in msg
+    assert "los reparos R1, R2 y R3 solo cuentan con citas que no se pudieron consultar en la relatoría" in msg
+    assert "barra de relevancia" not in msg and "espera su confirmación" not in msg
+
+
+def bajo_la_barra(id_: str, numero: int = 12, **extra) -> CitaVerificada:
+    """Una cita cuyo pasaje eligió el sistema y no llegó a la barra de relevancia (#287): la relatoría sí se consultó."""
+    return cv(id_, "SU", numero, 2020, estado="alerta", resolucion="sistema_a_revisar", pagina_ok=True, **extra)
+
+
+def test_el_reparo_cuyo_pasaje_no_llego_a_la_barra_no_dice_que_la_relatoria_no_se_pudo_consultar():
+    c = cons(("Recepción", "Regla. En la [[CITA:c1]], la Corte lo explicó.", ["R1", "R2", "R3"]))
+    (msg,) = [m for m in lint.cobertura_citas_consideraciones(c, [bajo_la_barra("c1")], REPAROS, 2026) if "solo cuentan" in m]
+    assert msg == (
+        "ALERTA: Jerarquía de citas: los reparos R1, R2 y R3 solo cuentan con citas cuyo pasaje no alcanzó la barra de relevancia (75%) "
+        "y espera su confirmación; lea el pasaje en el detalle de la cita y confírmelo si respalda la regla antes de firmar."
+    )
+    assert "no se pudieron" not in msg and "relatoría" not in msg
+
+
+def test_el_reparo_singular_concuerda_con_la_causa():
+    c = cons(("Recepción", "Regla. En la [[CITA:c1]], la Corte lo explicó.", ["R1"]))
+    (msg,) = [m for m in lint.cobertura_citas_consideraciones(c, [bajo_la_barra("c1")], [REPAROS[0]], 2026) if "solo cuenta" in m]
+    assert "el reparo R1 solo cuenta con citas cuyo pasaje no alcanzó la barra de relevancia" in msg
+
+
+@pytest.mark.parametrize("relatoria", ["inaccesible", "no_publicada"])
+def test_la_relatoria_que_no_respondio_o_no_publica_la_sentencia_es_una_cita_que_no_se_pudo_consultar(relatoria):
+    c = cons(("Recepción", "Regla. En la [[CITA:c1]], la Corte lo explicó.", ["R1"]))
+    (msg,) = lint.cobertura_citas_consideraciones(c, [cv("c1", "SU", 12, 2020, estado="alerta", relatoria=relatoria)], [REPAROS[0]], 2026)
+    assert msg == (
+        "ALERTA: Jerarquía de citas: el reparo R1 solo cuenta con citas que no se pudieron consultar en la relatoría; "
+        "ábralas en la relatoría y verifíquelas a mano antes de firmar."
+    )
+
+
+def test_la_verificacion_apagada_no_consulto_la_relatoria():
+    c = cons(("Recepción", "Regla. En la [[CITA:c1]], la Corte lo explicó.", ["R1"]))
+    (msg,) = lint.cobertura_citas_consideraciones(c, [cv("c1", "SU", 12, 2020, estado="alerta")], [REPAROS[0]], 2026)
+    assert "solo cuenta con citas que no se pudieron consultar en la relatoría" in msg
+
+
+@pytest.mark.parametrize("extra", [{"resolucion": "sin_mayoria"}, {"cobertura": 0.7}, {"seccion": "desconocida"}])
+def test_las_demas_citas_en_alerta_con_la_relatoria_consultada_conservan_el_texto_de_siempre(extra):
+    c = cons(("Recepción", "Regla. En la [[CITA:c1]], la Corte lo explicó.", ["R1"]))
+    cita = cv("c1", "SU", 12, 2020, estado="alerta", pagina_ok=True, **extra)
+    (msg,) = lint.cobertura_citas_consideraciones(c, [cita], [REPAROS[0]], 2026)
+    assert msg == (
+        "ALERTA: Jerarquía de citas: el reparo R1 solo cuenta con citas que no se pudieron verificar contra la relatoría; "
+        "verifíquelas a mano antes de firmar."
+    )
+
+
+def test_un_reparo_con_las_dos_causas_las_dice_las_dos_en_un_solo_aviso():
+    c = cons(("Recepción", "Regla. En la [[CITA:c1]] y la [[CITA:c2]], la Corte lo explicó.", ["R1"]))
+    citas = [cv("c1", "SU", 12, 2020, estado="alerta", relatoria="inaccesible"), bajo_la_barra("c2", numero=13)]
+    msgs = lint.cobertura_citas_consideraciones(c, citas, [REPAROS[0]], 2026)
+    assert msgs == [
+        "ALERTA: Jerarquía de citas: el reparo R1 solo cuenta con citas que no se pudieron consultar en la relatoría "
+        "(ábralas en la relatoría y verifíquelas a mano) y con citas cuyo pasaje no alcanzó la barra de relevancia (75%) y espera su "
+        "confirmación (lea el pasaje en el detalle de la cita y confírmelo si respalda la regla); resuélvalas antes de firmar."
+    ]
+
+
+def test_los_reparos_con_causas_distintas_se_agrupan_por_causa_sin_multiplicar_los_avisos():
+    c = cons(
+        ("Recepción", "Regla. En la [[CITA:c1]], la Corte lo explicó.", ["R1"]),
+        ("Motivación", "Regla. En la [[CITA:c2]], la Corte lo explicó.", ["R2", "R3"]),
+    )
+    citas = [cv("c1", "SU", 12, 2020, estado="alerta", relatoria="inaccesible", reparos=["R1"]), bajo_la_barra("c2", numero=13, reparos=["R2", "R3"])]
+    (msg,) = lint.cobertura_citas_consideraciones(c, citas, REPAROS, 2026)
+    assert msg == (
+        "ALERTA: Jerarquía de citas: el reparo R1 solo cuenta con citas que no se pudieron consultar en la relatoría; ábralas en la "
+        "relatoría y verifíquelas a mano antes de firmar. Los reparos R2 y R3 solo cuentan con citas cuyo pasaje no alcanzó la barra de "
+        "relevancia (75%) y espera su confirmación; lea el pasaje en el detalle de la cita y confírmelo si respalda la regla antes de firmar."
+    )
+
+
+def test_el_pasaje_confirmado_por_el_juez_cuenta_como_verificado_y_el_aviso_desaparece():
+    c = cons(("Recepción", "Regla. En la [[CITA:c1]], la Corte lo explicó.", ["R1", "R2", "R3"]))
+    confirmada = cv("c1", "SU", 12, 2020, estado="ok", resolucion="confirmada", pagina_ok=True)
+    assert lint.cobertura_citas_consideraciones(c, [confirmada], REPAROS, 2026) == []
+
+
+def test_una_cita_verificada_de_mas_basta_aunque_otra_no_haya_llegado_a_la_barra():
+    c = cons(("Recepción", "Regla. En la [[CITA:c1]] y la [[CITA:c2]], la Corte lo explicó.", ["R1"]))
+    assert lint.cobertura_citas_consideraciones(c, [cv("c1", "SU", 12, 2020), bajo_la_barra("c2", numero=13)], [REPAROS[0]], 2026) == []
 
 
 def test_las_citas_rechazadas_no_respaldan_ningun_reparo():

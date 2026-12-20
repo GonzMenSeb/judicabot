@@ -24,7 +24,7 @@ from test_integridad_citas import (  # noqa: F401  (fixtures)
     sin_red,
 )
 
-from tutela2 import api, confirmacion_citas, expediente, graph, ingest, llm, salidas, server, vista
+from tutela2 import api, citas, confirmacion_citas, expediente, graph, ingest, llm, salidas, server, vista
 from tutela2.config import Config
 from tutela2.models import CitaVerificada
 
@@ -103,6 +103,40 @@ def test_confirmar_el_pasaje_cuenta_para_el_minimo_quita_el_bloqueo_y_regenera_e
     estado = api.estado(caso)
     assert estado["estado"] == "esperando_decision" and estado["payload"]["previo_sha256"] != huella_antes
     assert graph.reglas_sin_cumplir({"consideraciones": alertas}) == {}
+
+
+def avisos_de_jerarquia(caso) -> list[str]:
+    return [m for m in alertas_del_caso(caso) if m.startswith("ALERTA: Jerarquía de citas: los reparos")]
+
+
+def test_el_aviso_de_jerarquia_dice_que_el_pasaje_espera_confirmacion_y_la_confirmacion_lo_quita(caso, monkeypatch):
+    esperando(caso, monkeypatch, guion=[(SU712, R_DEBIDO_PROCESO, "")])
+    c1 = citas_del_caso(caso)["c1"]
+    assert (c1.estado, c1.resolucion, c1.pagina_ok, c1.relatoria) == ("alerta", "sistema_a_revisar", True, None)
+    (aviso,) = avisos_de_jerarquia(caso)
+    assert aviso == (
+        "ALERTA: Jerarquía de citas: los reparos R1, R2 y R3 solo cuentan con citas cuyo pasaje no alcanzó la barra de relevancia (75%) "
+        "y espera su confirmación; lea el pasaje en el detalle de la cita y confírmelo si respalda la regla antes de firmar."
+    )
+
+    api.confirmar_cita(caso, "c1", sha(caso, "c1"), True)
+    assert avisos_de_jerarquia(caso) == []
+
+    api.confirmar_cita(caso, "c1", None, False)
+    assert avisos_de_jerarquia(caso) == [aviso]
+
+
+def test_el_aviso_de_jerarquia_dice_que_no_se_pudo_consultar_la_relatoria_cuando_el_servidor_no_la_obtuvo(caso, monkeypatch):
+    inaccesible = citas.Relatoria(None, "inaccesible", "HTTP 403")
+    monkeypatch.setattr(citas, "consultar_relatoria", lambda url, cfg: inaccesible)
+    esperando(caso, monkeypatch, guion=[(SU712, R_DEBIDO_PROCESO, "")])
+    c1 = citas_del_caso(caso)["c1"]
+    assert (c1.estado, c1.relatoria, c1.pagina_ok, c1.resolucion) == ("alerta", "inaccesible", False, None)
+    (aviso,) = avisos_de_jerarquia(caso)
+    assert aviso == (
+        "ALERTA: Jerarquía de citas: los reparos R1, R2 y R3 solo cuentan con citas que no se pudieron consultar en la relatoría; "
+        "ábralas en la relatoría y verifíquelas a mano antes de firmar."
+    )
 
 
 def test_la_confirmacion_queda_en_la_carpeta_del_caso_con_la_sentencia_la_regla_y_el_pasaje(caso, monkeypatch):

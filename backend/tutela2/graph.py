@@ -497,7 +497,7 @@ def _verificar_metadatos(ap: AperturaLLM, ing: Ingesta) -> list[str]:
         a, b = codigo.get(campo), modelo.get(campo)
         if campo == "accionante" and ing.metadatos.agente_oficioso and b and agencia.misma_persona(b, ing.metadatos.agente_oficioso):
             continue
-        if campo != "accionadas" and a and b and _clave_comparable(a) != _clave_comparable(b):
+        if campo != "accionadas" and a and b and not entidades.misma_lectura(a, b, numero=campo == "juzgado_a_quo"):
             mensajes.append(
                 f"{lint.ALERTA}En metadatos, campo {campo}, la ingesta extrajo {a!r} y el modelo leyó {b!r}; "
                 "se conserva el de la ingesta, verifique cuál es correcto."

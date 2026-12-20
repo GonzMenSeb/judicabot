@@ -1746,6 +1746,42 @@ def _lista_de_reparos(ids: list[str]) -> str:
     return f"el reparo {ids[0]}" if len(ids) == 1 else f"los reparos {_enumerar(ids)}"
 
 
+_SIN_VERIFICAR = {
+    "sin_acceso": ("que no se pudieron consultar en la relatoría", "ábralas en la relatoría y verifíquelas a mano"),
+    "barra": (
+        f"cuyo pasaje no alcanzó la barra de relevancia ({UMBRAL_CUENTA:.0%}) y espera su confirmación",
+        "lea el pasaje en el detalle de la cita y confírmelo si respalda la regla",
+    ),
+    "otra": ("que no se pudieron verificar contra la relatoría", "verifíquelas a mano"),
+}
+"""Por qué una cita en ``alerta`` no respalda un reparo, con lo que el juez puede hacer: no se obtuvo la página de la relatoría (se abre a mano),
+el sistema eligió el pasaje y no llegó a la barra de relevancia (#287: se confirma, #288) o la página sí se consultó y la cita no quedó
+comprobada por otra razón (el texto del modelo solo en parte, la mayoría sin delimitar)."""
+
+
+def _causa_sin_verificar(c: CitaVerificada) -> str:
+    if c.pasaje_del_sistema_a_revisar:
+        return "barra"
+    return "sin_acceso" if not c.pagina_ok else "otra"
+
+
+def _reparos_sin_verificar(sin_verificar: dict[str, tuple[str, ...]]) -> str:
+    """Una oración por cada grupo de reparos con las mismas causas, en un solo aviso."""
+    grupos: dict[tuple[str, ...], list[str]] = {}
+    for reparo, causas in sin_verificar.items():
+        grupos.setdefault(causas, []).append(reparo)
+    oraciones = []
+    for causas, reparos in grupos.items():
+        sujeto = f"{_lista_de_reparos(reparos)} {'solo cuenta' if len(reparos) == 1 else 'solo cuentan'}"
+        if len(causas) == 1:
+            que, hacer = _SIN_VERIFICAR[causas[0]]
+            oraciones.append(f"{sujeto} con citas {que}; {hacer} antes de firmar.")
+        else:
+            partes = [f"con citas {_SIN_VERIFICAR[c][0]} ({_SIN_VERIFICAR[c][1]})" for c in causas]
+            oraciones.append(f"{sujeto} {_enumerar(partes)}; resuélvalas antes de firmar.")
+    return " ".join(o[:1].upper() + o[1:] if k else o for k, o in enumerate(oraciones))
+
+
 def cobertura_citas_consideraciones(
     cons: ConsideracionesLLM, citas: list[CitaVerificada], reparos: Iterable[Reparo], anio_actual: int
 ) -> list[str]:
@@ -1753,17 +1789,17 @@ def cobertura_citas_consideraciones(
     actuales de unificación (SU) o de constitucionalidad (C) antes que las T. Lo que no se pueda cumplir queda dicho al juez."""
     utilizables = {c.id: c for c in citas if c.estado in ("ok", "alerta")}
     reparos = list(reparos)
-    respaldo: dict[str, dict[str, str]] = {r.id: {} for r in reparos}
+    respaldo: dict[str, dict[str, CitaVerificada]] = {r.id: {} for r in reparos}
     for c in utilizables.values():
         for r in c.reparo_ids:
             if r in respaldo:
-                respaldo[r][c.id] = c.estado
+                respaldo[r][c.id] = c
     for b in cons.bloques:
         for id_ in dict.fromkeys(_MARCADOR.findall(b.texto)):
             if id_ in utilizables:
                 for r in b.reparo_ids:
                     if r in respaldo:
-                        respaldo[r].setdefault(id_, utilizables[id_].estado)
+                        respaldo[r].setdefault(id_, utilizables[id_])
     msgs: list[str] = []
     sin_cita = [r for r, ids in respaldo.items() if not ids]
     if sin_cita:
@@ -1773,12 +1809,13 @@ def cobertura_citas_consideraciones(
             "Pida rehacer las consideraciones indicando la sentencia que corresponde o agregue la jurisprudencia a mano "
             "antes de firmar."
         )
-    sin_verificar = [r for r, ids in respaldo.items() if ids and all(e == "alerta" for e in ids.values())]
+    sin_verificar = {
+        r: tuple(causa for causa in _SIN_VERIFICAR if causa in {_causa_sin_verificar(x) for x in respaldo_r.values()})
+        for r, respaldo_r in respaldo.items()
+        if respaldo_r and all(x.estado == "alerta" for x in respaldo_r.values())
+    }
     if sin_verificar:
-        msgs.append(
-            f"{ALERTA}Jerarquía de citas: {_lista_de_reparos(sin_verificar)} {'solo cuenta' if len(sin_verificar) == 1 else 'solo cuentan'} "
-            "con citas que no se pudieron verificar contra la relatoría; verifíquelas a mano antes de firmar."
-        )
+        msgs.append(f"{ALERTA}Jerarquía de citas: {_reparos_sin_verificar(sin_verificar)}")
     sin_marcador = [f"{i} («{b.titulo}»)" for i, b in enumerate(cons.bloques, 1) if not _MARCADOR.search(b.texto)]
     if sin_marcador:
         msgs.append(
