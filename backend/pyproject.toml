@@ -40,4 +40,7 @@ packages = ["tutela2"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-m 'not aceptacion'"
-markers = ["aceptacion: pruebas sobre los casos reales de referencia/ (lentas, con OCR)"]
+markers = [
+    "aceptacion: pruebas sobre los casos reales de referencia/ (lentas, con OCR)",
+    "serie: pruebas que dependen de qué hilo gana una carrera; la CI las corre solas, después de las demás, que van en paralelo (pytest -n)",
+]
