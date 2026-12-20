@@ -11,6 +11,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
+from rendimiento import escalar
 
 from tutela2 import acceso, hosts, server
 
@@ -203,7 +204,7 @@ def servidor_aparte(tmp_path):
         )
         entorno_hijo = {k: v for k, v in os.environ.items() if k not in ("ALLOWED_HOSTS", "JUDICABOT_PASSWORD")}
         entorno_hijo.update({"CASOS_DIR": str(tmp_path / "casos"), **entorno})
-        return subprocess.run([sys.executable, "-c", codigo], cwd=BACKEND, env=entorno_hijo, capture_output=True, text=True, timeout=120)
+        return subprocess.run([sys.executable, "-c", codigo], cwd=BACKEND, env=entorno_hijo, capture_output=True, text=True, timeout=escalar(120))
 
     return lanzar
 

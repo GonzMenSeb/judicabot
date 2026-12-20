@@ -23,6 +23,7 @@ from pathlib import Path
 
 import pytest
 from pypdf import PdfReader
+from rendimiento import escalar
 
 from tutela2 import extension, ingest, registro_apoderados, vigencia
 from tutela2.extension import Entrega
@@ -1619,7 +1620,7 @@ def test_el_hilo_atiende_la_cola_y_despierta_al_conectarse_la_extension(rama, re
         assert _consulta(caso, CC_A) is None and rama.llamadas == []
         rama.estado = "conectada"
         avisos[0]()
-        limite = time.monotonic() + 10
+        limite = time.monotonic() + escalar(10)
         while _consulta(caso, CC_A) is None and time.monotonic() < limite:
             time.sleep(0.02)
         assert _consulta(caso, CC_A).estado == "vigente"

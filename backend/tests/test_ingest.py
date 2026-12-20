@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 from docx import Document
 from pypdf import PdfWriter
+from rendimiento import escalar
 
 from tutela2 import eventos, ingest
 from tutela2.config import Config
@@ -1754,7 +1755,7 @@ def test_ocr_paralelo_por_paginas_da_el_mismo_resultado_que_en_serie(tmp_path, o
 
 
 def test_dos_paginas_ocr_de_un_mismo_documento_corren_a_la_vez(tmp_path, ocr_falso):
-    barrera = threading.Barrier(2, timeout=5)
+    barrera = threading.Barrier(2, timeout=escalar(5))
     ocr_falso.espera = lambda imagen: barrera.wait()
     _escaneados(tmp_path, **{"004Escrito": 2})
     ing = ingerir(tmp_path, _cfg(tmp_path))
@@ -1764,7 +1765,7 @@ def test_dos_paginas_ocr_de_un_mismo_documento_corren_a_la_vez(tmp_path, ocr_fal
 
 
 def test_el_render_de_pdfium_se_serializa_y_el_reconocimiento_no(tmp_path, ocr_falso):
-    barrera = threading.Barrier(2, timeout=5)
+    barrera = threading.Barrier(2, timeout=escalar(5))
     ocr_falso.espera = lambda imagen: barrera.wait()
     _escaneados(tmp_path, **{"004Escrito": 4, "017Fallo": 2})
     ing = ingerir(tmp_path, _cfg(tmp_path))

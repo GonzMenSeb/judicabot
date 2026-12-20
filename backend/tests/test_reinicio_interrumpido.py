@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from rendimiento import escalar
 
 from tutela2 import api, server
 
@@ -109,7 +110,7 @@ def servidor(tmp_path, monkeypatch, base):
 
 def _matar_en(caso: Path, donde: str, cmd: str, *extra: str) -> None:
     entorno = {**os.environ, "TUTELA2_PROVEEDOR": "fake", "PYTHONPATH": str(BACKEND)}
-    hijo = subprocess.run([sys.executable, "-c", HIJO, str(caso), donde, cmd, *extra], cwd=BACKEND, env=entorno, capture_output=True, timeout=180)
+    hijo = subprocess.run([sys.executable, "-c", HIJO, str(caso), donde, cmd, *extra], cwd=BACKEND, env=entorno, capture_output=True, timeout=escalar(180))
     assert hijo.returncode == -9, hijo.stderr.decode()[-800:]
 
 
@@ -123,7 +124,7 @@ def _lanzar_hijo_en_el_checkpoint(caso: Path, cmd: str, canal: str, momento: str
 
 def _matar_en_el_checkpoint(caso: Path, cmd: str, canal: str, momento: str, *extra: str) -> None:
     hijo = _lanzar_hijo_en_el_checkpoint(caso, cmd, canal, momento, *extra)
-    _, error = hijo.communicate(timeout=180)
+    _, error = hijo.communicate(timeout=escalar(180))
     assert hijo.returncode == -9, error.decode()[-800:]
 
 
@@ -168,7 +169,7 @@ def test_un_servidor_muerto_en_mitad_de_la_lectura_deja_el_caso_para_volver_a_le
     assert estado["estado"] == "sin_iniciar" and estado["ok"] is True and not (caso / "hilo.sqlite").exists()
     assert cliente.post(f"/api/casos/{caso.name}/run", json={"cmd": "nuevo"}).status_code == 200
     job = next(iter(server.JOBS.values()))
-    for _ in range(600):
+    for _ in range(int(600 * escalar(1))):
         if job["estado"] != "corriendo":
             break
         time.sleep(0.2)
@@ -179,7 +180,7 @@ def test_un_servidor_muerto_en_mitad_de_la_lectura_deja_el_caso_para_volver_a_le
 def _esperar_trabajo(cliente: TestClient, caso: Path, cmd: str) -> dict:
     assert cliente.post(f"/api/casos/{caso.name}/run", json={"cmd": cmd}).status_code == 200
     job = next(j for j in server.JOBS.values() if j["caso"] == caso.name and j["cmd"] == cmd)
-    for _ in range(900):
+    for _ in range(int(900 * escalar(1))):
         if job["estado"] != "corriendo":
             break
         time.sleep(0.2)
@@ -243,7 +244,7 @@ def test_varios_casos_cortados_a_la_vez_en_distintos_puntos_se_ven_cada_uno_dond
         "tras-el-caso-concreto": _lanzar_hijo_en_el_checkpoint(casos / "tras-el-caso-concreto", "decidir", "caso", "despues", decision),
     }
     for nombre, hijo in hijos.items():
-        _, error = hijo.communicate(timeout=240)
+        _, error = hijo.communicate(timeout=escalar(240))
         assert hijo.returncode == -9, (nombre, error.decode()[-600:])
     lista = {c["id"]: c for c in cliente.get("/api/casos").json()}
     for nombre in hijos:
@@ -253,7 +254,7 @@ def test_varios_casos_cortados_a_la_vez_en_distintos_puntos_se_ven_cada_uno_dond
         assert not any(p.name.endswith(".docx") for p in (carpeta / "salidas").rglob("*FalloSegunda*")), nombre
     for nombre in hijos:
         assert cliente.post(f"/api/casos/{nombre}/run", json={"cmd": "continuar"}).status_code == 200
-    for _ in range(900):
+    for _ in range(int(900 * escalar(1))):
         if all(j["estado"] != "corriendo" for j in server.JOBS.values()):
             break
         time.sleep(0.2)

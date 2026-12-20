@@ -32,6 +32,7 @@ from test_ingest import (
     por_nombre,
 )
 from test_jev_ingesta import SOMBRA, choice
+from rendimiento import escalar
 
 from tutela2 import api, ingest, render, server
 from tutela2.config import Config, JevConfig, LLMConfig
@@ -392,7 +393,7 @@ def tesseract_colgado(tmp_path, monkeypatch):
 
 
 def _esperar(cliente: TestClient, job_id: str, limite_s: float) -> dict:
-    limite = time.monotonic() + limite_s
+    limite = time.monotonic() + escalar(limite_s)
     while time.monotonic() < limite:
         job = cliente.get(f"/api/jobs/{job_id}").json()
         if job["estado"] != "corriendo":
