@@ -13,7 +13,7 @@ from docx.opc.constants import RELATIONSHIP_TYPE as RT
 from docx.oxml.ns import qn
 from pydantic import ValidationError
 
-from tutela2 import almacenamiento, citas, fechas, radicado, render, salidas, termino, vista
+from tutela2 import almacenamiento, citas, fechas, radicado, relleno, render, salidas, termino, vista
 from tutela2.config import Config
 from tutela2.documentos import auto as doc_auto
 from tutela2.documentos import correos, formato, oficio
@@ -220,12 +220,20 @@ def _sha(ruta: Path) -> str:
     return hashlib.sha256(ruta.read_bytes()).hexdigest()
 
 
-def _faltas_en(ruta: Path) -> list[str]:
+def _parrafos_de(ruta: Path):
     doc = Document(str(ruta))
     raices = [doc.element.body]
     raices += [r.target_part.element for r in doc.part.rels.values() if r.reltype in _PARTES_CON_TEXTO]
-    textos = ("".join(t.text or "" for t in p.iter(qn("w:t"))) for raiz in raices for p in raiz.iter(qn("w:p")))
-    return list(dict.fromkeys(m for texto in textos for m in _FALTA.findall(texto)))
+    return ("".join(t.text or "" for t in p.iter(qn("w:t"))) for raiz in raices for p in raiz.iter(qn("w:p")))
+
+
+def _faltas_en(ruta: Path) -> list[str]:
+    return list(dict.fromkeys(m for texto in _parrafos_de(ruta) for m in _FALTA.findall(texto)))
+
+
+def _rellenos_en(ruta: Path, corpus: relleno.Corpus) -> list[str]:
+    """Marcadores de relleno que quedaron a la vista en un .docx ya generado (las marcas ``⟦…⟧`` no cuentan)."""
+    return list(dict.fromkeys(m for texto in _parrafos_de(ruta) for m in relleno.marcadores_en_texto(texto, corpus)))
 
 
 DOCUMENTOS_DE_TRABAJO = frozenset({"informe_verificacion.docx", "previo.docx", "requerimiento.docx"})
@@ -321,21 +329,30 @@ def _pendientes_de_citas(estado: dict, carpeta: Path) -> list[str]:
     return lineas
 
 
-def _calcular_pendientes(raiz: Path, generados: list[str], fijos: list[str]) -> list[str]:
-    faltas = [
-        f"{Path(rel).name}: {marca}"
-        for rel in generados
-        if rel.endswith(".docx")
-        for marca in _faltas_en(raiz / rel)
-    ]
-    return list(dict.fromkeys([*fijos, *faltas]))
+def _calcular_pendientes(raiz: Path, generados: list[str], fijos: list[str], corpus: relleno.Corpus | None = None) -> list[str]:
+    """Los pendientes fijos, los ``⟦FALTA⟧`` de cada .docx generado y, como última red, los marcadores de relleno que alguno
+    conserve a la vista (por ejemplo, en un texto que escribió el despacho: el del modelo ya llega sin ellos)."""
+    faltas = []
+    rellenos = []
+    for rel in generados:
+        if not rel.endswith(".docx"):
+            continue
+        faltas += [f"{Path(rel).name}: {marca}" for marca in _faltas_en(raiz / rel)]
+        if corpus is not None and not rel.startswith("trabajo/"):
+            rellenos += [
+                f"{Path(rel).name}: posible texto de relleno sin quitar «{marcador}». Revíselo antes de firmar o enviar."
+                for marcador in _rellenos_en(raiz / rel, corpus)
+            ]
+    return list(dict.fromkeys([*fijos, *faltas, *rellenos]))
 
 
 def generar_final(caso_dir: Path, estado: dict, cfg: Config) -> dict[str, str]:
     caso_dir = Path(caso_dir)
     raiz = salidas.raiz(caso_dir)
     ing = Ingesta.model_validate(estado["ingesta"])
-    md = Metadatos.model_validate(estado["metadatos"])
+    corpus = relleno.Corpus.de_ingesta(ing)
+    hallados = relleno.hallar_en_estado(estado, corpus)
+    md = relleno.proteger(Metadatos.model_validate(estado["metadatos"]), corpus)
     ing = ing.model_copy(update={"metadatos": md})
     decision = None
     for item in reversed(estado.get("decisiones") or []):
@@ -383,7 +400,8 @@ def generar_final(caso_dir: Path, estado: dict, cfg: Config) -> dict[str, str]:
     render.render_declaracion_ia(estado, cfg, trabajo / "declaracion_ia.docx", hoy=hoy)
     fijos = _pendientes_fijos(decision, ing, origen is not None, fecha_fallo, hoy)
     fijos += _pendientes_de_citas(estado, carpeta)
-    pendientes = _calcular_pendientes(raiz, [*generados, "trabajo/declaracion_ia.docx"], fijos)
+    fijos += relleno.pendientes_de_documentos(hallados)
+    pendientes = _calcular_pendientes(raiz, [*generados, "trabajo/declaracion_ia.docx"], fijos, corpus)
     render.render_informe(estado, cfg, trabajo / "informe_verificacion.docx", pendientes=pendientes)
     generados += ["trabajo/informe_verificacion.docx", "trabajo/declaracion_ia.docx"]
 

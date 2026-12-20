@@ -19,7 +19,7 @@ from docx.oxml.ns import qn
 from docx.shared import Cm, Pt
 from pydantic import BaseModel, ValidationError
 
-from tutela2 import fallos, formato_b, formulas, normas, prompts, termino, vista
+from tutela2 import fallos, formato_b, formulas, normas, prompts, relleno, termino, vista
 from tutela2.apoderados import es_particula, plegar, tokens_nombre
 from tutela2.config import Config
 from tutela2.cuentas import cuenta
@@ -866,12 +866,13 @@ def _leer(estado: dict) -> _Caso:
             raw = item if isinstance(item, dict) else item.model_dump()
             break
 
+    corpus = relleno.Corpus.de_ingesta(ingesta)
     return _Caso(
-        md=md,
-        apertura=apertura,
-        consideraciones=_opcional(ConsideracionesLLM, estado.get("consideraciones")),
+        md=relleno.proteger(md, corpus),
+        apertura=relleno.proteger(apertura, corpus),
+        consideraciones=relleno.proteger(_opcional(ConsideracionesLLM, estado.get("consideraciones")), corpus),
         citas=[_como(CitaVerificada, c) for c in estado.get("citas") or []],
-        caso=_opcional(CasoConcretoLLM, estado.get("caso")),
+        caso=relleno.proteger(_opcional(CasoConcretoLLM, estado.get("caso")), corpus),
         decision=decision,
         decision_raw=raw,
         alertas={k: list(v) for k, v in (estado.get("alertas") or {}).items()},

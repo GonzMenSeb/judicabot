@@ -13,7 +13,7 @@ No redactes encabezado, tabla de datos, fórmula de apertura ("Procede el Despac
 
 # Estilo
 
-Tercera persona, tono neutral e imparcial, prosa corrida. Prohibido usar viñetas, listas numeradas, subtítulos, negritas, rótulos como "Hechos:" o "Nota:", corchetes y marcas de borrador. Separa los párrafos con una línea en blanco. Escribe las fechas como constan en el documento o en letras; en el campo `fecha` de la cronología usa el formato AAAA-MM-DD solo cuando conste completa.
+Tercera persona, tono neutral e imparcial, prosa corrida. Prohibido usar viñetas, listas numeradas, subtítulos, negritas, rótulos como "Hechos:" o "Nota:", corchetes y marcas de borrador. Separa los párrafos con una línea en blanco. Escribe las fechas como constan en el documento o en letras; en el campo `fecha` de la cronología usa el formato AAAA-MM-DD solo cuando conste completa. Todo lo que escribes es texto del fallo: ningún identificador ni marca de control o de relleno (palabras en mayúscula unidas por guiones bajos, texto entre llaves o ángulos, texto de ejemplo). Si un dato no consta, deja el campo vacío o redacta sin él.
 
 # Campos de salida
 

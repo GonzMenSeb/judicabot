@@ -14,7 +14,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 from pydantic import BaseModel, ValidationError
 
-from tutela2 import apoderados, citas, contexto_documentos, correcciones, defensas, entidades, eventos, expediente, fallos, formulas, ingest, lint, prompts, termino
+from tutela2 import apoderados, citas, contexto_documentos, correcciones, defensas, entidades, eventos, expediente, fallos, formulas, ingest, lint, prompts, relleno, termino
 from tutela2.config import Config
 from tutela2.cuentas import cuenta
 from tutela2.jev import JevClient, cliente_jev
@@ -270,10 +270,19 @@ def _firma_de_bloqueantes(bloqueantes: list[str]) -> list[str]:
 NODOS_SIN_REPETIR_ERRORES_IGUALES = ("consideraciones",)
 
 
+def _es_de_un_solo_reintento(mensaje: str) -> bool:
+    """Los bloqueos que se piden una vez más y no se repiten con la misma lista en ningún nodo: el texto de relleno y los
+    párrafos sin ``reparo_ids``. El modelo ya recibió el marcador exacto o el pedido de etiquetar; si el intento siguiente deja
+    lo mismo, otra llamada solo cobra otra vez."""
+    return relleno.es_bloqueo(mensaje) or (mensaje.startswith(lint.BLOQUEA) and lint.FRAGMENTO_SIN_ETIQUETAS in mensaje)
+
+
 def _repite_el_intento_anterior(state: Estado, nodo: str, bloqueantes: list[str]) -> bool:
     """El intento que se acaba de validar dejó exactamente los mismos errores bloqueantes que el anterior del mismo ciclo:
     el modelo ya recibió esa lista y no cambió nada que la validación vea, así que repetir la llamada solo cobra otra vez."""
-    if nodo not in NODOS_SIN_REPETIR_ERRORES_IGUALES or state.get("intentos", {}).get(nodo, 0) < 2:
+    if state.get("intentos", {}).get(nodo, 0) < 2:
+        return False
+    if nodo not in NODOS_SIN_REPETIR_ERRORES_IGUALES and not all(_es_de_un_solo_reintento(m) for m in bloqueantes):
         return False
     previos = _bloqueantes((state.get("alertas") or {}).get(nodo) or [])
     return bool(previos) and _firma_de_bloqueantes(previos) == _firma_de_bloqueantes(bloqueantes)
@@ -285,12 +294,12 @@ def _hay_reintento(state: Estado, cfg: Config, nodo: str) -> bool:
     return bool(state.get("errores")) and state.get("intentos", {}).get(nodo, 0) < cfg.max_intentos and nodo not in (state.get("sin_reintento") or {})
 
 
-def _cierre_validacion(state: Estado, cfg: Config, nodo: str, mensajes: list[str]) -> dict:
+def _cierre_validacion(state: Estado, cfg: Config, nodo: str, mensajes: list[str], *, repetido_antes: bool = False) -> dict:
     mensajes = _unicos(mensajes)
     bloqueantes = _bloqueantes(mensajes)
     intento = state.get("intentos", {}).get(nodo, 0)
     agotados = bool(bloqueantes) and intento >= cfg.max_intentos
-    repetido = bool(bloqueantes) and not agotados and _repite_el_intento_anterior(state, nodo, bloqueantes)
+    repetido = bool(bloqueantes) and not agotados and (repetido_antes or _repite_el_intento_anterior(state, nodo, bloqueantes))
     if bloqueantes:
         log.warning(
             "%s: %s%s",
@@ -334,6 +343,40 @@ def _cierre_validacion(state: Estado, cfg: Config, nodo: str, mensajes: list[str
         "alertas": {**(state.get("alertas") or {}), nodo: mensajes},
         "sin_reintento": sin_reintento,
     }
+
+
+def _es_ultima_pasada(state: Estado, cfg: Config, nodo: str, mensajes: list[str]) -> bool:
+    """Tras esta validación no habrá otra llamada al modelo: se agotaron los intentos o el intento repite los errores del anterior."""
+    bloqueantes = _bloqueantes(_unicos(mensajes))
+    if not bloqueantes:
+        return True
+    return state.get("intentos", {}).get(nodo, 0) >= cfg.max_intentos or _repite_el_intento_anterior(state, nodo, bloqueantes)
+
+
+def _cierre_con_guardias(
+    state: Estado, cfg: Config, nodo: str, mensajes: list[str], guardias: list[tuple[list[str], list[str]]]
+) -> tuple[dict, bool]:
+    """Cierra la validación con las guardias del texto del modelo: cada una es ``(bloqueos, avisos)``.
+
+    Mientras otra llamada pueda arreglarlo, los bloqueos se suman a los errores y el nodo se repite con ellos. En la última
+    pasada ya no hay quién los arregle: los bloqueos se cambian por sus avisos al juez y se devuelve ``True`` para que el nodo
+    deje en el estado el texto corregido (sin el marcador, por ejemplo)."""
+    bloqueos = [m for b, _ in guardias for m in b]
+    if not bloqueos:
+        return _cierre_validacion(state, cfg, nodo, mensajes), False
+    if not _es_ultima_pasada(state, cfg, nodo, [*mensajes, *bloqueos]):
+        return _cierre_validacion(state, cfg, nodo, [*mensajes, *bloqueos]), False
+    avisos = [m for _, a in guardias for m in a]
+    intento = state.get("intentos", {}).get(nodo, 0)
+    repetido = intento < cfg.max_intentos and _repite_el_intento_anterior(state, nodo, _bloqueantes(_unicos([*mensajes, *bloqueos])))
+    log.warning("%s: ya no hay otra llamada; se corrige el texto del modelo y se avisa al juez (%s)", nodo, cuenta(len(avisos), "aviso"))
+    eventos.emitir(
+        _ETAPA_VALIDACION.get(nodo, nodo),
+        "verifica",
+        f"Texto del modelo corregido en {_ETAPA_EN_FRASE.get(nodo, nodo)}: {cuenta(len(avisos), 'aviso')} para el juez.",
+        {"nodo": nodo, "n_avisos": len(avisos)},
+    )
+    return _cierre_validacion(state, cfg, nodo, [*mensajes, *avisos], repetido_antes=repetido), True
 
 
 def _exigir_dataset(cfg: Config) -> None:
@@ -454,8 +497,24 @@ def nodo_validar_apertura(state: Estado, cfg: Config, jev: JevClient | None = No
     parrafos_impugnacion = [p for p in ap.impugnacion.split("\n\n") if p.strip()]
     if len(parrafos_impugnacion) < len(ids):
         mensajes.append("ALERTA: La sección de impugnación tiene menos párrafos que reparos; puede faltar alguno.")
+    corpus = relleno.Corpus.de_ingesta(ing)
+    md = Metadatos.model_validate(state.get("metadatos") or ing.metadatos.model_dump(mode="json"))
+    hallados = [
+        *relleno.hallar(ap, corpus, "apertura", relleno.OMITIDOS | {"metadatos"}),
+        *relleno.hallar(md, corpus, "metadatos"),
+    ]
+    cierre, corregir = _cierre_con_guardias(
+        state, cfg, "apertura", mensajes, [(relleno.bloqueos(hallados), relleno.avisos_de_lo_quitado(hallados))]
+    )
+    corregido = {}
+    if corregir and hallados:
+        corregido = {
+            "apertura": relleno.quitar(ap, corpus).model_dump(mode="json"),
+            "metadatos": relleno.quitar(md, corpus).model_dump(mode="json"),
+        }
     return {
-        **_cierre_validacion(state, cfg, "apertura", mensajes),
+        **cierre,
+        **corregido,
         "bitacora": llamadas_jev,
         "jev_metadatos": metadatos_jev,
         "jev_fallo_apertura": fallo_jev,
@@ -674,15 +733,26 @@ def nodo_verificar_consideraciones(state: Estado, cfg: Config) -> dict:
         mensajes += lint.jurisprudencia_sin_cita(texto, f"consideraciones, {campo}")
     mensajes += lint.extension("\n\n".join(textos.values()), cfg.rango_palabras["consideraciones"], "consideraciones")
     mensajes += lint.duplicados_consideraciones(cons, cfg.jaccard_duplicados)
-    mensajes += lint.cobertura_reparos([b.reparo_ids for b in cons.bloques], ap.reparos)
+    mensajes += lint.cobertura_reparos(
+        [b.reparo_ids for b in cons.bloques],
+        ap.reparos,
+        textos=[f"{b.titulo}\n{b.texto}" for b in cons.bloques],
+        donde="consideraciones",
+        unidad=("bloque", "bloques"),
+    )
     if len(cons.bloques) > cfg.max_bloques_tematicos:
         mensajes.append(
             f"ALERTA: Hay {len(cons.bloques)} bloques temáticos y el máximo configurado es {cfg.max_bloques_tematicos}."
         )
 
-    cierre = _cierre_validacion(state, cfg, "consideraciones", mensajes)
+    corpus = relleno.Corpus.de_ingesta(state["ingesta"])
+    hallados = relleno.hallar(cons, corpus, "consideraciones")
+    cierre, corregir = _cierre_con_guardias(
+        state, cfg, "consideraciones", mensajes, [(relleno.bloqueos(hallados), relleno.avisos_de_lo_quitado(hallados))]
+    )
+    corregido = {"consideraciones": relleno.quitar(cons, corpus).model_dump(mode="json")} if corregir and hallados else {}
     _registrar_cierre_de_consideraciones(state, cfg, verificadas, cierre)
-    return {"citas": [cv.model_dump(mode="json") for cv in verificadas], **cierre}
+    return {"citas": [cv.model_dump(mode="json") for cv in verificadas], **cierre, **corregido}
 
 
 def _payload_decision(state: Estado) -> dict:
@@ -867,7 +937,8 @@ def nodo_validar_caso(state: Estado, cfg: Config) -> dict:
     cons = ConsideracionesLLM.model_validate(state["consideraciones"])
     decision = Decision.model_validate(_ultima_decision(state))
     md = Metadatos.model_validate(state["metadatos"])
-    ing = _ingesta_con_decision(Ingesta.model_validate(state["ingesta"]), decision, _ordenes_renderizadas(decision, md))
+    ing_expediente = Ingesta.model_validate(state["ingesta"])
+    ing = _ingesta_con_decision(ing_expediente, decision, _ordenes_renderizadas(decision, md))
     verificadas = [CitaVerificada.model_validate(c) for c in state.get("citas") or []]
 
     textos = {"problema jurídico": caso.problema_juridico, "conclusión": caso.conclusion}
@@ -882,13 +953,28 @@ def nodo_validar_caso(state: Estado, cfg: Config) -> dict:
     mensajes += lint.pasajes_entre_comillas(caso, ing, verificadas)
     mensajes += lint.coherencia_decision(caso, decision)
     mensajes += lint.plazos_en_caso(caso, decision)
-    mensajes += lint.cobertura_reparos([p.reparo_ids for p in caso.parrafos], ap.reparos, decision)
+
+    def cobertura(exigir: bool) -> list[str]:
+        return lint.cobertura_reparos(
+            [p.reparo_ids for p in caso.parrafos], ap.reparos, decision, textos=[p.texto for p in caso.parrafos], exigir_etiquetas=exigir
+        )
+
+    exigidas, aceptadas = cobertura(True), cobertura(False)
+    if exigidas == aceptadas:
+        mensajes += aceptadas
     mensajes += lint.cita_por_argumento(caso, verificadas, decision)
     mensajes += lint.repeticiones_en_caso(caso, cons, verificadas)
     mensajes += lint.consideraciones_vs_decision(cons, decision)
     mensajes += lint.extension("\n\n".join(textos.values()), cfg.rango_palabras["caso_concreto"], "caso concreto")
     mensajes += lint.duplicados_caso(caso, cfg.jaccard_duplicados)
-    return _cierre_validacion(state, cfg, "caso_concreto", mensajes)
+    corpus = relleno.Corpus.de_ingesta(ing_expediente)
+    hallados = relleno.hallar(caso, corpus, "caso concreto")
+    guardias = [(relleno.bloqueos(hallados), relleno.avisos_de_lo_quitado(hallados))]
+    if exigidas != aceptadas:
+        guardias.append((exigidas, aceptadas))
+    cierre, corregir = _cierre_con_guardias(state, cfg, "caso_concreto", mensajes, guardias)
+    corregido = {"caso": relleno.quitar(caso, corpus).model_dump(mode="json")} if corregir and hallados else {}
+    return {**cierre, **corregido}
 
 
 def nodo_ensamblar(state: Estado, cfg: Config) -> dict:
