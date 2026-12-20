@@ -411,7 +411,10 @@ Extensión de Chrome y Edge (Manifest V3, 120 o más) que hace para el servidor,
 cd backend
 uv run pytest                  # suite normal (excluye las de aceptación)
 uv run pytest -m aceptacion    # sobre los casos reales
+uv run pytest -n 4 --dist loadfile   # la suite normal en paralelo, como la corre Jenkins
 ```
+
+Jenkins corre la suite en paralelo con `bash infra/jenkins/backend-tests.sh` (`pytest -n 4 --dist loadfile`: cada archivo de pruebas va entero a un trabajador, que ejecuta sus pruebas en el mismo orden que en serie). Los trabajadores salen del parámetro `PYTEST_WORKERS` del trabajo (`auto` = el menor entre las CPU y 4; `0` = una sola corrida en serie, la salida de emergencia si una prueba se porta mal en paralelo). Para que eso sea fiable, una prueba no puede depender de otra ni de un puerto, carpeta o archivo compartido: usa `tmp_path`, puertos efímeros y `monkeypatch`; lo que una prueba deje en `os.environ` sin `monkeypatch` lo deshace `entorno_restaurado` en `tests/conftest.py`.
 
 Para 53001 y 12001 la prueba de punta a punta también genera la comparación visual (primera página, primera página con cita y última, generado a la izquierda y referencia a la derecha) y la deja en `referencia/comparacion_visual/<caso>/` para revisión humana; requiere `soffice`, `pdftoppm` y `pdftotext`. Para un par cualquiera: `uv run python scripts/comparar_visual.py <fallo.docx> <referencia.pdf> <carpeta_salida>`.
 
