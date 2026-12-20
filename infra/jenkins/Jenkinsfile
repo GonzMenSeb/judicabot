@@ -69,53 +69,57 @@ pipeline {
             }
         }
 
-        stage('Frontend') {
+        stage('Checks') {
             when { expression { env.RUN_TESTS == 'true' } }
-            agent {
-                docker {
-                    image 'node:24-slim'
-                    reuseNode true
-                    args '-e HOME=${WORKSPACE}/.home'
+            failFast true
+            parallel {
+                stage('Frontend') {
+                    agent {
+                        docker {
+                            image 'node:24-slim'
+                            reuseNode true
+                            args '-e HOME=${WORKSPACE}/.home'
+                        }
+                    }
+                    steps {
+                        sh '''
+                            mkdir -p "$HOME/.local/bin"
+                            export PATH="$HOME/.local/bin:$PATH"
+                            corepack enable --install-directory "$HOME/.local/bin"
+                            cd frontend
+                            pnpm install --frozen-lockfile
+                            pnpm check:tipos
+                            pnpm typecheck
+                            pnpm test --maxWorkers=2
+                            pnpm build --outDir ../.ci/dist
+                            DIST_DIR=../.ci/dist pnpm size
+                            node --test ../extension/pruebas/*.test.js
+                        '''
+                    }
                 }
-            }
-            steps {
-                sh '''
-                    mkdir -p "$HOME/.local/bin"
-                    export PATH="$HOME/.local/bin:$PATH"
-                    corepack enable --install-directory "$HOME/.local/bin"
-                    cd frontend
-                    pnpm install --frozen-lockfile
-                    pnpm check:tipos
-                    pnpm typecheck
-                    pnpm test
-                    pnpm build
-                    pnpm size
-                    node --test ../extension/pruebas/*.test.js
-                '''
-            }
-        }
 
-        stage('Test') {
-            when { expression { env.RUN_TESTS == 'true' } }
-            agent {
-                dockerfile {
-                    dir 'infra/jenkins'
-                    filename 'Dockerfile.test'
-                    reuseNode true
-                    args '-e HOME=${WORKSPACE}/.home'
-                }
-            }
-            steps {
-                withEnv(["PYTEST_WORKERS=${params.PYTEST_WORKERS ?: 'auto'}"]) {
-                    sh '''
-                        mkdir -p "$HOME"
-                        export PATH="$HOME/.local/bin:$PATH"
-                        for tool in soffice pdftotext tesseract; do
-                            command -v "$tool" >/dev/null || { echo "$tool is missing from the Test image: its tests would be skipped"; exit 1; }
-                        done
-                        pip install --quiet --user uv==0.9.25
-                        bash infra/jenkins/backend-tests.sh
-                    '''
+                stage('Test') {
+                    agent {
+                        dockerfile {
+                            dir 'infra/jenkins'
+                            filename 'Dockerfile.test'
+                            reuseNode true
+                            args '-e HOME=${WORKSPACE}/.home'
+                        }
+                    }
+                    steps {
+                        withEnv(["PYTEST_WORKERS=${params.PYTEST_WORKERS ?: 'auto'}"]) {
+                            sh '''
+                                mkdir -p "$HOME"
+                                export PATH="$HOME/.local/bin:$PATH"
+                                for tool in soffice pdftotext tesseract; do
+                                    command -v "$tool" >/dev/null || { echo "$tool is missing from the Test image: its tests would be skipped"; exit 1; }
+                                done
+                                pip install --quiet --user uv==0.9.25
+                                bash infra/jenkins/backend-tests.sh
+                            '''
+                        }
+                    }
                 }
             }
         }

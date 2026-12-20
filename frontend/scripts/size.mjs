@@ -16,7 +16,8 @@ const PRESUPUESTO = {
   fuentes: 60 * KB,
 };
 
-const dist = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "backend", "tutela2", "static", "dist");
+const aqui = dirname(fileURLToPath(import.meta.url));
+const dist = process.env.DIST_DIR ? resolve(process.env.DIST_DIR) : resolve(aqui, "..", "..", "backend", "tutela2", "static", "dist");
 
 function archivos(dir) {
   return readdirSync(dir).flatMap((nombre) => {
