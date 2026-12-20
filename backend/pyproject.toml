@@ -36,11 +36,3 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["tutela2"]
-
-[tool.pytest.ini_options]
-testpaths = ["tests"]
-addopts = "-m 'not aceptacion'"
-markers = [
-    "aceptacion: pruebas sobre los casos reales de referencia/ (lentas, con OCR)",
-    "serie: pruebas que dependen de qué hilo gana una carrera (los puts del checkpoint de LangGraph); la CI las corre solas, antes de las demás, que van en paralelo (pytest -n)",
-]

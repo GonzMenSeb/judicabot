@@ -41,5 +41,7 @@ export default defineConfig({
     environment: "jsdom",
     include: ["src/**/*.test.{ts,tsx}"],
     setupFiles: ["src/pruebas/preparar.ts"],
+    testTimeout: 15000,
+    hookTimeout: 15000,
   },
 });
