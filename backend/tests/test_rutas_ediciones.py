@@ -79,17 +79,17 @@ def test_get_lista_las_piezas_en_el_orden_del_documento(http, caso):
 
 
 def test_put_y_delete_editan_y_restauran(http, caso):
-    r = poner(http, caso, CONTESTACION, lambda t: t.replace("La entidad dio respuesta", "La entidad contestó"))
+    r = poner(http, caso, CONTESTACION, lambda t: t.replace("dio respuesta", "contestó"))
     assert r.status_code == 200
     assert r.json()["piezas"][CONTESTACION]["editados"] == [0]
-    assert "La entidad contestó" in r.json()["piezas"][CONTESTACION]["parrafos"][0]
-    assert "La entidad contestó" in vista_previo(caso, CONTESTACION)
+    assert " contestó a la acción" in r.json()["piezas"][CONTESTACION]["parrafos"][0]
+    assert " contestó a la acción" in vista_previo(caso, CONTESTACION)
     assert http.get(url(caso)).json()["piezas"][CONTESTACION]["editados"] == [0]
 
     r = http.delete(url(caso, CONTESTACION))
     assert r.status_code == 200
     assert r.json()["piezas"][CONTESTACION]["editados"] == []
-    assert "La entidad contestó" not in vista_previo(caso)
+    assert " contestó a la acción" not in vista_previo(caso)
     assert not ed.leer(caso)["piezas"]
 
 

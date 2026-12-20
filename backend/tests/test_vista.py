@@ -192,6 +192,18 @@ def test_borrador_lista_y_tabla_de_citas(tmp_path):
     assert [e["id"] for e in v["indice"]][-2:] == ["informe-de-citas", "alertas-por-nodo"]
 
 
+@pytest.mark.parametrize("tipo", ["borrador", "fallo"])
+def test_la_ficha_de_la_cita_lleva_el_radicado_del_dataset_salvo_si_esta_rechazada(tmp_path, tipo):
+    e = estado_para()
+    for c in e["citas"]:
+        c["radicado_dataset"] = {"c1": "T-7493956", "c2": "D-403", "c3": "T-5555555"}[c["id"]]
+    _, v = generar(tmp_path, tipo, "B", e)
+    fuentes = {c["id"]: c["fuente"] for c in v["citas"]}
+    assert fuentes["c1"] == "Sentencia T-200 de 2022 (radicado T-7493956), con ponencia del Magistrado José Fernando Reyes Cuartas"
+    assert fuentes["c2"] == "Sentencia SU-082 de 1995 (radicado D-403), con ponencia del Magistrado Jorge Arango Mejía"
+    assert fuentes["c3"] == "T-999 de 2020"
+
+
 @pytest.mark.parametrize("gen", ["A", "B"])
 def test_citas_con_estado_y_segmentos(tmp_path, gen):
     e = estado_para()
