@@ -133,7 +133,11 @@ def _derechos(metadatos: dict[str, Any]) -> list[str]:
 
 
 def _n_citas_a_revisar(citas: Any) -> int:
-    return sum(1 for c in citas if isinstance(c, dict) and c.get("estado") in _ESTADOS_CITA_A_REVISAR) if isinstance(citas, list) else 0
+    return (
+        sum(1 for c in citas if isinstance(c, dict) and (c.get("estado") in _ESTADOS_CITA_A_REVISAR or c.get("resolucion") == "sistema"))
+        if isinstance(citas, list)
+        else 0
+    )
 
 
 def _jev_discrepa(jev: dict[str, Any]) -> bool:

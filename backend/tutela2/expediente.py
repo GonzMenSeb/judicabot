@@ -311,7 +311,15 @@ def _pendientes_de_citas(estado: dict, carpeta: Path) -> list[str]:
     lineas = []
     for crudo in estado.get("citas") or []:
         cv = CitaVerificada.model_validate(crudo)
-        if cv.estado != "alerta" or cv.relatoria or (usadas is not None and cv.id not in usadas):
+        if usadas is not None and cv.id not in usadas:
+            continue
+        if cv.pasaje_del_sistema:
+            lineas.append(
+                f"Cita con pasaje elegido por el sistema: {citas.formatear_referencia(cv)} ({cv.id}). El modelo no entregó el texto y el "
+                f"código tomó el pasaje literal más cercano a la regla «{cv.regla}»: confirme en la relatoría ({cv.url}) que la respalda antes de firmar."
+            )
+            continue
+        if cv.estado != "alerta" or cv.relatoria:
             continue
         motivo = _motivo_de_alerta(cv)
         enlace = f" Compárela con la relatoría ({cv.url}) antes de firmar." if cv.url else " Compárela con la relatoría antes de firmar."
