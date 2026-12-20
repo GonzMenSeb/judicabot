@@ -288,6 +288,23 @@ def test_cache_corrupto_o_de_otra_version_se_reconstruye(caso, contenido):
     assert _dato(caso, "estado") == "revision"
 
 
+def test_un_cache_con_el_nombre_de_las_partes_sucio_se_lee_limpio_sin_reescribirse(caso):
+    api.nuevo(caso)
+    documento = _cache(caso)
+    sucios = {
+        "accionante": "SIN DOCUMENTO- MIGRA SD0000990108625 MARTA EJEMPLO",
+        "accionadas": ["SIN DOCUMENTO- MIGRA SD0000990108625 ENTIDAD PRESTADORA UNO", "Migraciones Colombia"],
+    }
+    (caso / ".resumen.json").write_text(json.dumps({**documento, "datos": {**documento["datos"], **sucios}}), encoding="utf-8")
+    antes = (caso / ".resumen.json").read_bytes()
+
+    resumen = resumen_caso.leer(caso)
+
+    assert resumen["accionante"] == "MARTA EJEMPLO"
+    assert resumen["accionadas"] == ["ENTIDAD PRESTADORA UNO", "Migraciones Colombia"]
+    assert (caso / ".resumen.json").read_bytes() == antes
+
+
 def test_un_cache_de_la_version_anterior_se_reconstruye_con_proceso_y_segunda(caso, llamadas_estado):
     api.nuevo(caso)
     documento = _cache(caso)

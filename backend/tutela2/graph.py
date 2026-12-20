@@ -14,7 +14,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 from pydantic import BaseModel, ValidationError
 
-from tutela2 import agencia, apoderados, citas, contexto_documentos, correcciones, defensas, entidades, eventos, expediente, fallos, formulas, ingest, lint, prompts, relleno, termino
+from tutela2 import agencia, apoderados, citas, contexto_documentos, correcciones, defensas, entidades, eventos, expediente, fallos, formulas, ingest, lint, marcadores_reparto, prompts, relleno, termino
 from tutela2.config import Config
 from tutela2.cuentas import cuenta
 from tutela2.jev import JevClient, cliente_jev
@@ -408,7 +408,7 @@ def nodo_apertura(state: Estado, cfg: Config, cliente: LLMClient) -> dict:
         # El render y la vista del RESUELVE rellenan lo que falta con la lectura cruda del modelo: la descartada tampoco puede volver por ahí.
         ap.metadatos.accionante_identificacion = ""
     cotejo = _cotejar_accionadas(ing, ap.metadatos)
-    if cotejo is not None and cotejo.ampliada:
+    if cotejo is not None and cotejo.aplicada:
         metadatos = metadatos.model_copy(update={"accionadas": cotejo.lista})
     ap = entidades.nombrar_contestaciones(ap, [*metadatos.accionadas, *metadatos.vinculadas])
     return {
@@ -462,7 +462,7 @@ def _verificar_metadatos(ap: AperturaLLM, ing: Ingesta) -> list[str]:
                 f"{lint.ALERTA}En metadatos, campo {campo}, la ingesta extrajo {a!r} y el modelo leyó {b!r}; "
                 "se conserva el de la ingesta, verifique cuál es correcto."
             )
-    if cotejo := _cotejar_accionadas(ing, ap.metadatos):
+    if (cotejo := _cotejar_accionadas(ing, ap.metadatos)) and cotejo.con_diferencias:
         mensajes.append(entidades.mensaje_accionadas(cotejo))
     return mensajes
 
@@ -775,7 +775,7 @@ def nodo_verificar_consideraciones(state: Estado, cfg: Config) -> dict:
 
 def _payload_decision(state: Estado) -> dict:
     ap = state["apertura"]
-    md = state["metadatos"]
+    md = marcadores_reparto.limpiar_metadatos(state["metadatos"])
     return {
         "reparos": ap["reparos"],
         "decision_a_quo": md.get("decision_a_quo"),

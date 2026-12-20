@@ -34,6 +34,7 @@ from tutela2 import (
     hilos,
     ingest,
     llm,
+    marcadores_reparto,
     prompts,
     registro_apoderados,
     render,
@@ -144,7 +145,7 @@ def _alertas_de_partes(ing: Ingesta, guardado: DatosAuto | None, md: Metadatos) 
 def _resumen(valores: dict) -> dict:
     decisiones = valores.get("decisiones") or []
     return {
-        "metadatos": valores.get("metadatos"),
+        "metadatos": marcadores_reparto.limpiar_metadatos(valores.get("metadatos")),
         "jev_metadatos": valores.get("jev_metadatos"),
         "apertura": valores.get("apertura"),
         "consideraciones": valores.get("consideraciones"),
