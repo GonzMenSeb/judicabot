@@ -16,7 +16,8 @@ pipeline {
 
     options {
         disableConcurrentBuilds()
-        timeout(time: 30, unit: 'MINUTES')
+        // 30 min aborted builds #91 and #92 before the image push; 60 min until the build-speed work shortens the pipeline.
+        timeout(time: 60, unit: 'MINUTES')
     }
 
     stages {
