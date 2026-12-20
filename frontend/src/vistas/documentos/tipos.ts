@@ -1,4 +1,4 @@
-import type { ProveedorCaso } from "../../api/contrato";
+import type { Effort, NivelRiesgoEsfuerzo, ProveedorCaso } from "../../api/contrato";
 
 export const ROLES = [
   { id: "acta_reparto_1a", etiqueta: "Acta de reparto de primera instancia" },
@@ -44,6 +44,8 @@ export interface DocResumen {
   motivo_ilegible?: string | null;
   /** Rol que le correspondía por su contenido antes de que su radicado lo dejara como «Otro»; lo recupera al confirmar que es del caso. */
   rol_si_es_del_caso?: RolDoc | null;
+  /** Por qué su radicado no es el del caso y qué pasa con él (ajeno, para revisar); null si no se trata de eso. */
+  motivo_pertenencia?: string | null;
 }
 
 export interface DatosAuto {
@@ -63,6 +65,20 @@ export type ClaveAuto = keyof DatosAuto;
 export const CLAVES_DE_AGENCIA = ["agente_oficioso", "agente_oficioso_genero"] as const;
 export type ClaveDeAgencia = (typeof CLAVES_DE_AGENCIA)[number];
 
+/** Aviso anticipado de la apertura: el modelo y el esfuerzo que rigen pueden agotar el tope de salida con un expediente de este tamaño. */
+export interface RiesgoSalida {
+  nivel: NivelRiesgoEsfuerzo;
+  modelo: string;
+  esfuerzo: Effort;
+  alternativa: Effort;
+  documentos: number;
+  caracteres: number;
+  max_tokens: number;
+  /** Falso cuando el config.json del caso fija el esfuerzo de la apertura: bajarlo en Inteligencia artificial no lo cambiaría. */
+  ajustable: boolean;
+  mensaje: string;
+}
+
 export interface ResumenIngesta {
   n_documentos: number;
   documentos: DocResumen[];
@@ -75,6 +91,7 @@ export interface ResumenIngesta {
   /** Avisos que solo resuelve quien administra el servidor (falta OCR o pdftotext, caché sin permisos). */
   alertas_servidor?: string[];
   avisos_contexto?: string[];
+  riesgo_salida?: RiesgoSalida | null;
   docs_ajenos: string[];
   docs_revisar: string[];
   /** Archivos agregados al caso (rutas relativas a la carpeta de documentos) que esta lectura no incluye. */

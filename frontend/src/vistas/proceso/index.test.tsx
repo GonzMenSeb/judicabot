@@ -51,6 +51,8 @@ interface Servidor {
   descarteStatus: number;
   claves: { api_key?: boolean; gemini_key?: boolean } | null;
   claveGuardada: unknown;
+  preferencias: unknown[];
+  preferenciasStatus: number;
   jobStatus: number | null;
   /** Mientras no se resuelva, la lectura del estado del caso no responde. */
   esperaEstado: Promise<void> | null;
@@ -78,6 +80,10 @@ function instalarFetch() {
         servidor.claveGuardada = JSON.parse(String(init?.body));
         servidor.claves = { ...servidor.claves, [(servidor.claveGuardada as { tipo: string }).tipo === "gemini" ? "gemini_key" : "api_key"]: true };
         return json({ ok: true });
+      }
+      if (metodo === "PUT" && ruta === "/api/ia") {
+        servidor.preferencias.push(JSON.parse(String(init?.body)));
+        return servidor.preferenciasStatus === 200 ? json({}) : json({ detail: "No se pudo guardar." }, servidor.preferenciasStatus);
       }
       if (metodo === "POST" && ruta === "/api/casos/c1/run") {
         servidor.runs.push(JSON.parse(String(init?.body)));
@@ -124,6 +130,8 @@ beforeEach(() => {
     descarteStatus: 200,
     claves: null,
     claveGuardada: null,
+    preferencias: [],
+    preferenciasStatus: 200,
     jobStatus: null,
     esperaEstado: null,
   };
@@ -265,6 +273,67 @@ describe("proceso en vivo", () => {
     expect(await within(alerta).findByText(tope)).toBeTruthy();
     expect(within(alerta).getByRole("button", { name: "Reintentar de todos modos" })).toBeTruthy();
     expect(within(alerta).queryByRole("button", { name: "Continuar" })).toBeNull();
+  });
+
+  describe("corte por el tope de salida", () => {
+    const corte =
+      "La respuesta se cortó por el límite de salida (64.000 tokens). Baje el esfuerzo de razonamiento en Inteligencia artificial y pulse «Continuar».";
+    const sugerencia = { nodo: "apertura", modelo: "claude-haiku-5-5", actual: "xhigh", sugerido: "high" };
+
+    it("deja el mensaje de siempre y ofrece bajar el esfuerzo con un botón que solo guarda la preferencia", async () => {
+      servidor.estado = { ok: false, estado: "error", error: corte, job_activo: "j1", resumen: {}, proveedor_llm: "anthropic", sugerencia_esfuerzo: sugerencia };
+      await montar();
+      emitir("fin", { estado: "error", error: corte });
+      const alerta = await screen.findByRole("alert");
+      expect(await within(alerta).findByText(corte)).toBeTruthy();
+      expect(within(alerta).getByRole("button", { name: "Continuar" })).toBeTruthy();
+      expect(within(alerta).getByRole("link", { name: "Ir a Inteligencia artificial" })).toBeTruthy();
+
+      servidor.estado = { ok: false, estado: "error", error: corte, job_activo: null, resumen: {}, proveedor_llm: "anthropic", sugerencia_esfuerzo: null };
+      fireEvent.click(within(alerta).getByRole("button", { name: "Cambiar a esfuerzo high" }));
+      await waitFor(() => expect(servidor.preferencias).toEqual([{ effort: "high" }]));
+      await waitFor(() => expect(FuenteSimulada.instancias.length).toBe(2));
+      emitir("fin", { estado: "error", error: corte });
+      const nueva = await screen.findByRole("alert");
+      expect(await within(nueva).findByRole("button", { name: "Continuar" })).toBeTruthy();
+      expect(within(nueva).queryByRole("button", { name: "Cambiar a esfuerzo high" })).toBeNull();
+      expect(toasts.value.map((t) => t.texto)).toContain("Esfuerzo de razonamiento: high. Pulse «Continuar» para reanudar el caso en el paso que se cortó.");
+      expect(servidor.runs).toEqual([]);
+    });
+
+    it("tras bajar el esfuerzo, con el tope de reintentos reiniciado por el servidor vuelve «Continuar» en lugar de «Reintentar de todos modos»", async () => {
+      const tope = "La llamada a la IA falló 3 veces seguidas en la apertura (último motivo: La respuesta se cortó por el límite de salida (64.000 tokens)). Use «Reintentar de todos modos».";
+      servidor.estado = { ok: false, estado: "error", error: tope, tope_intentos: true, job_activo: "j1", resumen: {}, proveedor_llm: "anthropic", sugerencia_esfuerzo: sugerencia };
+      await montar();
+      emitir("fin", { estado: "error", error: corte });
+      const alerta = await screen.findByRole("alert");
+      expect(await within(alerta).findByRole("button", { name: "Reintentar de todos modos" })).toBeTruthy();
+      servidor.estado = { ok: false, estado: "error", error: corte, tope_intentos: false, job_activo: null, resumen: {}, proveedor_llm: "anthropic", sugerencia_esfuerzo: null };
+      fireEvent.click(within(alerta).getByRole("button", { name: "Cambiar a esfuerzo high" }));
+      await waitFor(() => expect(FuenteSimulada.instancias.length).toBe(2));
+      emitir("fin", { estado: "error", error: corte });
+      expect(await screen.findByRole("button", { name: "Continuar" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Reintentar de todos modos" })).toBeNull();
+    });
+
+    it("si no se pudo guardar el esfuerzo lo dice y deja el botón para intentarlo de nuevo", async () => {
+      servidor.preferenciasStatus = 500;
+      servidor.estado = { ok: false, estado: "error", error: corte, job_activo: "j1", resumen: {}, proveedor_llm: "anthropic", sugerencia_esfuerzo: sugerencia };
+      await montar();
+      emitir("fin", { estado: "error", error: corte });
+      fireEvent.click(await screen.findByRole("button", { name: "Cambiar a esfuerzo high" }));
+      await waitFor(() => expect(toasts.value.some((t) => t.tipo === "error")).toBe(true));
+      expect(screen.getByRole("button", { name: "Cambiar a esfuerzo high" })).toBeTruthy();
+    });
+
+    it("sin sugerencia del servidor (otro fallo, Gemini o esfuerzo fijado por el caso) no hay botón", async () => {
+      servidor.estado = { ok: false, estado: "error", error: corte, job_activo: "j1", resumen: {}, proveedor_llm: "gemini" };
+      await montar();
+      emitir("fin", { estado: "error", error: corte });
+      const alerta = await screen.findByRole("alert");
+      expect(within(alerta).getByRole("button", { name: "Continuar" })).toBeTruthy();
+      expect(within(alerta).queryByRole("button", { name: /Cambiar a esfuerzo/ })).toBeNull();
+    });
   });
 
   it("si el error ocurrió después de guardar la decisión, «Volver» lleva a la decisión", async () => {

@@ -31,7 +31,7 @@ Effort = Literal[cfgmod.ESFUERZOS]
 RazonamientoGemini = Literal[cfgmod.NIVELES_GEMINI]
 
 COMPLETAS = {"completas": True}
-_SOLO_LECTURA = ("modelos", "modelos_gemini", "razonamientos_gemini", "api_key", "gemini_key", "jev_key", "jev_key_invalida", "origen", "aviso")
+_SOLO_LECTURA = ("modelos", "modelos_gemini", "razonamientos_gemini", "api_key", "gemini_key", "jev_key", "jev_key_invalida", "guia_esfuerzo", "origen", "aviso")
 _VARIABLES = {
     ("proveedor",): "TUTELA2_PROVEEDOR_LLM",
     ("modelo",): "TUTELA2_MODELO",

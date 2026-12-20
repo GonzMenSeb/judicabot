@@ -83,6 +83,7 @@ function VistaDocumentos({ caso }: { caso: string }) {
   const [guardando, setGuardando] = useState(false);
   const [guardandoTermino, setGuardandoTermino] = useState(false);
   const [iniciando, setIniciando] = useState(false);
+  const [bajandoEsfuerzo, setBajandoEsfuerzo] = useState(false);
   const [procesando, setProcesando] = useState(false);
   const [pidiendoClave, setPidiendoClave] = useState(false);
   const [confirmandoRevisar, setConfirmandoRevisar] = useState(false);
@@ -397,6 +398,20 @@ function VistaDocumentos({ caso }: { caso: string }) {
       if (!reentrada) descarteConfirmado.current = false;
       iniciandoAhora.current = false;
       setIniciando(false);
+    }
+  };
+
+  const bajarEsfuerzo = async (esfuerzo: string) => {
+    setBajandoEsfuerzo(true);
+    try {
+      await api.put("/api/ia", { effort: esfuerzo });
+      void cargarEstadoServidor(true);
+      await cargar();
+      mostrarToast(`Esfuerzo de razonamiento: ${esfuerzo}. Rige para todos los casos; puede cambiarlo en Inteligencia artificial.`, { tipo: "ok" });
+    } catch (error) {
+      avisarError(error, "No se pudo cambiar el esfuerzo de razonamiento.");
+    } finally {
+      setBajandoEsfuerzo(false);
     }
   };
 
@@ -855,8 +870,11 @@ function VistaDocumentos({ caso }: { caso: string }) {
         claveProblema={claveProblema}
         guardando={guardando}
         iniciando={iniciando}
+        riesgoSalida={ingesta.riesgo_salida ?? null}
+        bajandoEsfuerzo={bajandoEsfuerzo}
         onGuardar={() => void guardar()}
         onIniciar={solicitarInicio}
+        onBajarEsfuerzo={() => ingesta.riesgo_salida && void bajarEsfuerzo(ingesta.riesgo_salida.alternativa)}
         aviso={!aviso?.pasivo && avisoActual}
       />
       <DialogoClave

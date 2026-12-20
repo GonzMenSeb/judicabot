@@ -183,6 +183,7 @@ def _llamar(
                     "proveedor": cfg.llm.proveedor,
                     "modelo_pedido": cfg.modelo_para(nodo),
                     "max_tokens": cfg.llm.max_tokens,
+                    "effort": cfg.effort_para(nodo),
                     "sin_coste": bool(getattr(e, "sin_coste", False)),
                     "familia": getattr(e, "familia", None),
                     "prompt_id": prompt_id,

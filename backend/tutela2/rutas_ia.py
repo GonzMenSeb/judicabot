@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from tutela2 import config as cfgmod
 from tutela2 import preferencias as pref
-from tutela2 import proveedores
+from tutela2 import proveedores, riesgo_salida
 
 
 class IAJev(BaseModel):
@@ -28,6 +28,19 @@ class IAOrigen(BaseModel):
     variable: str | None
 
 
+class IARiesgoEsfuerzo(BaseModel):
+    nivel: riesgo_salida.Nivel = Field(
+        description="`alto`: con este esfuerzo la redacción de un expediente grande agotó el tope de salida; `poco_margen`: terminó, cerca del tope."
+    )
+    alternativa: pref.Effort = Field(description="El esfuerzo que se ofrece en su lugar.")
+    aviso: str
+
+
+class IAGuiaModelo(BaseModel):
+    recomendado: pref.Effort
+    riesgos: dict[str, IARiesgoEsfuerzo] = Field(description="Solo los esfuerzos con riesgo conocido, por nombre del esfuerzo.")
+
+
 class IAEstado(BaseModel):
     proveedor: pref.Proveedor
     modelo: pref.Modelo
@@ -43,6 +56,10 @@ class IAEstado(BaseModel):
     effort: pref.Effort
     max_tokens: int
     max_retries: int
+    guia_esfuerzo: dict[str, IAGuiaModelo] = Field(
+        description="Por modelo, el esfuerzo recomendado y las combinaciones de esfuerzo que pueden agotar el tope de salida. "
+        "Un modelo que no figura no tiene nada medido."
+    )
     origen: dict[str, IAOrigen]
     aviso: str | None = Field(
         description="Texto para quien abre la pantalla cuando el archivo de preferencias existe y no se pudo usar (entero o en parte: rigen "
@@ -146,6 +163,7 @@ def _estado(aviso: str | None = None) -> IAEstado:
         effort=_o(vigentes.effort, llm.effort),
         max_tokens=_o(vigentes.max_tokens, llm.max_tokens),
         max_retries=_o(vigentes.max_retries, llm.max_retries),
+        guia_esfuerzo=riesgo_salida.guia_para_la_api(),
         origen=pref.origenes(guardadas, vigentes),
         aviso=aviso or pref.aviso_archivo(server._preferencias()),
     )

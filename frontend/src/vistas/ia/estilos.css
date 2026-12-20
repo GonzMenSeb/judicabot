@@ -33,6 +33,10 @@
 .ia-origen { display: block; margin-top: 0.4rem; color: var(--suave); font-size: 0.86rem; }
 .ia-error { margin-top: 0.3rem; color: var(--mal); font-size: 0.86rem; }
 .campo .ia-aviso-campo { display: block; margin-top: 0.3rem; color: var(--alerta); font-size: 0.86rem; }
+.ia-riesgo { display: grid; justify-items: start; gap: 0.5rem; margin-top: 0.6rem; padding: 0.6rem 0.8rem; border-left: 3px solid var(--alerta); background: var(--fondo); font-size: 0.88rem; }
+.ia-riesgo-poco_margen { border-left-color: var(--tenue); color: var(--suave); }
+.ia-riesgo .btn { padding: 0.1rem 0.6rem; font-size: 0.88rem; }
+.ia-razonamiento:has(.ia-riesgo) { max-width: 34rem; }
 
 .ia-aviso-guardar { margin-top: 2rem; }
 .ia-guardar { position: sticky; bottom: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.6rem 1rem; margin-top: 2rem; padding: 0.9rem 0; background: var(--fondo); border-top: 1px solid var(--linea); box-shadow: -0.25rem 0 var(--fondo), 0.25rem 0 var(--fondo); }

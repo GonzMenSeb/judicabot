@@ -53,7 +53,7 @@ export function DialogoRevisar({ abierto, documentos, sinTexto, onVolver, onCont
         <>
           {ilegibles && <h3>Hay documentos para revisar</h3>}
           <p class="sub">
-            Su encabezado es de otro radicado, pero el texto nombra a las partes de este caso. Si sigue sin confirmarlos, se entregan al modelo con una marca de «para
+            Su encabezado es de otro radicado, pero el texto nombra a las partes de este caso o el radicado difiere en un solo dígito del del caso. Si sigue sin confirmarlos, se entregan al modelo con una marca de «para
             revisar».
           </p>
           <Lista documentos={documentos} />

@@ -149,6 +149,7 @@ function SinEjecucion({ caso, estado, jobPerdido, alNuevoJob, alReintentar }: Pr
         perdida={jobPerdido}
         tope={Boolean(estado.tope_intentos)}
         correccion={estado.correccion_descartable}
+        esfuerzo={estado.sugerencia_esfuerzo ?? null}
         proveedor={estado.proveedor_llm ?? null}
         alNuevoJob={alNuevoJob}
         alReintentar={alReintentar}
