@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
+from rendimiento import escalar
 
 from tutela2 import config as cfgmod
 from tutela2 import proveedores, server, termino
@@ -37,7 +38,7 @@ def api(monkeypatch) -> types.SimpleNamespace:
     def nuevo(caso_dir):
         llamadas.append(("nuevo", Path(caso_dir)))
         logging.getLogger("tutela2.x").info("paso uno del borrador")
-        soltar.wait(5)
+        soltar.wait(escalar(5))
         return _envelope("esperando_decision", payload={"reparos": []})
 
     def decidir(caso_dir, decision):
@@ -96,7 +97,7 @@ def _subir(cliente: TestClient, nombre: str, archivos: dict[str, bytes]):
 
 
 def _esperar(cliente: TestClient, job_id: str, timeout: float = 5.0) -> dict:
-    limite = time.time() + timeout
+    limite = time.time() + escalar(timeout)
     while time.time() < limite:
         job = cliente.get(f"/api/jobs/{job_id}").json()
         if job["estado"] != "corriendo":
@@ -282,7 +283,7 @@ def _estado_a_medias(caso_dir):
 @pytest.mark.parametrize("cmd", ["iniciar", "continuar", "decidir"])
 def test_estado_durante_un_job_del_grafo_dice_corriendo(cliente, caso, api, cmd):
     def bloqueado(caso_dir, *args, **kwargs):
-        api.soltar.wait(5)
+        api.soltar.wait(escalar(5))
         return _envelope("esperando_decision")
 
     api.modulo.estado = _estado_a_medias
@@ -1111,7 +1112,7 @@ def test_omitir_jev_activa_la_senal_del_job_en_curso_y_deja_un_evento(cliente, c
 
     def nuevo(caso_dir):
         vistas.append(jev.cliente_jev(Config(jev={"modo": "sombra"})))
-        api.soltar.wait(5)
+        api.soltar.wait(escalar(5))
         return _envelope("esperando_decision")
 
     os.environ["JEV_API_KEY"] = "sk-valida-123"
@@ -1119,7 +1120,7 @@ def test_omitir_jev_activa_la_senal_del_job_en_curso_y_deja_un_evento(cliente, c
         api.modulo.nuevo = nuevo
         api.soltar.clear()
         job_id = cliente.post(f"/api/casos/{caso}/run", json={"cmd": "nuevo"}).json()["job_id"]
-        limite = time.time() + 5
+        limite = time.time() + escalar(5)
         while not vistas and time.time() < limite:
             time.sleep(0.02)
         assert vistas and not vistas[0].omitir.is_set()

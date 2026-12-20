@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from rendimiento import escalar
 
 from tutela2 import acceso, eventos, server
 from tutela2.rutas_eventos import flujo
@@ -155,7 +156,7 @@ def test_multiples_lectores_reciben_todo_en_orden():
         await asyncio.sleep(0.02)
         hilo = threading.Thread(target=productor)
         hilo.start()
-        resultados = await asyncio.wait_for(asyncio.gather(*lectores, tardio), 10)
+        resultados = await asyncio.wait_for(asyncio.gather(*lectores, tardio), escalar(10))
         hilo.join()
         return resultados
 
@@ -173,11 +174,20 @@ def test_latido_y_fin_sin_eventos():
     buffer = eventos.Buffer()
 
     async def principal():
-        tarea = asyncio.create_task(_leer_flujo(buffer, 0, 0.03))
-        await asyncio.sleep(0.12)
+        partes: list[str] = []
+
+        async def leer() -> None:
+            async for parte in flujo(buffer, 0, 0.03):
+                partes.append(parte)
+
+        tarea = asyncio.create_task(leer())
+        limite = time.monotonic() + escalar(5)
+        while partes.count(": latido\n\n") < 2 and time.monotonic() < limite:
+            await asyncio.sleep(0.01)
         assert buffer.lectores() == 1
         buffer.cerrar("error", "se cayó")
-        return await asyncio.wait_for(tarea, 2)
+        await asyncio.wait_for(tarea, escalar(2))
+        return "".join(partes)
 
     texto = asyncio.run(principal())
     assert texto.count(": latido\n\n") >= 2
@@ -219,7 +229,7 @@ def api_fake(monkeypatch):
         for i in range(5):
             eventos.emitir("ingesta", "lee", f"{Path(caso_dir).name} {i}", {"caso": Path(caso_dir).name, "i": i})
             if i == 1:
-                fake.soltar.wait(5)
+                fake.soltar.wait(escalar(5))
         return {"ok": True, "estado": "revision", "error": None}
 
     fake.nuevo = nuevo
@@ -284,7 +294,7 @@ def test_reconexion_por_desde_y_last_event_id(cliente):
 def test_formato_json_por_polling(cliente, api_fake):
     api_fake.soltar.clear()
     job_id = _correr(cliente, "uno")
-    limite = time.time() + 5
+    limite = time.time() + escalar(5)
     while True:
         parcial = cliente.get(f"/api/jobs/{job_id}/eventos", params={"formato": "json"}).json()
         if len(parcial["eventos"]) >= 3 or time.time() > limite:
@@ -293,7 +303,7 @@ def test_formato_json_por_polling(cliente, api_fake):
     assert parcial["estado"] == "corriendo" and parcial["error"] is None
     assert [e["n"] for e in parcial["eventos"]] == [1, 2, 3]
     api_fake.soltar.set()
-    limite = time.time() + 5
+    limite = time.time() + escalar(5)
     while cliente.get(f"/api/jobs/{job_id}").json()["estado"] == "corriendo" and time.time() < limite:
         time.sleep(0.01)
     resto = cliente.get(f"/api/jobs/{job_id}/eventos", params={"formato": "json", "desde": 3}).json()
@@ -435,7 +445,7 @@ def test_caso_sintetico_eventos_reales_y_latencia(fuente_sintetica, dataset_sint
         job_id = cliente.post("/api/casos/sintetico/run", json={"cmd": cmd, **extra}).json()["job_id"]
         while not cliente.get(f"/api/jobs/{job_id}/eventos", params={"formato": "json"}).json()["eventos"]:
             time.sleep(0.005)
-        assert time.monotonic() - t0 < 0.5
+        assert time.monotonic() - t0 < escalar(1.0)
         r = cliente.get(f"/api/jobs/{job_id}/eventos")
         mensajes = _sse(r.text)
         assert mensajes[-1][0] == "fin" and mensajes[-1][1]["estado"] == "terminado", mensajes[-1]

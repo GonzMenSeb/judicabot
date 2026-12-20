@@ -15,8 +15,9 @@ from docx.table import Table
 from docx.text.paragraph import Paragraph
 from fastapi.testclient import TestClient
 
+from rendimiento import escalar, mejor_de
 from test_render import HOY, construir_decision, construir_estado
-from tutela2 import apoderados, ediciones, formulas, registro_apoderados, render, salidas, vista
+from tutela2 import apoderados, ediciones, formulas, registro_apoderados, render, rutas_vista, salidas, vista
 from tutela2.config import Config
 from tutela2.models import Apoderado, CitaVerificada, Identificacion
 
@@ -610,10 +611,16 @@ def test_ruta_vista_cache_por_mtime_y_latencia(cliente, caso):
     render.render_previo(estado_para(), Config(), ruta)
     url = "/api/casos/caso-1/vista/borrador"
     primera = cliente.get(url).json()
-    inicio = time.perf_counter()
-    for _ in range(10):
-        assert cliente.get(url).status_code == 200
-    assert (time.perf_counter() - inicio) / 10 < 0.1
+
+    def promedio_de_diez() -> float:
+        inicio = time.perf_counter()
+        for _ in range(10):
+            assert cliente.get(url).status_code == 200
+        return (time.perf_counter() - inicio) / 10
+
+    limite = escalar(0.1)
+    promedio = mejor_de(promedio_de_diez, limite)
+    assert promedio < limite, f"{promedio * 1000:.1f} ms por petición (límite {limite * 1000:.1f} ms)"
 
     json_vista = ruta.with_name("previo.vista.json")
     modificado = {**primera, "sha256": "x" * 64}
@@ -626,9 +633,16 @@ def test_ruta_vista_cache_por_mtime_y_latencia(cliente, caso):
 def test_ruta_vista_fallo_latencia(cliente, caso):
     render.render_fallo(estado_para(), Config(), salidas.principal(caso) / "003FalloSegunda202600999.docx", hoy=HOY)
     url = "/api/casos/caso-1/vista/fallo"
-    inicio = time.perf_counter()
-    assert cliente.get(url).status_code == 200
-    assert time.perf_counter() - inicio < 0.1
+
+    def en_frio() -> float:
+        rutas_vista._cache.clear()
+        inicio = time.perf_counter()
+        assert cliente.get(url).status_code == 200
+        return time.perf_counter() - inicio
+
+    limite = escalar(0.1)
+    tardo = mejor_de(en_frio, limite)
+    assert tardo < limite, f"{tardo * 1000:.1f} ms (límite {limite * 1000:.1f} ms)"
 
 
 def test_openapi_declara_vista(cliente):

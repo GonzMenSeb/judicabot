@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 from test_graph import DECISION, Verificador, ingesta_sintetica
+from rendimiento import escalar
 
 from tutela2 import api, cli, ingest
 from tutela2 import citas as citas_real
@@ -332,7 +333,7 @@ def _tutela2(*args: str, tmp_path: Path) -> subprocess.CompletedProcess[str]:
         cwd=BACKEND,
         capture_output=True,
         text=True,
-        timeout=120,
+        timeout=escalar(120),
         env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "TUTELA2_PROVEEDOR": "fake", "PYTHONPATH": str(BACKEND)},
     )
 

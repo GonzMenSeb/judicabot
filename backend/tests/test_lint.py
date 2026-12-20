@@ -6,6 +6,7 @@ import threading
 import time
 
 import pytest
+from rendimiento import escalar, mejor_de
 
 from tutela2 import lint
 from tutela2.models import (
@@ -2895,7 +2896,7 @@ def test_las_expresiones_del_infinitivo_y_la_carencia_no_retroceden_de_forma_cat
     usar, texto = _ENTRADAS_ADVERSARIAS_89[nombre]
     assert not usar(texto), "la entrada debe no casar: es el peor caso del retroceso"
     segundos = _segundos(usar, texto)
-    assert segundos < _LIMITE_S, f"{nombre}: {segundos:.3f} s"
+    assert segundos < _limite_s(), f"{nombre}: {segundos:.3f} s"
 
 
 @pytest.mark.parametrize(
@@ -2986,24 +2987,29 @@ def test_coherencia_decision_el_que_coordinado_de_un_tercero_no_es_el_resultado_
 _LIMITE_S = 0.25
 
 
+def _limite_s() -> float:
+    """El límite de la máquina de referencia, ensanchado por lo lenta o cargada que esté la que corre la suite (`rendimiento`)."""
+    return escalar(_LIMITE_S)
+
+
 class _Colgada(Exception):
     pass
 
 
-def _segundos(funcion, *args) -> float:
-    """Lo que tarda `funcion(*args)`; si pasa de 10 veces el límite (retroceso catastrófico), la corta y la prueba falla."""
+def _una_vez(funcion, *args) -> float:
     con_alarma = hasattr(signal, "setitimer") and threading.current_thread() is threading.main_thread()
+    corte = 10 * _limite_s()
     if con_alarma:
         def _cortar(*_):
             raise _Colgada
 
         anterior = signal.signal(signal.SIGALRM, _cortar)
-        signal.setitimer(signal.ITIMER_REAL, 10 * _LIMITE_S)
+        signal.setitimer(signal.ITIMER_REAL, corte)
     inicio = time.perf_counter()
     try:
         funcion(*args)
     except _Colgada:
-        pytest.fail(f"no terminó en {10 * _LIMITE_S} s: la expresión regular retrocede de forma catastrófica")
+        pytest.fail(f"no terminó en {corte:.2f} s: la expresión regular retrocede de forma catastrófica")
     finally:
         if con_alarma:
             signal.setitimer(signal.ITIMER_REAL, 0)
@@ -3011,11 +3017,22 @@ def _segundos(funcion, *args) -> float:
     return time.perf_counter() - inicio
 
 
+def _segundos(funcion, *args, preparar=lambda: None) -> float:
+    """Lo que tarda `funcion(*args)`: el menor de hasta 3 intentos, que para en cuanto uno cabe en el límite (una pausa del
+    planificador alarga un intento, el retroceso lo alarga todos). Si un intento pasa de 10 veces el límite (retroceso
+    catastrófico), lo corta y la prueba falla. `preparar` deja cada intento en frío (cachés)."""
+    def intento() -> float:
+        preparar()
+        return _una_vez(funcion, *args)
+
+    return mejor_de(intento, _limite_s())
+
+
 def _coherencia_a_tiempo(resultado: str, sustitutiva: str, conclusion: str) -> list[str]:
     caso, decision = _caso(conclusion=conclusion), _decision(resultado, sustitutiva)
     msgs: list[str] = []
-    segundos = _segundos(lambda: msgs.extend(lint.coherencia_decision(caso, decision)))
-    assert segundos < _LIMITE_S, f"{segundos:.3f} s con {len(conclusion)} caracteres"
+    segundos = _segundos(lambda: msgs.__setitem__(slice(None), lint.coherencia_decision(caso, decision)), preparar=lint._hay_concesion.cache_clear)
+    assert segundos < _limite_s(), f"{segundos:.3f} s con {len(conclusion)} caracteres"
     return msgs
 
 
@@ -3031,7 +3048,7 @@ def _coherencia_a_tiempo(resultado: str, sustitutiva: str, conclusion: str) -> l
 )
 def test_el_determinante_de_lo_que_se_niega_no_retrocede_de_forma_catastrofica(expresion, texto):
     segundos = _segundos(getattr(lint, expresion).match, texto)
-    assert segundos < _LIMITE_S, f"{expresion}: {segundos:.3f} s"
+    assert segundos < _limite_s(), f"{expresion}: {segundos:.3f} s"
 
 
 # Auditoría de las demás expresiones que añade o cambia este PR. Ninguna tiene alternativas solapadas bajo un cuantificador,
@@ -3079,7 +3096,7 @@ def test_las_expresiones_nuevas_de_la_coherencia_no_retroceden_de_forma_catastro
     usar, texto = _ENTRADAS_ADVERSARIAS[nombre]
     assert not usar(texto), "la entrada debe no casar: es el peor caso del retroceso"
     segundos = _segundos(usar, texto)
-    assert segundos < _LIMITE_S, f"{nombre}: {segundos:.3f} s"
+    assert segundos < _limite_s(), f"{nombre}: {segundos:.3f} s"
 
 
 @pytest.mark.parametrize("repeticiones", [24, 300])

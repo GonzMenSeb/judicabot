@@ -12,6 +12,7 @@ import pytest
 import uvicorn
 from fastapi import APIRouter
 from fastapi.testclient import TestClient
+from rendimiento import escalar
 
 from tutela2 import acceso, estaticos, server
 
@@ -312,7 +313,7 @@ def test_el_navegador_que_aborta_la_carga_no_deja_excepciones_en_el_registro_de_
     with caplog.at_level(logging.INFO, logger="uvicorn.error"):
         hilo.start()
         try:
-            limite = time.monotonic() + 10
+            limite = time.monotonic() + escalar(10)
             while not servidor.started and time.monotonic() < limite:
                 time.sleep(0.01)
             assert servidor.started
@@ -325,6 +326,6 @@ def test_el_navegador_que_aborta_la_carga_no_deja_excepciones_en_el_registro_de_
             assert sano.status_code == 200
         finally:
             servidor.should_exit = True
-            hilo.join(10)
+            hilo.join(escalar(10))
             entrada.close()
     assert not [r for r in caplog.records if r.levelno >= logging.ERROR], [r.getMessage() for r in caplog.records]

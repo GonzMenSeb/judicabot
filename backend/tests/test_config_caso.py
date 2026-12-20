@@ -7,6 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from test_graph import Verificador, ingesta_sintetica
+from rendimiento import escalar
 
 from tutela2 import api, ingest, server, validacion
 from tutela2 import citas as citas_real
@@ -212,7 +213,7 @@ def cliente(casos, caso_dir) -> TestClient:
 
 
 def _esperar(cliente: TestClient, job_id: str, timeout: float = 10.0) -> dict:
-    limite = time.time() + timeout
+    limite = time.time() + escalar(timeout)
     while time.time() < limite:
         job = cliente.get(f"/api/jobs/{job_id}").json()
         if job["estado"] != "corriendo":

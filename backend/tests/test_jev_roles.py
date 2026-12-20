@@ -5,6 +5,7 @@ import threading
 from typing import get_args
 
 import pytest
+from rendimiento import escalar
 
 from tutela2 import clasificar
 from tutela2.config import Config, JevConfig
@@ -152,7 +153,7 @@ def test_una_clave_invalida_dice_donde_corregirla():
 def test_si_el_usuario_sigue_sin_jev_la_alerta_lo_dice_y_no_culpa_al_servicio():
     omitida = ErrorJev("Se siguió sin Jev por decisión del usuario.", enviada=True, reintentable=False, causa="omitida")
     caido = ErrorJev("Jev no está disponible ahora (error 502).", enviada=True, causa="no_disponible")
-    barrera = threading.Barrier(2, timeout=5)
+    barrera = threading.Barrier(2, timeout=escalar(5))
 
     def responder(estado, preguntas):
         barrera.wait()
@@ -272,7 +273,7 @@ def test_las_opiniones_conservan_el_orden_de_los_documentos():
 
 
 def test_la_concurrencia_configurada_permite_peticiones_simultaneas():
-    barrera = threading.Barrier(3, timeout=5)
+    barrera = threading.Barrier(3, timeout=escalar(5))
 
     def responder(estado, preguntas):
         barrera.wait()

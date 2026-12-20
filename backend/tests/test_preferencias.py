@@ -9,6 +9,7 @@ from typing import get_args
 
 import pytest
 from fastapi.testclient import TestClient
+from rendimiento import escalar
 
 from tutela2 import config as cfgmod
 from tutela2 import preferencias as pref
@@ -361,7 +362,7 @@ def test_preferencias_guardadas_mandan_sobre_el_config_del_caso(cliente, caso, c
 def test_preferencias_se_aplican_al_ejecutar_por_el_endpoint(cliente, caso, cfgs):
     cliente.put("/api/ia", json=COMPLETA)
     job_id = cliente.post("/api/casos/c1/run", json={"cmd": "nuevo"}).json()["job_id"]
-    limite = time.time() + 5
+    limite = time.time() + escalar(5)
     while cliente.get(f"/api/jobs/{job_id}").json()["estado"] == "corriendo" and time.time() < limite:
         time.sleep(0.02)
     assert _resumen_ia(cfgs[-1]) == COMPLETA

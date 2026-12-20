@@ -15,6 +15,7 @@ import pytest
 from fastapi.testclient import TestClient
 from test_graph import DECISION, FALLO_DOCX, ClienteConGuionDeCaso, Verificador, ingesta_sintetica
 from test_integridad_fallo import ClienteQueCorrigeElCasoAlRehacer
+from rendimiento import escalar
 
 from tutela2 import api, expediente, ingest, llm, render, salidas, server, vista
 from tutela2 import citas as citas_real
@@ -285,7 +286,7 @@ def test_la_ruta_run_regenera_el_fallo_como_una_ejecucion_con_seguimiento_y_sin_
 
     r = http.post(f"{url}/run", json={"cmd": "regenerar_fallo"})
     assert r.status_code == 200, r.text
-    assert fin.wait(timeout=30)
+    assert fin.wait(timeout=escalar(30))
     trabajo = http.get(f"/api/jobs/{r.json()['job_id']}").json()
     assert trabajo["estado"] == "terminado", trabajo["error"]
     assert trabajo["cmd"] == "regenerar_fallo"

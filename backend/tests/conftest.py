@@ -7,10 +7,15 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
+import rendimiento
 from corte_sintetica import csv_bytes
 
 from tutela2 import citas
 from tutela2.config import VARIABLE_CACHE, Config
+
+
+def pytest_report_header(config) -> str:
+    return rendimiento.descripcion()
 
 
 @pytest.fixture(scope="session", autouse=True)

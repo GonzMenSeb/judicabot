@@ -12,6 +12,7 @@ from pathlib import Path
 import anthropic
 import pytest
 from anthropic.lib._parse._transform import to_json_output_format
+from rendimiento import escalar, mejor_de
 
 from tutela2 import citas, lint, llm
 from tutela2.config import Config, LLMConfig
@@ -925,10 +926,16 @@ def test_la_deteccion_es_independiente_de_la_fase_y_de_donde_empieza_la_repetici
 
 def test_el_costo_de_la_deteccion_depende_de_la_cola_y_no_del_texto():
     enorme = "x" * 20_000_000 + texto_sentencia("C-774-01.min.html")[:3000]
-    inicio = time.perf_counter()
-    for _ in range(200):
-        assert llm.detectar_degeneracion(enorme) is False
-    assert time.perf_counter() - inicio < 1.0
+
+    def doscientas() -> float:
+        inicio = time.perf_counter()
+        for _ in range(200):
+            assert llm.detectar_degeneracion(enorme) is False
+        return time.perf_counter() - inicio
+
+    limite = escalar(1.0)
+    tardo = mejor_de(doscientas, limite)
+    assert tardo < limite, f"{tardo:.3f} s (límite {limite:.3f} s)"
     assert llm.detectar_degeneracion("Fin.  " * 1000 + texto_sentencia("C-774-01.min.html")[:3000]) is False
 
 

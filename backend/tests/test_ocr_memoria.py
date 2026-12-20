@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 import test_ingest
 from test_ingest import _cfg, _escaneados, ingerir, ocr_falso  # noqa: F401
+from rendimiento import escalar
 
 from tutela2 import ingest, recursos
 from tutela2.recursos import MIB, Limite
@@ -35,14 +36,14 @@ def _leer_a_la_vez(tmp_path: Path, casos: dict[str, dict[str, int]]) -> list:
     for h in hilos:
         h.start()
     for h in hilos:
-        h.join(60)
+        h.join(escalar(60))
     assert not any(h.is_alive() for h in hilos)
     return resultados
 
 
 def test_varios_casos_que_se_leen_a_la_vez_comparten_los_mismos_trabajadores(tmp_path, ocr_falso, monkeypatch):
     monkeypatch.setattr(ingest, "_max_hilos", lambda: 2)
-    ocr_falso.espera = lambda imagen: time.sleep(0.05)
+    ocr_falso.espera = lambda imagen: time.sleep(escalar(0.05))
     resultados = _leer_a_la_vez(tmp_path, {nombre: {"004Escrito": 4, "017Fallo": 3} for nombre in ("a", "b", "c")})
     assert len(resultados) == 3 and all(p.ocr for ing in resultados for d in ing.documentos for p in d.paginas)
     assert len(ocr_falso.llamadas) == 21
@@ -70,7 +71,7 @@ def test_las_paginas_grandes_esperan_su_turno_y_las_normales_siguen_a_la_vez(tmp
     plan = recursos.calcular_plan(Limite(2 * 1024 * MIB, "prueba"), 6)
     monkeypatch.setattr(recursos, "plan_ocr", lambda: plan)
     monkeypatch.setattr(ingest, "_max_hilos", lambda: 4)
-    ocr_falso.espera = lambda imagen: time.sleep(0.05)
+    ocr_falso.espera = lambda imagen: time.sleep(escalar(0.05))
     monkeypatch.setattr(pypdfium2, "PdfDocument", lambda ruta: _PdfEnorme(ocr_falso, Path(ruta).stem))
     _escaneados(tmp_path, **{"004Escrito": 3, "017Fallo": 3})
     ing = ingerir(tmp_path, _cfg(tmp_path))
@@ -126,10 +127,10 @@ def test_omp_thread_limit_con_lecturas_que_se_solapan_vale_1_hasta_que_termina_l
 
     def espera(imagen: str) -> None:
         if imagen.startswith("004Escrito"):
-            assert b_corriendo.wait(10)
+            assert b_corriendo.wait(escalar(10))
         else:
             b_corriendo.set()
-            assert a_termino.wait(10)
+            assert a_termino.wait(escalar(10))
             visto_por_b.append(os.environ.get("OMP_THREAD_LIMIT"))
 
     ocr_falso.espera = espera
@@ -149,8 +150,8 @@ def test_omp_thread_limit_con_lecturas_que_se_solapan_vale_1_hasta_que_termina_l
     assert ocr_falso.llamadas == ["004Escrito-p1"]
     hilo_b = threading.Thread(target=lambda: ingerir(tmp_path / "b", _cfg(tmp_path, "cache-b")))
     hilo_b.start()
-    hilo_a.join(30)
-    hilo_b.join(30)
+    hilo_a.join(escalar(30))
+    hilo_b.join(escalar(30))
     assert not hilo_a.is_alive() and not hilo_b.is_alive()
     assert visto_por_b == ["1"]
     assert "OMP_THREAD_LIMIT" not in os.environ

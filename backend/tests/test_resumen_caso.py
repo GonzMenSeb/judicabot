@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 from test_graph import DECISION, Verificador, ingesta_sintetica
+from rendimiento import escalar
 
 from tutela2 import api, formato_global, graph, ingest, llm, resumen_caso, rutas_casos, server, termino
 from tutela2 import citas as citas_real
@@ -910,7 +911,7 @@ def test_un_caso_corrupto_no_rompe_la_lista(cliente, monkeypatch):
 
 
 def _esperar(cliente: TestClient, job_id: str) -> dict:
-    limite = time.time() + 20
+    limite = time.time() + escalar(20)
     while time.time() < limite:
         job = cliente.get(f"/api/jobs/{job_id}").json()
         if job["estado"] != "corriendo":
@@ -997,7 +998,7 @@ def test_lista_de_200_casos_con_cache_caliente_es_rapida_y_no_abre_el_grafo(clie
     assert {c["estado"] for c in respuesta.json()} == {"sin_iniciar", "revision"}
     assert {c["proceso"] for c in respuesta.json()} == {"segunda"} and all(set(c["segunda"]) == SEGUNDA for c in respuesta.json())
     # el tope absoluto vale en una máquina libre; con carga se escala con lo que costó la primera lista, medida igual
-    limite = max(0.05, frio_t / 3)
+    limite = max(escalar(0.05), frio_t / 3)
     assert mejor < limite, f"{mejor * 1000:.1f} ms (límite {limite * 1000:.1f} ms; lista fría {frio_t * 1000:.1f} ms)"
 
 
@@ -1082,7 +1083,7 @@ def test_el_arranque_calienta_la_cache_aunque_un_caso_falle(tmp_path, monkeypatc
     with caplog.at_level("WARNING", logger="tutela2.resumen_caso"):
         with TestClient(server.app, base_url="http://127.0.0.1") as cliente:
             hilo = server.app.state.calentamiento
-            hilo.join(30)
+            hilo.join(escalar(30))
             assert not hilo.is_alive() and hilo.daemon
             assert cliente.get("/healthz").json() == {"status": "ok"}
     for nombre in ("uno", "roto", "tres"):
@@ -1097,11 +1098,11 @@ def test_el_arranque_con_cache_vigente_no_reconstruye(tmp_path, monkeypatch, lla
     casos = _casos_para_calentar(tmp_path)
     monkeypatch.setenv("CASOS_DIR", str(casos))
     with TestClient(server.app, base_url="http://127.0.0.1"):
-        server.app.state.calentamiento.join(30)
+        server.app.state.calentamiento.join(escalar(30))
     despues_del_primero = llamadas_estado["n"]
     assert despues_del_primero >= 4
     with TestClient(server.app, base_url="http://127.0.0.1"):
-        server.app.state.calentamiento.join(30)
+        server.app.state.calentamiento.join(escalar(30))
     assert llamadas_estado["n"] == despues_del_primero
 
 
@@ -1109,7 +1110,7 @@ def test_el_arranque_no_falla_ni_crea_la_carpeta_si_casos_dir_no_existe(tmp_path
     casos = tmp_path / "no_existe"
     monkeypatch.setenv("CASOS_DIR", str(casos))
     with TestClient(server.app, base_url="http://127.0.0.1") as cliente:
-        server.app.state.calentamiento.join(30)
+        server.app.state.calentamiento.join(escalar(30))
         assert not server.app.state.calentamiento.is_alive()
         assert cliente.get("/healthz").status_code == 200
         assert cliente.get("/api/casos").json() == []
@@ -1121,7 +1122,7 @@ def test_el_arranque_no_espera_al_calentamiento_y_tolera_que_este_falle(tmp_path
     suelta = threading.Event()
 
     def lento(raiz):
-        suelta.wait(30)
+        suelta.wait(escalar(30))
         raise OSError("sin permisos")
 
     monkeypatch.setattr(resumen_caso, "calentar", lento)
@@ -1131,7 +1132,7 @@ def test_el_arranque_no_espera_al_calentamiento_y_tolera_que_este_falle(tmp_path
             assert hilo.is_alive()
             assert cliente.get("/healthz").status_code == 200
             suelta.set()
-            hilo.join(30)
+            hilo.join(escalar(30))
             assert not hilo.is_alive()
     assert any("caché de resúmenes" in r.getMessage() for r in caplog.records)
 
@@ -1158,7 +1159,7 @@ def _en_paralelo(n: int, tarea) -> list:
 
     def corre(i: int) -> None:
         try:
-            salida.wait(10)
+            salida.wait(escalar(10))
             salidas[i] = tarea(i)
         except BaseException as exc:
             errores.append(exc)
@@ -1167,7 +1168,7 @@ def _en_paralelo(n: int, tarea) -> list:
     for h in hilos:
         h.start()
     for h in hilos:
-        h.join(30)
+        h.join(escalar(30))
     assert not errores, errores
     assert not any(h.is_alive() for h in hilos)
     return salidas
@@ -1204,13 +1205,13 @@ def test_quien_espera_reconstruye_si_el_caso_cambio_mientras_tanto(caso, monkeyp
         llamadas.append(1)
         if len(llamadas) == 1:
             dentro.set()
-            assert suelta.wait(10)
+            assert suelta.wait(escalar(10))
         return real(caso_dir)
 
     monkeypatch.setattr(api, "estado", con_pausa)
     primero = threading.Thread(target=resumen_caso.leer, args=(caso,))
     primero.start()
-    assert dentro.wait(10)
+    assert dentro.wait(escalar(10))
     segundo_resultado: list[dict] = []
     segundo = threading.Thread(target=lambda: segundo_resultado.append(resumen_caso.leer(caso)))
     segundo.start()
@@ -1218,8 +1219,8 @@ def test_quien_espera_reconstruye_si_el_caso_cambio_mientras_tanto(caso, monkeyp
     assert len(llamadas) == 1
     _tocar(caso / "caso.json")
     suelta.set()
-    primero.join(10)
-    segundo.join(10)
+    primero.join(escalar(10))
+    segundo.join(escalar(10))
     assert not primero.is_alive() and not segundo.is_alive()
     assert len(llamadas) == 2
     assert segundo_resultado[0]["estado"] == "revision"

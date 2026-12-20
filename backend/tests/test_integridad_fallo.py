@@ -13,6 +13,7 @@ import pytest
 from docx import Document
 from fastapi.testclient import TestClient
 from test_graph import DECISION, FALLO_DOCX, ClienteConGuionDeCaso, ClienteCorrupto, Verificador, ingesta_sintetica
+from rendimiento import escalar
 
 from tutela2 import api, decision_vista, graph, ingest, jev, llm, render, server
 from tutela2 import citas as citas_real
@@ -281,7 +282,7 @@ def test_la_ruta_run_rehace_el_caso_concreto_como_una_ejecucion_con_seguimiento(
 
     r = http.post(f"{url}/run", json={"cmd": "rehacer_caso"})
     assert r.status_code == 200, r.text
-    assert fin.wait(timeout=20)
+    assert fin.wait(timeout=escalar(20))
     trabajo = http.get(f"/api/jobs/{r.json()['job_id']}").json()
     assert trabajo["estado"] == "terminado", trabajo["error"]
     assert trabajo["cmd"] == "rehacer_caso"
