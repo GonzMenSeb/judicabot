@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ipaddress
+import os
 import socket
 from pathlib import Path
 
@@ -75,6 +76,32 @@ def red_bloqueada() -> list[str]:
         mp.setattr(socket.socket, "connect", connect)
         yield intentos
     assert not intentos, f"La prueba intentó usar la red: {intentos}"
+
+
+@pytest.fixture(scope="session")
+def memoria_del_equipo(tmp_path_factory) -> Path:
+    carpeta = tmp_path_factory.mktemp("equipo")
+    (carpeta / "meminfo").write_text("MemTotal:       16777216 kB\n", encoding="utf-8")
+    return carpeta
+
+
+@pytest.fixture(autouse=True)
+def recursos_del_equipo(memoria_del_equipo):
+    """El plan del OCR (trabajadores, presupuesto de memoria, tope de píxeles) sale del cgroup y de las CPU de la máquina que corre
+    las pruebas: aquí es siempre el de un equipo de 16 GiB sin cgroup, para que ningún resultado dependa del contenedor de CI.
+
+    Va con ``MonkeyPatch.context`` por la misma razón que ``sin_cache_heredada``: no pide la fixture ``monkeypatch``."""
+    from tutela2 import recursos
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(recursos, "RAIZ_CGROUP", memoria_del_equipo / "sin-cgroup")
+        mp.setattr(recursos, "PROCESO_CGROUP", memoria_del_equipo / "sin-proceso")
+        mp.setattr(recursos, "MEMINFO", memoria_del_equipo / "meminfo")
+        mp.setattr(os, "sched_getaffinity", lambda pid: set(range(8)), raising=False)
+        mp.delenv(recursos.VARIABLE_TRABAJADORES, raising=False)
+        recursos.reiniciar_plan()
+        yield
+    recursos.reiniciar_plan()
 
 
 @pytest.fixture(autouse=True)

@@ -3,6 +3,7 @@ from __future__ import annotations
 import functools
 import importlib
 import ipaddress
+import json
 import logging
 import os
 import re
@@ -14,6 +15,7 @@ import unicodedata
 import uuid
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, AsyncIterator, Callable, Literal, NoReturn
 
@@ -28,7 +30,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.types import Receive, Scope, Send
 
-from tutela2 import acceso, agregar, almacenamiento, hosts
+from tutela2 import acceso, agregar, almacenamiento, hosts, recursos
 from tutela2 import config as cfgmod
 from tutela2 import fallos, festivos, termino, validacion
 from tutela2.config import Config
@@ -50,6 +52,51 @@ _LOCK = threading.Lock()
 # Comandos que ejecutan el grafo: mientras uno corre, ``hilo.sqlite`` solo tiene checkpoints intermedios.
 CMDS_GRAFO = frozenset({"iniciar", "continuar", "decidir", "rehacer_caso", "regenerar_fallo"})
 _JOB_ACTUAL: ContextVar[str | None] = ContextVar("job_actual", default=None)
+
+ARCHIVO_ARRANQUE = "servidor.json"
+
+
+def _ruta_arranque() -> Path:
+    """Junto a la caché (en la imagen Docker, dentro del volumen de datos), no entre los casos."""
+    return Config().cache_dir_path() / ARCHIVO_ARRANQUE
+
+
+def _ahora() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _marcar_arranque() -> None:
+    """Anota en la carpeta de caché que el servidor arrancó y avisa si el anterior no se apagó con orden.
+
+    Un proceso al que el sistema mata por falta de memoria (OOM) o con kill -9 no escribe nada al morir; la anotación que dejó
+    sin «apagado» es la única huella, y es lo que permite decir, al volver a arrancar, que lo que estaba en curso quedó interrumpido."""
+    ruta = _ruta_arranque()
+    try:
+        previo = json.loads(ruta.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        previo = None
+    if isinstance(previo, dict) and previo.get("inicio") and not previo.get("apagado"):
+        log.warning(
+            "El servidor anterior (iniciado %s) no terminó con un apagado ordenado: lo habitual es que el sistema lo cortara por falta "
+            "de memoria (OOM) o que lo matara con kill. Las ejecuciones que tenía en curso quedaron interrumpidas; cada caso afectado "
+            "ofrece «Continuar» (o «Volver a leer el expediente» en la lectura), y nada se reanuda solo.",
+            str(previo["inicio"])[:40],
+        )
+    try:
+        almacenamiento.escribir_atomico(ruta, json.dumps({"inicio": _ahora(), "apagado": None, "revision": os.environ.get("JUDICABOT_REVISION") or None}))
+    except OSError as e:
+        log.warning("No se pudo anotar el arranque en %s: %s", ruta, e.strerror or e)
+
+
+def _marcar_apagado() -> None:
+    ruta = _ruta_arranque()
+    try:
+        actual = json.loads(ruta.read_text(encoding="utf-8"))
+        if isinstance(actual, dict) and actual.get("inicio"):
+            almacenamiento.escribir_atomico(ruta, json.dumps({**actual, "apagado": _ahora()}))
+    except (OSError, ValueError):
+        pass
+
 
 def _calentar_resumenes() -> None:
     from tutela2 import papelera, resumen_caso
@@ -76,6 +123,7 @@ async def _ciclo_de_vida(aplicacion: FastAPI) -> AsyncIterator[None]:
         yield
     finally:
         vigencia.COLA.detener()
+        _marcar_apagado()
 
 
 app = FastAPI(title="Tutela 2ª instancia", lifespan=_ciclo_de_vida)
@@ -979,6 +1027,10 @@ def main() -> None:
     except almacenamiento.ErrorAlmacenamiento as e:
         log.warning("%s Se sigue sin caché: el OCR se repetirá en cada lectura y no se podrá guardar el dataset de sentencias.", e)
     proveedores.registrar_arranque(_preferencias())
+    from tutela2 import ingest
+
+    recursos.registrar_plan(tope_pixeles=ingest.MAX_PIXELES_OCR)
+    _marcar_arranque()
     uvicorn.run(app, host=host, port=puerto, proxy_headers=bool(proxies), forwarded_allow_ips=proxies)
 
 
