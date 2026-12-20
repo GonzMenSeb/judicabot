@@ -212,6 +212,17 @@ def _todos_requeridos(schema: dict[str, Any]) -> None:
     schema["required"] = list(schema.get("properties", {}))
 
 
+def _reparo_ids_requerido(schema: dict[str, Any]) -> None:
+    """El campo conserva su valor por defecto al validar, pero el esquema que ve el modelo lo pide siempre: con un campo
+    opcional, la salida estructurada puede omitirlo y todos los párrafos llegan sin los reparos que tratan."""
+    schema["required"] = list(dict.fromkeys([*schema.get("required", []), "reparo_ids"]))
+
+
+_DESCRIPCION_REPARO_IDS = (
+    "Identificadores (R1, R2, ...) de los reparos que trata; vacío solo si no trata ninguno (por ejemplo, la procedibilidad)"
+)
+
+
 class MetadatosLLM(BaseModel):
     model_config = ConfigDict(json_schema_extra=_todos_requeridos)
 
@@ -307,8 +318,10 @@ class CitaPropuesta(BaseModel):
 
 
 class BloqueLLM(BaseModel):
+    model_config = ConfigDict(json_schema_extra=_reparo_ids_requerido)
+
     titulo: str
-    reparo_ids: list[str] = []
+    reparo_ids: list[str] = Field([], description=_DESCRIPCION_REPARO_IDS)
     texto: str = Field(description="Prosa doctrinal con marcadores [[CITA:id]] donde se invoca cada sentencia")
     banco_id: Optional[str] = None
 
@@ -527,7 +540,9 @@ class ApoderadosLLM(_EstrictoLLM):
 
 
 class ParrafoLLM(BaseModel):
-    reparo_ids: list[str] = []
+    model_config = ConfigDict(json_schema_extra=_reparo_ids_requerido)
+
+    reparo_ids: list[str] = Field([], description=_DESCRIPCION_REPARO_IDS)
     texto: str = Field(description="Prosa argumentativa; solo puede citar con marcadores [[CITA:id]] de citas ya verificadas")
 
 

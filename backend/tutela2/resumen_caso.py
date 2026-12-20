@@ -51,8 +51,10 @@ cachean: _completo los calcula en cada lectura con termino.hoy(), y por ello tod
 (leer, actualizar, resumen_de_error y, a partir de ellos, con_job) los trae al día. Son None si el caso terminó o no
 hay término.
 
-VERSION 4: el resumen cacheado trae además radicado_1a (3 trajo creado y termino). Un caché de otra versión, o con otras
-claves, se descarta en _leer_cache y se reconstruye al leerlo o, al arrancar, en calentar.
+VERSION 4: el resumen cacheado trae además radicado_1a (3 trajo creado y termino). VERSION 5: «terminado» exige la decisión y los
+archivos finales, y un paso cuyo resultado se guardó sin cerrarse es un caso interrumpido (api._clasificar_caso): un caché de la
+versión anterior puede traer «terminado» para un caso sin decisión y, mientras su firma coincida, se seguiría sirviendo.
+Un caché de otra versión, o con otras claves, se descarta en _leer_cache y se reconstruye al leerlo o, al arrancar, en calentar.
 """
 
 from __future__ import annotations
@@ -77,7 +79,7 @@ log = logging.getLogger("tutela2.resumen_caso")
 
 ARCHIVO = ".resumen.json"
 NOMBRE = ".nombre"
-VERSION = 4
+VERSION = 5
 VENTANA_NS = 10_000_000
 INTENTOS_ASENTAR = 5
 PROCESO = "segunda"

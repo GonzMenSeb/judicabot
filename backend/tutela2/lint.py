@@ -1231,21 +1231,112 @@ def coherencia_decision(caso: CasoConcretoLLM, decision: Decision) -> list[str]:
     return msgs
 
 
+FRAGMENTO_SIN_ETIQUETAS = "en reparo_ids los reparos que trata"
+"""Parte fija del mensaje que pide etiquetar los párrafos; graph la usa para no repetir la llamada con la misma lista."""
+
+MIN_RAICES_REPARO = 3
+UMBRAL_RAICES_REPARO = 0.5
+_ORDINALES_DE_REPARO = {"primer": 1, "segund": 2, "tercer": 3, "cuart": 4, "quint": 5, "sext": 6, "septim": 7, "octav": 8, "noven": 9, "decim": 10}
+_ORDINAL_DE_REPARO = re.compile(r"\b(primer|segund|tercer|cuart|quint|sext|septim|octav|noven|decim)(?:o|a|os|as)?\s+reparo")
+_NUMERO_DE_REPARO = re.compile(r"\breparos?\s+(?:numero\s+)?(\d{1,2})\b")
+_PALABRAS_COMUNES = frozenset(
+    "reparo reparos impugnante impugnacion impugna fallo primera instancia decision tutela accion accionante accionada derecho "
+    "derechos senala sostiene considera argumenta afirma alega manifiesta porque segun sobre cuando donde dicho dicha mismo "
+    "misma tambien ademas pretende solicita juez despacho entonces tiene tienen debe deben ellos ellas esta esto estos estas".split()
+)
+
+
+def _raices_de_reparo(texto: str) -> set[str]:
+    return {
+        p[:6]
+        for p in normalizar_texto(_MARCADOR_CUALQUIERA.sub(" ", texto), False).split()
+        if len(p) >= 5 and p not in _PALABRAS_COMUNES
+    }
+
+
+def reparos_tratados_en_el_texto(textos: Iterable[str], reparos: Iterable[Reparo | str]) -> set[str]:
+    """Los reparos que algún texto trata, por lo que dice y no por las etiquetas: nombra su identificador («R3»), lo cita por su
+    número o su ordinal («el tercer reparo»), o recoge al menos la mitad (y tres) de las raíces que distinguen su síntesis."""
+    textos = list(textos)
+    reparos = list(reparos)
+    sintesis = {r.id: _raices_de_reparo(r.sintesis) for r in reparos if not isinstance(r, str)}
+    frecuencia = {raiz: sum(raiz in s for s in sintesis.values()) for s in sintesis.values() for raiz in s}
+    limite = max(1, len(sintesis) // 2)
+    distintivas = {id_: {x for x in s if frecuencia[x] <= limite} for id_, s in sintesis.items()}
+    numeros: set[int] = set()
+    for texto in textos:
+        plano = normalizar_texto(_MARCADOR_CUALQUIERA.sub(" ", texto), False)
+        numeros |= {_ORDINALES_DE_REPARO[m] for m in _ORDINAL_DE_REPARO.findall(plano)}
+        numeros |= {int(m) for m in _NUMERO_DE_REPARO.findall(plano)}
+    raices = [_raices_de_reparo(t) for t in textos]
+    tratados: set[str] = set()
+    for r in reparos:
+        id_ = r if isinstance(r, str) else r.id
+        numero = int(id_[1:]) if re.fullmatch(r"R\d{1,2}", id_) else None
+        if numero in numeros or any(re.search(rf"(?<![A-Za-z0-9]){re.escape(id_)}(?![0-9])", t) for t in textos):
+            tratados.add(id_)
+            continue
+        propias = distintivas.get(id_) or set()
+        minimo = min(MIN_RAICES_REPARO, len(propias))
+        if propias and any(len(propias & g) >= max(minimo, UMBRAL_RAICES_REPARO * len(propias)) for g in raices):
+            tratados.add(id_)
+    return tratados
+
+
+def _aviso_sin_etiquetas(
+    n: int, donde: str, unidad: tuple[str, str], pendientes: list[str], tratados: set[str], exigir: bool
+) -> str:
+    sujeto = f"el único {unidad[0]} no indica" if n == 1 else f"ninguno de los {n} {unidad[1]} indica"
+    if exigir:
+        return (
+            f"{BLOQUEA}{_mayuscula_inicial(donde)}: {sujeto} {FRAGMENTO_SIN_ETIQUETAS}. Indique en cada {unidad[0]}, en reparo_ids, los "
+            f"reparos ({', '.join(pendientes)}) que resuelve; solo puede quedar vacío el {unidad[0]} que no resuelve ninguno (por "
+            "ejemplo, el de procedibilidad o el del plazo de las órdenes)."
+        )
+    vistos = [r for r in pendientes if r in tratados]
+    sin_rastro = [r for r in pendientes if r not in tratados]
+    if not sin_rastro:
+        por_texto = f"Por el texto, parece tratar {_lista_de_reparos(vistos)}; compruébelo antes de firmar."
+    elif vistos:
+        por_texto = (
+            f"Por el texto, parece tratar {_lista_de_reparos(vistos)}, pero no se encontró ninguna referencia a "
+            f"{_lista_de_reparos(sin_rastro)}: revise si falta antes de firmar."
+        )
+    else:
+        por_texto = "Por el texto tampoco se encontró ninguna referencia a los reparos: revíselo antes de firmar."
+    return (
+        f"{ALERTA}{_mayuscula_inicial(donde)}: el modelo no etiquetó los {unidad[1]} ({sujeto} {FRAGMENTO_SIN_ETIQUETAS}), así que la "
+        f"cobertura de los reparos y que cada argumento cierre con la regla de V que lo respalda no se pudieron comprobar con "
+        f"las etiquetas. {por_texto}"
+    )
+
+
 def cobertura_reparos(
     parrafos_reparo_ids: Iterable[str | Iterable[str]],
     reparos: Iterable[Reparo | str],
     decision: Decision | None = None,
+    *,
+    textos: Iterable[str] | None = None,
+    donde: str = "caso concreto",
+    unidad: tuple[str, str] = ("párrafo", "párrafos"),
+    exigir_etiquetas: bool = False,
 ) -> list[str]:
-    tratados: set[str] = set()
-    for item in parrafos_reparo_ids:
-        tratados.update([item] if isinstance(item, str) else item)
+    """Los reparos que ningún párrafo ni bloque dice tratar, uno por uno.
+
+    Con ``textos`` (el de cada párrafo, en el mismo orden) y todos los párrafos sin ``reparo_ids``, la salida está mal formada:
+    no se dice que cada reparo falte, sino una sola vez que el modelo no etiquetó (y, por el texto, qué reparos parece tratar).
+    Con ``exigir_etiquetas`` ese único mensaje bloquea, para pedirle al modelo que los etiquete."""
+    grupos = [[item] if isinstance(item, str) else list(item) for item in parrafos_reparo_ids]
+    reparos = list(reparos)
     absorbidos = {d.reparo_id for d in decision.por_reparo if d.disposicion == "ABSORBIDO"} if decision else set()
-    msgs: list[str] = []
-    for r in reparos:
-        id_ = r if isinstance(r, str) else r.id
-        if id_ not in tratados and id_ not in absorbidos:
-            msgs.append(f"{ALERTA}El reparo {id_} no se trata en ningún párrafo ni bloque.")
-    return msgs
+    pendientes = [r if isinstance(r, str) else r.id for r in reparos]
+    pendientes = [id_ for id_ in pendientes if id_ not in absorbidos]
+    if textos is not None and grupos and pendientes and not any(grupos):
+        por_tratar = [r for r in reparos if (r if isinstance(r, str) else r.id) in pendientes]
+        tratados = set() if exigir_etiquetas else reparos_tratados_en_el_texto(textos, por_tratar)
+        return [_aviso_sin_etiquetas(len(grupos), donde, unidad, pendientes, tratados, exigir_etiquetas)]
+    tratados = {id_ for grupo in grupos for id_ in grupo}
+    return [f"{ALERTA}El reparo {id_} no se trata en ningún párrafo ni bloque." for id_ in pendientes if id_ not in tratados]
 
 
 def extension(texto: str, rango: list[int] | tuple[int, int], campo: str) -> list[str]:

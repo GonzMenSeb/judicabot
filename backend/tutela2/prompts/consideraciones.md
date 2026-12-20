@@ -56,7 +56,7 @@ Las citas siguen la jerarquía del despacho. Decide primero las citas (el campo 
 
 # Estilo
 
-Tercera persona, prosa corrida y formal, de párrafos bien construidos. Sin viñetas, listas, subtítulos, negritas ni rótulos. Separa los párrafos con una línea en blanco.
+Tercera persona, prosa corrida y formal, de párrafos bien construidos. Sin viñetas, listas, subtítulos, negritas ni rótulos. Separa los párrafos con una línea en blanco. Todo lo que escribes es texto del fallo: ningún identificador ni marca de control o de relleno (palabras en mayúscula unidas por guiones bajos, texto entre llaves o ángulos, texto de ejemplo); si algo no consta, redacta sin ello.
 
 # Correcciones
 
