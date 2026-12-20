@@ -22,6 +22,7 @@ from pydantic import BaseModel, ValidationError
 from tutela2 import fallos, formato_b, formulas, normas, prompts, termino, vista
 from tutela2.apoderados import es_particula, plegar, tokens_nombre
 from tutela2.config import Config
+from tutela2.cuentas import cuenta
 from tutela2.ediciones import parrafos
 from tutela2.formulas import encabezado_decision as decision_encabezado
 from tutela2.letras import MESES, fecha_corta, fecha_larga, numero_a_letras
@@ -1091,7 +1092,7 @@ def _tabla_citas(d: _Docx, citas: list[CitaVerificada]) -> None:
     else:
         conteo = {e: sum(1 for x in citas if x.estado == e) for e in ("ok", "alerta", "rechazada")}
         d.parrafo(
-            f"{len(citas)} citas: {conteo['ok']} ok, {conteo['alerta']} con alerta, "
+            f"{cuenta(len(citas), 'cita')}: {conteo['ok']} ok, {conteo['alerta']} con alerta, "
             f"{conteo['rechazada']} {'rechazada' if conteo['rechazada'] == 1 else 'rechazadas'}.",
             alinear="i",
         )

@@ -88,6 +88,19 @@ describe("Fallo con reglas de calidad sin cumplir", () => {
     expect(within(aside).queryByText(/Se agotaron/)).toBeNull();
   });
 
+  it("con un solo intento el aviso de que se agotó tampoco aparece entre las alertas del proceso", async () => {
+    const uno = "ALERTA: Se agotó el único intento de caso_concreto sin resolver los errores bloqueantes; revise manualmente.";
+    servidor.estado = estadoTerminado({
+      reglas_sin_cumplir: { caso_concreto: [BLOQUEO] },
+      alertas: { ingesta: ["Una página no tiene texto."], caso_concreto: [BLOQUEO, uno] },
+    });
+    render(<Fallo caso="c1" />);
+    await screen.findByText("Requiere revisión: el fallo se generó con reglas de calidad sin cumplir");
+    const aside = screen.getByRole("complementary", { name: "Descargas" });
+    expect(within(aside).getByText(/El proceso registró 1 alerta/)).toBeTruthy();
+    expect(within(aside).queryByText(/único intento/)).toBeNull();
+  });
+
   it("sin reglas sin cumplir no muestra el aviso y el fallo figura como generado", async () => {
     render(<Fallo caso="c1" />);
     expect(await screen.findByText("Fallo generado")).toBeTruthy();

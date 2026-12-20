@@ -1106,6 +1106,16 @@ export interface components {
         };
         /** CasoRef */
         CasoRef: {
+            /**
+             * Actualizado
+             * @description Su última actividad (ISO 8601): el respaldo de ``creado`` en los casos anteriores a ese dato.
+             */
+            actualizado?: string | null;
+            /**
+             * Creado
+             * @description Cuándo se creó ese caso (ISO 8601), si se sabe: la lista lo usa para distinguir casos del mismo nombre.
+             */
+            creado?: string | null;
             /** Id */
             id: string;
             /** Nombre */

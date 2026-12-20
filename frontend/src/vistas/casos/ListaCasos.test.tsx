@@ -695,6 +695,25 @@ describe("ListaCasos: expediente subido más de una vez (#33)", () => {
     expect(screen.getAllByText("Repetido")).toHaveLength(1);
   });
 
+  it("con dos casos del mismo nombre el título dice cuándo se creó cada uno, para distinguirlos", () => {
+    const nombre = "01PrimeraInstancia";
+    const casos = CASOS.map((c) =>
+      c.id === "quintero-bedoya"
+        ? {
+            ...c,
+            nombre,
+            creado: "2026-12-18T15:20:00-05:00",
+            mismo_radicado: [{ id: "quintero-bedoya-2", nombre, creado: "2026-12-19T09:05:00-05:00", actualizado: "2026-12-19T09:30:00-05:00" }],
+          }
+        : c,
+    );
+    render(<ListaCasos casos={casos} proceso="segunda" />);
+    const ficha = screen.getByRole("link", { name: `Decidir: ${nombre}` }).closest("article") as HTMLElement;
+    expect(within(ficha).getByText("Repetido").getAttribute("title")).toBe(
+      "Mismo radicado que «01PrimeraInstancia» (creado el 19 dic. 2026, 9:05 a. m.). Este caso: «01PrimeraInstancia» (creado el 18 dic. 2026, 3:20 p. m.)",
+    );
+  });
+
   it("sin repetidos no hay chip", () => {
     render(<ListaCasos casos={CASOS} proceso="segunda" />);
     expect(screen.queryByText("Repetido")).toBeNull();

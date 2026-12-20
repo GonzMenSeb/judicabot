@@ -39,6 +39,7 @@ from .clasificar import plano as _plano
 from . import almacenamiento, contexto_documentos, eventos
 from .config import VARIABLE_CACHE, Config
 from .contexto_documentos import AVISO_REVISAR
+from .cuentas import cuenta
 from .jev import JevClient, cliente_jev
 from .jev_roles import OpinionRol, aplicar, segunda_opinion
 from .letras import letras_a_entero, letras_a_numero
@@ -424,10 +425,6 @@ def _necesita_ocr(ruta: Path, paginas: list[Pagina]) -> bool:
     return ruta.suffix.lower() == ".pdf" and any(p.sin_texto for p in paginas)
 
 
-def _cuenta(n: int, uno: str, varios: str) -> str:
-    return f"{n} {uno if n == 1 else varios}"
-
-
 def _emitir_documento(d: Doc, paginas: list[Pagina], alertas: list[str], _motivo: str, n_hecho: int, n_total: int) -> None:
     n_ocr = sum(1 for p in paginas if p.ocr)
     n_sin = sum(1 for p in paginas if p.sin_texto)
@@ -435,7 +432,7 @@ def _emitir_documento(d: Doc, paginas: list[Pagina], alertas: list[str], _motivo
         "ingesta",
         "lee",
         f"{d.ruta}: {len(paginas)} página{'' if len(paginas) == 1 else 's'}"
-        + (f", {n_ocr} leídas con OCR" if n_ocr else "")
+        + (f", {n_ocr} {'leída' if n_ocr == 1 else 'leídas'} con OCR" if n_ocr else "")
         + (f", {n_sin} sin texto legible" if n_sin else "")
         + ".",
         {
@@ -508,8 +505,8 @@ def _leer_con_ocr(
     eventos.emitir(
         "ingesta",
         "lee",
-        f"OCR: {_cuenta(len(indices), 'documento escaneado', 'documentos escaneados')}, "
-        f"{_cuenta(total, 'página', 'páginas')} por leer"
+        f"OCR: {cuenta(len(indices), 'documento escaneado', 'documentos escaneados')}, "
+        f"{cuenta(total, 'página', 'páginas')} por leer"
         + (f" ({hecho} ya en caché)" if hecho else "")
         + ".",
         {"ocr_documentos": len(indices), "ocr_paginas": total, "desde_cache": hecho},
@@ -609,7 +606,7 @@ def _leer_con_ocr(
         quienes = ", ".join(f"«{n}»" for n in nombres[:3]) + (f" y {len(nombres) - 3} más" if len(nombres) > 3 else "")
         leidos[sin_tiempo[0][0]][1].append(
             f"Se agotó el tiempo máximo del OCR del expediente ({OCR_TIMEOUT_EXPEDIENTE_S / 60:g} min): quedaron sin leer "
-            f"{_cuenta(sum(n for _, n in sin_tiempo), 'página', 'páginas')} de {_cuenta(len(sin_tiempo), 'documento escaneado', 'documentos escaneados')} "
+            f"{cuenta(sum(n for _, n in sin_tiempo), 'página', 'páginas')} de {cuenta(len(sin_tiempo), 'documento escaneado', 'documentos escaneados')} "
             f"({quienes}). Lo ya leído queda guardado: use «Volver a leer el expediente» para continuar desde ahí."
         )
         eventos.emitir(
@@ -1773,7 +1770,7 @@ def _derivar(
         if d.rol == "fallo_a_quo" and not d.ruido and d.rol_origen == "contenido" and largo_visible(d) < MIN_CHARS_FALLO:
             derivadas.append(
                 f"{d.doc_id} {d.nombre}: se tomó como fallo de primera instancia aunque es corto ({miles(largo_visible(d))} caracteres, "
-                f"{len(d.paginas)} páginas): trae los títulos y el cierre de una sentencia de tutela. Verifique que sea la sentencia "
+                f"{cuenta(len(d.paginas), 'página')}): trae los títulos y el cierre de una sentencia de tutela. Verifique que sea la sentencia "
                 "y no otra providencia; si no lo es, cámbiele el rol."
             )
     for rol in faltantes:
@@ -1839,7 +1836,12 @@ def reaplicar(ing: Ingesta, roles: dict[str, Rol]) -> Ingesta:
             d.evidencia = "Rol fijado por el usuario."
     fijados = {d.doc_id: d.rol for d in docs if d.rol_origen == "usuario"}
     if fijados:
-        eventos.emitir("ingesta", "lee", f"Se conservan {len(fijados)} roles fijados por el usuario.", {"roles": fijados})
+        eventos.emitir(
+            "ingesta",
+            "lee",
+            f"{'Se conserva' if len(fijados) == 1 else 'Se conservan'} {cuenta(len(fijados), 'rol fijado', 'roles fijados')} por el usuario.",
+            {"roles": fijados},
+        )
     sin_jev_viejas = [a for a in ing.alertas_lectura if "Jev sugiere el rol" not in a]
     nueva = _derivar(docs, list(ing.ignorados), sin_jev_viejas, ing.llamadas_jev, ing.alertas_servidor)
     if fijados:
@@ -1909,7 +1911,12 @@ def _segunda_opinion_jev(
         eventos.emitir(
             "ingesta",
             "verifica",
-            f"Se conserva la opinión de Jev sobre {len(conservadas)} de {len(docs)} documentos ya leídos; solo se consulta por los {len(pendientes)} restantes.",
+            f"Se conserva la opinión de Jev sobre {len(conservadas)} de {cuenta(len(docs), 'documento ya leído', 'documentos ya leídos')}; "
+            + (
+                "no queda ningún documento por consultar."
+                if not pendientes
+                else f"solo se consulta por {'el restante' if len(pendientes) == 1 else f'los {len(pendientes)} restantes'}."
+            ),
             {"jev": "conservada", "conservadas": len(conservadas), "por_consultar": len(pendientes)},
         )
     if cliente is not None and pendientes:
@@ -1938,9 +1945,9 @@ def ingerir(caso_dir: Path, cfg: Config, jev: JevClient | None = None, previa: I
     eventos.emitir(
         "ingesta",
         "lee",
-        f"Se leen {len(archivos)} archivos de insumos ({', '.join(f'{n} {t}' for t, n in sorted(por_tipo.items())) or 'ninguno'})"
+        f"{'Se lee' if len(archivos) == 1 else 'Se leen'} {cuenta(len(archivos), 'archivo')} de insumos ({', '.join(f'{n} {t}' for t, n in sorted(por_tipo.items())) or 'ninguno'})"
         + (f"; {len(alertas_lectura)} con formato no soportado" if alertas_lectura else "")
-        + (f"; se ignoran {len(ignorados)} carpetas de segunda instancia" if ignorados else "")
+        + (f"; {'se ignora' if len(ignorados) == 1 else 'se ignoran'} {cuenta(len(ignorados), 'carpeta')} de segunda instancia" if ignorados else "")
         + ".",
         {"archivos": len(archivos), "por_tipo": dict(por_tipo), "no_soportados": len(alertas_lectura), "ignorados": ignorados},
     )
@@ -2007,8 +2014,8 @@ def ingerir(caso_dir: Path, cfg: Config, jev: JevClient | None = None, previa: I
         eventos.emitir(
             "ingesta",
             "verifica",
-            f"Segunda opinión de Jev (modo {cfg.jev.modo}): {len(llamadas_jev)} consultas, "
-            f"{con_opinion} de {len(docs)} documentos con rol propuesto, {len(del_modo)} alertas.",
+            f"Segunda opinión de Jev (modo {cfg.jev.modo}): {cuenta(len(llamadas_jev), 'consulta')}, "
+            f"{con_opinion} de {cuenta(len(docs), 'documento')} con rol propuesto, {cuenta(len(del_modo), 'alerta')}.",
             {"jev": "listo", "modo": cfg.jev.modo, "consultas": len(llamadas_jev), "con_opinion": con_opinion, "alertas": del_modo},
         )
     if cfg.jev.modo == "relleno":
@@ -2095,7 +2102,7 @@ def _emitir_faltantes(ing: Ingesta) -> None:
         "verifica",
         (" ".join(avisos) or f"Están los documentos obligatorios: {', '.join(ROLES_OBLIGATORIOS)}.")
         + (f" No se encontraron: {', '.join(ing.esperados_faltantes)}." if ing.esperados_faltantes else "")
-        + (f" {len(ing.alertas)} alertas de ingesta." if ing.alertas else ""),
+        + (f" {cuenta(len(ing.alertas), 'alerta')} de ingesta." if ing.alertas else ""),
         {"faltantes": ing.faltantes, "esperados_faltantes": ing.esperados_faltantes, "alertas": len(ing.alertas)},
     )
 
@@ -2117,7 +2124,14 @@ _CLAVES_APODERADOS = re.compile(
     r"apoderad|abogad|poderdante|\bpoder(?:es)?\s+(?:especial|general|amplio)|\b(?:confiero|otorgo|sustituyo|reasumo)\b"
     r"|\bt\.\s?p\.|\btp\b|tarjeta\s+profesional|representante\s+legal|sustitucion\s+de(?:l)?\s+poder"
 )
-_PRIORIDAD_CLAVE, _PRIORIDAD_BORDE = 0, 1
+_IDENTIFICA_ABOGADO = re.compile(r"\bt\.\s?p\.|\btp\b|tarjeta\s+profesional")
+_OTORGA_PODER = re.compile(
+    r"\b(?:confiero|otorgo|sustituyo|reasumo)\b|\b(?:confiere|otorga|sustituye)n?\s+(?:el\s+|un\s+)?poder\b"
+    r"|\bpoder\s+(?:especial|general|amplio)\b"
+)
+_NIVEL_FIRMA, _NIVEL_PODER, _NIVEL_CUERPO, _NIVEL_ANEXO, _NIVEL_CERTIFICADO = range(5)
+_MARGEN_TRUNCADO = 500
+_DOCS_EN_ALERTA = 4
 
 
 def es_pagina_certificado(p: Pagina) -> bool:
@@ -2138,42 +2152,69 @@ def paginas_para_apoderados(ing: Ingesta, max_chars: int = 150_000) -> tuple[str
     """Páginas del expediente que sirven para identificar a los abogados y sus poderes.
 
     Toma las páginas que nombran poderes, apoderados, abogados, tarjetas profesionales o
-    representantes legales; la primera y la última de cada escrito de parte, y todas las páginas
-    de certificados de existencia y representación (que ``texto_para_llm`` omite por ser ruido),
-    marcadas con ``ETIQUETA_CERTIFICADO``. Usa el formato ``### DOC`` / ``[p. N]`` de
-    ``texto_para_llm``, que no cambia. Si las páginas superan ``max_chars``, deja primero las
-    más pertinentes y devuelve una alerta con lo omitido.
+    representantes legales; la primera página de cada escrito de parte y la última de su texto
+    (donde se firma), y todas las páginas de certificados de existencia y representación (que
+    ``texto_para_llm`` omite por ser ruido), marcadas con ``ETIQUETA_CERTIFICADO``. Usa el
+    formato ``### DOC`` / ``[p. N]`` de ``texto_para_llm``, que no cambia.
+
+    Si las páginas superan ``max_chars``, el tope se llena por niveles, de lo que más identifica
+    a un abogado a lo que menos, y dentro de cada nivel por turnos entre los archivos, para que un
+    archivo largo no deje sin lugar a los demás: 1) la primera página (el oficio o la portada), la
+    última página del escrito (la firma) y las que traen una tarjeta profesional o un otorgamiento;
+    2) los poderes anexos (``contexto_documentos.paginas_accesorias`` los distingue del escrito);
+    3) el resto del texto del escrito que nombra apoderados o abogados; 4) los demás anexos; 5) los
+    certificados de existencia, que son los más largos. Devuelve una alerta con lo omitido.
     """
-    candidatas: list[tuple[int, int, int, Doc, Pagina]] = []
     docs = documentos_para_apoderados(ing)
+    candidatas: list[tuple[int, int, int, Doc, Pagina]] = []
     for i, d in enumerate(docs):
         legibles = [p for p in d.paginas if p.texto.strip() and not p.sin_texto]
-        bordes = {legibles[0].n, legibles[-1].n} if legibles and d.rol in ROLES_ESCRITOS else set()
+        accesorias = contexto_documentos.paginas_accesorias(d)
+        firma = [p.n for p in legibles if p.n not in accesorias and not es_pagina_certificado(p)]
+        bordes = {legibles[0].n, firma[-1] if firma else legibles[0].n} if legibles and d.rol in ROLES_ESCRITOS else set()
         for p in legibles:
-            if es_pagina_certificado(p) or _CLAVES_APODERADOS.search(_plano(p.texto)):
-                candidatas.append((_PRIORIDAD_CLAVE, i, p.n, d, p))
-            elif p.n in bordes:
-                candidatas.append((_PRIORIDAD_BORDE, i, p.n, d, p))
+            plano = _plano(p.texto)
+            if es_pagina_certificado(p):
+                nivel = _NIVEL_CERTIFICADO
+            elif not _CLAVES_APODERADOS.search(plano) and p.n not in bordes:
+                continue
+            elif p.n in accesorias:
+                nivel = _NIVEL_PODER if _OTORGA_PODER.search(plano) else _NIVEL_ANEXO
+            elif p.n in bordes or _IDENTIFICA_ABOGADO.search(plano) or _OTORGA_PODER.search(plano):
+                nivel = _NIVEL_FIRMA
+            else:
+                nivel = _NIVEL_CUERPO
+            candidatas.append((nivel, i, p.n, d, p))
 
     def encabezado(d: Doc) -> str:
         aviso = f"\n{AVISO_REVISAR}" if d.doc_id in ing.docs_revisar else ""
         return f"### DOC {d.doc_id} | {d.rol} | {d.nombre}{aviso}"
 
+    turnos: dict[tuple[int, int], int] = {}
+    ordenadas: list[tuple[int, int, int, int, Doc, Pagina]] = []
+    for nivel, i, n, d, p in sorted(candidatas, key=lambda c: c[:3]):
+        turno = turnos[(nivel, i)] = turnos.get((nivel, i), -1) + 1
+        ordenadas.append((nivel, turno, i, n, d, p))
+
     restante = max_chars
     elegidas: dict[int, dict[int, str]] = {}
-    omitidas, truncada = 0, False
-    for prioridad, i, n, d, p in sorted(candidatas, key=lambda c: c[:3]):
+    omitidas: dict[int, int] = {}
+    mas_alto = _NIVEL_CERTIFICADO + 1
+    truncada = False
+    for nivel, _, i, n, d, p in sorted(ordenadas, key=lambda c: c[:4]):
         rotulo = f"[p. {p.n}] {ETIQUETA_CERTIFICADO}" if es_pagina_certificado(p) else f"[p. {p.n}]"
         bloque = f"{rotulo}\n{p.texto}"
         extra = 0 if i in elegidas else len(encabezado(d)) + 3
         if len(bloque) + 1 + extra <= restante:
             elegidas.setdefault(i, {})[n] = bloque
             restante -= len(bloque) + 1 + extra
-        elif prioridad == _PRIORIDAD_CLAVE and restante - extra > 500:
+            continue
+        mas_alto = min(mas_alto, nivel)
+        if restante - extra > _MARGEN_TRUNCADO:
             elegidas.setdefault(i, {})[n] = bloque[: restante - extra - 30] + "\n[... TRUNCADO ...]"
             restante, truncada = 0, True
         else:
-            omitidas += 1
+            omitidas[i] = omitidas.get(i, 0) + 1
 
     bloques = [
         f"{encabezado(docs[i])}\n" + "\n".join(paginas[n] for n in sorted(paginas))
@@ -2181,8 +2222,23 @@ def paginas_para_apoderados(ing: Ingesta, max_chars: int = 150_000) -> tuple[str
     ]
     alertas: list[str] = []
     if omitidas or truncada:
+        total = sum(omitidas.values())
+        por_archivo = sorted(omitidas.items(), key=lambda t: (-t[1], t[0]))
+        detalle = ", ".join(f"{docs[i].doc_id}: {k}" for i, k in por_archivo[:_DOCS_EN_ALERTA])
+        if len(por_archivo) > _DOCS_EN_ALERTA:
+            detalle += f" y {len(por_archivo) - _DOCS_EN_ALERTA} archivos más"
+        partes = []
+        if total:
+            partes.append(f"se omitió 1 página ({detalle})" if total == 1 else f"se omitieron {total} páginas ({detalle})")
+        if truncada:
+            partes.append("se truncó una página")
+        cierre = (
+            "Las páginas con firma, tarjeta profesional o poder se enviaron completas; puede faltar un abogado que solo conste en las omitidas."
+            if mas_alto >= _NIVEL_CUERPO
+            else "Puede faltar algún abogado o poder."
+        )
         alertas.append(
             f"ALERTA: Identificación de apoderados: las páginas pertinentes superan el tope de {max_chars} caracteres; "
-            f"se omitieron {omitidas}{' y se truncó una' if truncada else ''}. Puede faltar algún abogado o poder."
+            f"{' y '.join(partes)}. {cierre}"
         )
     return "\n\n".join(bloques), alertas

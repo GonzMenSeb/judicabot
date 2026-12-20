@@ -8,6 +8,7 @@ from typing import get_args
 from . import eventos
 from .clasificar import EVIDENCIA_SIN_ROL, EVIDENCIA_SIN_TEXTO, MAX_EVIDENCIA, texto_cabecera
 from .config import Config
+from .cuentas import cuenta
 from .jev import ErrorJev, JevClient, RespuestaJev, como_error_jev, llamadas_de_consulta
 from .models import Doc, Rol
 
@@ -151,7 +152,7 @@ def segunda_opinion(
     eventos.emitir(
         "ingesta",
         "verifica",
-        f"Consultando la segunda opinión de Jev sobre {len(pendientes)} documentos "
+        f"Consultando la segunda opinión de Jev sobre {cuenta(len(pendientes), 'documento')} "
         f"(espera máxima de {cfg.jev.timeout_s:g} s por consulta; puede seguir sin Jev).",
         {"jev": "consultando", "documentos": len(pendientes), "timeout_s": cfg.jev.timeout_s},
     )

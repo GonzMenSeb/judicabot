@@ -33,12 +33,12 @@ export function explicarBloqueo(mensaje: string): string {
   const texto = mensaje.replace(/^BLOQUEA:\s*/, "").trim();
   const sinInstrucciones = CORTES_AL_MODELO.reduce((t, corte) => t.replace(corte, ""), texto).trim();
   let m: RegExpExecArray | null;
-  if ((m = /^Las consideraciones tienen (\d+) citas? verificadas?(?: distintas?)?; se exigen al menos (\d+)/.exec(texto))) {
+  if ((m = /^Las consideraciones tienen (\d+) citas? verificadas?(?: distintas?)?; se exigen? al menos (\d+)/.exec(texto))) {
     const [, tiene = "0", exige = "0"] = m;
     const n = Number(tiene);
     const noCuentan = [...texto.matchAll(/^- Cita (\S+) \((.+?)\):/gm)].map((c) => `${c[1]} (${c[2]})`);
     return (
-      `Las consideraciones tienen ${n === 1 ? "1 cita verificada" : `${n} citas verificadas`} y se exigen al menos ${exige}.` +
+      `Las consideraciones tienen ${n === 1 ? "1 cita verificada" : `${n} citas verificadas`} y ${exige === "1" ? "se exige" : "se exigen"} al menos ${exige}.` +
       (noCuentan.length > 0 ? ` Citas que no cuentan: ${noCuentan.join(", ")}.` : "")
     );
   }
@@ -91,12 +91,12 @@ const GUIA_ANTES_DE_DECIDIR: Partial<Record<NodoReglas, string>> = {
  * `null` si el mensaje es otro.
  */
 export function explicarAlerta(nodo: string, mensaje: string, bloquea: boolean): { nivel: "mal" | "alerta"; titulo: string; linea: string | null; lineaCompleta: true; detalle: null } | null {
-  const agotados = /^Se agotaron los (\d+) intentos de (\w+) sin resolver los errores bloqueantes; revise manualmente\.$/.exec(mensaje);
+  const agotados = /^Se agot(?:aron los (\d+) intentos|ó el único intento) de (\w+) sin resolver los errores bloqueantes; revise manualmente\.$/.exec(mensaje);
   if (agotados) {
     const etapa = ETAPAS.find(([n]) => n === agotados[2])?.[1];
     return {
       nivel: "alerta",
-      titulo: `El sistema agotó sus ${agotados[1]} intentos${etapa ? ` con ${etapa}` : ""}`,
+      titulo: `El sistema agotó ${agotados[1] ? `sus ${agotados[1]} intentos` : "su único intento"}${etapa ? ` con ${etapa}` : ""}`,
       linea: "Quedaron reglas de calidad sin cumplir: están en «Corregir antes de firmar».",
       lineaCompleta: true,
       detalle: null,

@@ -36,6 +36,7 @@ from functools import lru_cache
 from typing import Literal, NamedTuple
 
 from tutela2 import citas, ingest, lint
+from tutela2.contexto_documentos import rangos_paginas
 from tutela2.models import (
     AbogadoLLM,
     Apoderado,
@@ -65,6 +66,12 @@ MAX_PALABRAS_VENTANA = 60
 UMBRAL_PARTE = 0.8
 DIGITOS_CEDULA = (5, 10)
 DIGITOS_TARJETA = (3, 7)
+DIGITOS_TARJETA_RED = (3, 6)
+"""Dígitos de una tarjeta profesional para la red de seguridad: las vigentes llegan a seis; con siete es casi siempre una
+cédula o un NIT mal rotulado y su número no se escribe en una alerta."""
+DIGITOS_SIN_NOMBRE = 4
+"""Una tarjeta de menos dígitos que esos solo cuenta si consta junto a un nombre de persona."""
+MAX_TARJETAS_EN_ALERTA = 4
 
 SIN_CONSULTA_AUTOMATICA = "la vigencia de su tarjeta profesional no se puede consultar automáticamente"
 """Final de los motivos de la identificación que dicen que falta la cédula. ``estado_apoderados`` los
@@ -291,6 +298,23 @@ _NO_NOMBRES = frozenset(
     "no en con mayor edad identificado identificada portador portadora expedida expedido vecino vecina".split()
 )
 _NO_TOKENS = _PARTICULAS | _TRATAMIENTOS | _NO_NOMBRES
+_NO_NOMBRES_DE_TARJETA = _NO_TOKENS | frozenset(
+    "revisor fiscal contador contadora publico publica representante legal gerente presidente director directora secretario "
+    "secretaria jefe asesor asesora juridico juridica general suplente atentamente cordialmente respetuosamente cordial "
+    "senor senora juez magistrado magistrada honorable cc tp".split()
+)
+_LETRA_DE_NOMBRE = "A-Za-zÁÉÍÓÚÑÜáéíóúñü"
+_PALABRA_DE_NOMBRE = rf"[A-ZÁÉÍÓÚÑÜ][{_LETRA_DE_NOMBRE}'’]*"
+_RACHA_DE_NOMBRE = re.compile(
+    rf"(?<![{_LETRA_DE_NOMBRE}]){_PALABRA_DE_NOMBRE}(?:[ \xa0]+(?:(?:de|del|la|las|los|y|e)[ \xa0]+){{0,2}}{_PALABRA_DE_NOMBRE})*"
+)
+_ENTIDAD_TRAS_EL_NOMBRE = re.compile(
+    r"[ \xa0,.]*(?:s\.?\s?a\.?\s?s|s\.?\s?a|ltda|e\.?\s?s\.?\s?p|e\.?\s?p\.?\s?s|ips|s\.?\s?c\.?\s?a|s\.?\s?en\s?c)(?![a-z])",
+    re.I,
+)
+_CONTADOR = re.compile(r"\s?-\s?t(?![a-z0-9])")
+LINEAS_PREVIAS_DE_NOMBRE = 2
+VENTANA_NOMBRE_TRAS_TARJETA = 80
 
 
 @dataclass(frozen=True)
@@ -414,6 +438,51 @@ class _Hoja:
         if racha and cierra():
             return racha[0].ini
         return fin
+
+    def _nombres_en(self, a: int, b: int) -> list[str]:
+        """Los nombres de persona (dos palabras con inicial mayúscula o más, sin rótulos ni entidades) del tramo [a, b) del original."""
+        salida = []
+        for m in _RACHA_DE_NOMBRE.finditer(self.texto, a, b):
+            palabras = list(re.finditer(r"\S+", m.group()))
+            fin_real = m.start() + max((w.end() for w in palabras if len(w.group()) > 1), default=0)
+            while palabras and (len(palabras[0].group()) < 2 or plegar(palabras[0].group()) in _NO_NOMBRES_DE_TARJETA):
+                palabras.pop(0)
+            while palabras and (len(palabras[-1].group()) < 2 or plegar(palabras[-1].group()) in _NO_NOMBRES_DE_TARJETA):
+                palabras.pop()
+            if not palabras:
+                continue
+            nombre = " ".join(w.group() for w in palabras)
+            informativas = [w for w in palabras if plegar(w.group()) not in _NO_NOMBRES_DE_TARJETA]
+            if (
+                2 <= len(informativas) <= 6
+                and not es_juridica(nombre)
+                and not _ENTIDAD_TRAS_EL_NOMBRE.match(self.texto, fin_real)
+            ):
+                salida.append(nombre)
+        return salida
+
+    def nombre_junto(self, a: int, b: int, partes: list[str]) -> str | None:
+        """El nombre de la persona a quien pertenece lo que ocupa [a, b) del original (una tarjeta profesional), si consta junto a él:
+        el último nombre antes en su línea, el de una de las ``LINEAS_PREVIAS_DE_NOMBRE`` líneas anteriores (el bloque de firma
+        pone el nombre encima) o el primero después en su línea. Un nombre que es el de una de las partes no se toma."""
+        inicio = self.texto.rfind("\n", 0, a) + 1
+        fin = self.texto.find("\n", b)
+        fin = len(self.texto) if fin < 0 else fin
+        previas = []
+        corte = inicio
+        while corte > 0 and len(previas) < LINEAS_PREVIAS_DE_NOMBRE:
+            ini_previa = self.texto.rfind("\n", 0, corte - 1) + 1
+            if self.texto[ini_previa : corte - 1].strip():
+                previas.append((ini_previa, corte - 1))
+            corte = ini_previa
+        candidatos = [self._nombres_en(inicio, a)[::-1]]
+        candidatos += [self._nombres_en(ini, f)[::-1] for ini, f in previas]
+        candidatos.append(self._nombres_en(b, min(fin, b + VENTANA_NOMBRE_TRAS_TARJETA)))
+        for lista in candidatos:
+            for nombre in lista:
+                if not any(coincide_nombre(nombre, parte) for parte in partes):
+                    return nombre
+        return None
 
     def numeros(self, ini: int, fin: int) -> list[_Numero]:
         trozo = self.plegado[ini : min(len(self.plegado), fin + 20)]
@@ -966,7 +1035,8 @@ class _Verificador:
             cedula, tarjeta, _, _ = self.identificadores(ctx)
             if not self.buscar_poder(ctx, {d for d in (cedula, tarjeta) if d}):
                 ctx.motivos.append(
-                    f"No se halló poder para {parte_nombre or 'la parte representada'} en los {len(self.docs)} documentos revisados."
+                    f"No se halló poder para {parte_nombre or 'la parte representada'} en "
+                    f"{'el documento revisado' if len(self.docs) == 1 else f'los {len(self.docs)} documentos revisados'}."
                 )
         if not (ctx.menciones or ctx.poderes or ctx.ajenos) and not self.buscar_mencion(ctx):
             return None
@@ -1013,26 +1083,67 @@ class _Verificador:
         return list(salida.values())
 
     def red_de_seguridad(self, apoderados: list[Apoderado]) -> list[str]:
+        """Una alerta por archivo con las tarjetas profesionales de sus escritos que no son las de un apoderado identificado,
+        cada una con el nombre que consta junto a ella. Una tarjeta de tres dígitos sin nombre al lado no cuenta; un número
+        que ya se avisó en un archivo anterior no se repite."""
         cubiertas = {a.tarjeta for a in apoderados if a.tarjeta}
+        personas = [p.nombre for p in self.partes if not es_juridica(p.nombre)]
         vistas: set[str] = set()
         alertas: list[str] = []
         for d in self.docs.values():
             if d.rol not in ingest.ROLES_ESCRITOS or d.doc_id in self.ing.docs_revisar:
                 continue
+            hallazgos: dict[str, tuple[str | None, list[int]]] = {}
             for p in self.legibles(d):
                 if ingest.es_pagina_certificado(p):
                     continue
                 hoja = self.hoja(d, p)
                 for m in _ETIQUETA_TP.finditer(hoja.plegado):
                     tp = _digitos(m.group(1))
-                    if not DIGITOS_TARJETA[0] <= len(tp) <= DIGITOS_TARJETA[1] or tp in cubiertas or tp in vistas:
+                    if not DIGITOS_TARJETA_RED[0] <= len(tp) <= DIGITOS_TARJETA_RED[1] or tp in cubiertas or tp in vistas:
                         continue
-                    vistas.add(tp)
-                    alertas.append(
-                        f"ALERTA: En {d.doc_id} ({d.nombre}), p. {p.n}, consta la tarjeta profesional {tp}, que no "
-                        "corresponde a ningún apoderado identificado; revise si actúa un abogado que no se identificó."
-                    )
+                    if _CONTADOR.match(hoja.plegado, m.end(1)):
+                        continue
+                    nombre = hoja.nombre_junto(*hoja.original(m.start(), m.end()), personas)
+                    if nombre is None and len(tp) < DIGITOS_SIN_NOMBRE:
+                        continue
+                    anterior, paginas = hallazgos.get(tp, (None, []))
+                    hallazgos[tp] = (anterior or nombre, [*paginas, p.n])
+            if hallazgos:
+                vistas.update(hallazgos)
+                alertas.append(self._alerta_de_tarjetas(d, hallazgos))
         return alertas
+
+    @staticmethod
+    def _alerta_de_tarjetas(d: Doc, hallazgos: dict[str, tuple[str | None, list[int]]]) -> str:
+        cierre = "revise si actúa un abogado que no se identificó."
+        donde = f"En {d.doc_id} ({d.nombre})"
+
+        def paginas(ns: list[int]) -> str:
+            return f"{'p.' if len(set(ns)) == 1 else 'pp.'} {rangos_paginas(ns)}"
+
+        if len(hallazgos) == 1:
+            [(tp, (nombre, ns))] = hallazgos.items()
+            junto = f" junto al nombre {nombre}" if nombre else ""
+            return (
+                f"ALERTA: {donde}, {paginas(ns)}, consta la tarjeta profesional {tp}{junto}, que no corresponde a ningún "
+                f"apoderado identificado; {cierre}"
+            )
+        con_nombre = [(tp, n, ns) for tp, (n, ns) in hallazgos.items() if n]
+        sin_nombre = [ns for _, (n, ns) in hallazgos.items() if not n]
+        items = [f"{tp} junto al nombre {n} ({paginas(ns)})" for tp, n, ns in con_nombre[:MAX_TARJETAS_EN_ALERTA]]
+        if len(con_nombre) > MAX_TARJETAS_EN_ALERTA:
+            items.append(f"{len(con_nombre) - MAX_TARJETAS_EN_ALERTA} más con nombre")
+        if sin_nombre:
+            todas = sorted({n for ns in sin_nombre for n in ns})
+            donde_estan = f"p. {todas[0]}" if len(todas) == 1 else f"pp. {todas[0]}–{todas[-1]}"
+            items.append(
+                f"{len(sin_nombre)} {'número' if len(sin_nombre) == 1 else 'números'} sin nombre al lado ({donde_estan})"
+            )
+        return (
+            f"ALERTA: {donde}, constan {len(hallazgos)} tarjetas profesionales que no corresponden a ningún apoderado "
+            f"identificado: {'; '.join(items)}; {cierre}"
+        )
 
 
 def _cargo_cerca(hoja: _Hoja, ini: int, fin: int) -> tuple[str, int, int] | None:

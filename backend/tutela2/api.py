@@ -878,7 +878,7 @@ def _mensaje_tope(snap: Any, cfg: Config, caso_dir: Path) -> str | None:
     if len(seguidos) < cfg.max_intentos:
         return None
     return (
-        f"La llamada a la IA falló {len(seguidos)} veces seguidas en {_ETAPAS.get(nodo, nodo)} "
+        f"La llamada a la IA falló {'en' if len(seguidos) == 1 else f'{len(seguidos)} veces seguidas en'} {_ETAPAS.get(nodo, nodo)} "
         f"(último motivo: {fallos.motivo(seguidos[-1]).rstrip('.')}). Para evitar otro envío que podría generar "
         "un cobro, «Continuar» ya no la repite. Revise la clave y el modelo en Inteligencia "
         "artificial y, cuando haya corregido la causa, use «Reintentar de todos modos» "

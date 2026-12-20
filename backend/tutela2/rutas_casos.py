@@ -79,7 +79,15 @@ def _con_mismo_radicado(resumenes: list[dict[str, Any]]) -> list[dict[str, Any]]
     salida = []
     for resumen in resumenes:
         radicado = _digitos(resumen.get("radicado"))
-        repetidos = [{"id": o["id"], "nombre": o["nombre"]} for o in por_radicado[radicado] if o["id"] != resumen["id"]] if radicado else []
+        repetidos = (
+            [
+                {"id": o["id"], "nombre": o["nombre"], "creado": o.get("creado"), "actualizado": o.get("actualizado")}
+                for o in por_radicado[radicado]
+                if o["id"] != resumen["id"]
+            ]
+            if radicado
+            else []
+        )
         salida.append({**resumen, "mismo_radicado": repetidos})
     return salida
 

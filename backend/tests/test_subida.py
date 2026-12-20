@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import errno
 import json
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -193,14 +194,20 @@ def test_dos_casos_con_el_mismo_radicado_se_avisan_el_uno_al_otro(cliente, api):
         assert _subir(cliente, nombre, {"R/a.pdf": b"%PDF"}).status_code == 200
     assert _ids_repetidos(cliente) == {"otro": [], "sin-radicado": [], "uno": ["uno-2"], "uno-2": ["uno"]}
     [dos] = [c for c in cliente.get("/api/casos").json() if c["id"] == "uno-2"]
-    assert dos["mismo_radicado"] == [{"id": "uno", "nombre": "Uno"}]
+    [uno] = dos["mismo_radicado"]
+    assert (uno["id"], uno["nombre"]) == ("uno", "Uno")
+    assert datetime.fromisoformat(uno["creado"]) and datetime.fromisoformat(uno["actualizado"])
+    [original] = [c for c in cliente.get("/api/casos").json() if c["id"] == "uno"]
+    assert (uno["creado"], uno["actualizado"]) == (original["creado"], original["actualizado"])
 
 
 def test_el_resumen_de_un_caso_trae_los_repetidos_sin_listar_los_demas(cliente, api):
     _con_radicado(api, {"uno": "05001408800920260041201", "uno-2": "05001408800920260041201", "otro": "05001408800920260099900"})
     for nombre in ("Uno", "Uno", "Otro"):
         _subir(cliente, nombre, {"R/a.pdf": b"%PDF"})
-    assert cliente.get("/api/casos/uno/resumen").json()["mismo_radicado"] == [{"id": "uno-2", "nombre": "Uno"}]
+    [otro] = cliente.get("/api/casos/uno/resumen").json()["mismo_radicado"]
+    assert (otro["id"], otro["nombre"]) == ("uno-2", "Uno")
+    assert datetime.fromisoformat(otro["creado"]) and datetime.fromisoformat(otro["actualizado"])
     assert cliente.get("/api/casos/otro/resumen").json()["mismo_radicado"] == []
 
 

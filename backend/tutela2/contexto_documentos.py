@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 
 from tutela2.clasificar import plano
 from tutela2.config import Config
+from tutela2.cuentas import cuenta
 from tutela2.models import Doc, Ingesta, Pagina
 
 AVISO_REVISAR = "[AVISO: el encabezado de este documento pertenece a otro radicado; verifique antes de afirmar hechos]"
@@ -139,6 +140,11 @@ def _accesorias(paginas: list[Pagina]) -> dict[int, bool]:
     return marcas
 
 
+def paginas_accesorias(doc: Doc) -> set[int]:
+    """Los números de las páginas del archivo que parecen un poder, un certificado u otro anexo y no el texto de la pieza (ver ``_accesorias``)."""
+    return {n for n, accesoria in _accesorias(doc.paginas).items() if accesoria}
+
+
 def _fuentes(ing: Ingesta, roles: set[str] | None = None, *, caso: bool = False) -> list[_Fuente]:
     fuentes = []
     ajenos, revisar = set(ing.docs_ajenos), set(ing.docs_revisar)
@@ -156,7 +162,7 @@ def _fuentes(ing: Ingesta, roles: set[str] | None = None, *, caso: bool = False)
 
 
 def _nota_accesorias(corrida: list[tuple[int, str, bool]]) -> str:
-    paginas = _rangos_paginas([n for n, _, _ in corrida])
+    paginas = rangos_paginas([n for n, _, _ in corrida])
     inicio = " ".join(corrida[0][1].split())[:_MAX_INICIO_NOTA]
     sujeto = (
         f"La página {paginas} parece un poder, un certificado u otro anexo y se omitió"
@@ -192,7 +198,7 @@ def _reducida(f: _Fuente) -> _Fuente | None:
     return _armar(f.doc, f.encabezado, piezas, resumen) if resumen else None
 
 
-def _rangos_paginas(paginas: list[int]) -> str:
+def rangos_paginas(paginas: list[int]) -> str:
     rangos: list[tuple[int, int]] = []
     for p in sorted(set(paginas)):
         if rangos and p == rangos[-1][1] + 1:
@@ -239,7 +245,7 @@ def _seleccionar(f: _Fuente, cupo: int) -> tuple[str, Recorte | None]:
     cuerpo = f.cuerpo
     resumidas = sorted(n for ns in f.resumen.values() for n in ns)
     if len(cuerpo) <= cupo:
-        return f.encabezado + cuerpo, Recorte(f.doc, "", _rangos_paginas(resumidas)) if resumidas else None
+        return f.encabezado + cuerpo, Recorte(f.doc, "", rangos_paginas(resumidas)) if resumidas else None
     if cupo <= len(_TRUNCADO) + len(f"[p. {f.paginas[0]}]\n"):
         return "", Recorte(f.doc)
     rotulo = max(len(f"\n[p. {p}]\n") for p in f.paginas)
@@ -274,7 +280,7 @@ def _seleccionar(f: _Fuente, cupo: int) -> tuple[str, Recorte | None]:
         pos = b
     cortadas = [m for n in paginas for m in f.resumen.get(n, [n])]
     notas = sorted(set(resumidas) - set(cortadas))
-    recorte = Recorte(f.doc, _rangos_paginas(cortadas), _rangos_paginas(notas)) if cortadas or notas else None
+    recorte = Recorte(f.doc, rangos_paginas(cortadas), rangos_paginas(notas)) if cortadas or notas else None
     return f.encabezado + "".join(bloques), recorte
 
 
@@ -412,7 +418,7 @@ def _nota_omitidos(ids: list[str], cupo: int) -> str:
     faltan = len(ids) - len(elegidos)
     if elegidos:
         return ", ".join(elegidos) + (f" y {faltan} más" if faltan else "")
-    total = f"{faltan} archivos"
+    total = cuenta(faltan, "archivo")
     return total if faltan and len(total) <= cupo else ""
 
 
@@ -426,7 +432,7 @@ def caso_concreto(ing: Ingesta, cfg: Config) -> Contexto:
     max_reserva = min(total, max(40, total // 36))
     posible = _seleccionar_caso(fuentes, individual, total - max_reserva)
     ids_posibles = [r.doc.doc_id for r in posible.recortes if r.omitido]
-    reserva = min(max_reserva, encabezado + max(len(", ".join(ids_posibles)), len(f"{len(ids_posibles)} archivos")))
+    reserva = min(max_reserva, encabezado + max(len(", ".join(ids_posibles)), len(cuenta(len(ids_posibles), "archivo"))))
     plan = _seleccionar_caso(fuentes, individual, total - reserva)
     nota = _nota_omitidos([r.doc.doc_id for r in plan.recortes if r.omitido], reserva - encabezado)
     return Contexto(plan.texto, plan.recortes, nota)

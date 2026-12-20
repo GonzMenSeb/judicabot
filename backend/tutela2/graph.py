@@ -15,6 +15,7 @@ from pydantic import BaseModel, ValidationError
 
 from tutela2 import apoderados, citas, contexto_documentos, correcciones, defensas, entidades, eventos, expediente, fallos, formulas, ingest, lint, prompts, termino
 from tutela2.config import Config
+from tutela2.cuentas import cuenta
 from tutela2.jev import JevClient, cliente_jev
 from tutela2.jev_metadatos import FALLO_APERTURA, verificar_apertura
 from tutela2.llm import ErrorLLM, LLMClient, leer_secciones, seccion
@@ -245,18 +246,17 @@ def _cierre_validacion(state: Estado, cfg: Config, nodo: str, mensajes: list[str
         )
         for e in bloqueantes[:3]:
             log.warning("  %s", e[:240])
+    agotado = "Se agotó el único intento" if cfg.max_intentos == 1 else f"Se agotaron los {cfg.max_intentos} intentos"
     if agotados:
-        mensajes.append(
-            f"ALERTA: Se agotaron los {cfg.max_intentos} intentos de {nodo} sin resolver los errores bloqueantes; revise manualmente."
-        )
+        mensajes.append(f"ALERTA: {agotado} de {nodo} sin resolver los errores bloqueantes; revise manualmente.")
     intento = state.get("intentos", {}).get(nodo, 0)
     n_alertas = sum(1 for m in mensajes if m.startswith("ALERTA:"))
     if not bloqueantes:
         texto = f"Validación sin errores bloqueantes: {n_alertas} alerta{'' if n_alertas == 1 else 's'} para revisar."
     elif agotados:
-        texto = f"Se agotaron los {cfg.max_intentos} intentos con {len(bloqueantes)} errores bloqueantes sin resolver; queda para revisión manual."
+        texto = f"{agotado} con {cuenta(len(bloqueantes), 'error bloqueante', 'errores bloqueantes')} sin resolver; queda para revisión manual."
     else:
-        texto = f"{len(bloqueantes)} errores bloqueantes; se repite la llamada (intento {intento + 1} de {cfg.max_intentos})."
+        texto = f"{cuenta(len(bloqueantes), 'error bloqueante', 'errores bloqueantes')}; se repite la llamada (intento {intento + 1} de {cfg.max_intentos})."
     eventos.emitir(
         _ETAPA_VALIDACION.get(nodo, nodo),
         "verifica",
@@ -445,7 +445,7 @@ def nodo_apoderados(state: Estado, cfg: Config, cliente: LLMClient) -> dict:
     eventos.emitir(
         "apertura",
         "lee",
-        f"Identificación de apoderados: {n_paginas} páginas pertinentes de {n_docs} documentos.",
+        f"Identificación de apoderados: {cuenta(n_paginas, 'página pertinente', 'páginas pertinentes')} de {cuenta(n_docs, 'documento')}.",
         {"nodo": "apoderados", "paginas": n_paginas, "documentos": n_docs, "caracteres": len(texto)},
     )
     salida: dict = {}
@@ -535,7 +535,7 @@ def nodo_verificar_consideraciones(state: Estado, cfg: Config) -> dict:
     eventos.emitir(
         "verificacion",
         "verifica",
-        f"Informe de citas: {por_estado['ok']} verificadas, {por_estado['alerta']} para revisar, {por_estado['rechazada']} rechazadas.",
+        f"Informe de citas: {cuenta(por_estado['ok'], 'verificada')}, {por_estado['alerta']} para revisar, {cuenta(por_estado['rechazada'], 'rechazada')}.",
         por_estado,
     )
     mensajes: list[str] = []

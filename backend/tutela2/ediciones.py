@@ -646,7 +646,10 @@ def resolver(valores: Mapping[str, Any], capa: dict, pieza: str, elecciones: lis
         raise ErrorEdicion(422, "La pieza ya no existe en el borrador; solo puede descartar su edición.")
     pendientes = [t for t in conflicto["trozos"] if t["tipo"] == "conflicto"]
     if len(elecciones) != len(pendientes) or any(x not in ("mio", "nuevo") for x in elecciones):
-        raise ErrorEdicion(422, f"Debe elegir una versión para cada uno de los {len(pendientes)} conflictos.")
+        raise ErrorEdicion(
+            422,
+            "Debe elegir una versión del conflicto." if len(pendientes) == 1 else f"Debe elegir una versión para cada uno de los {len(pendientes)} conflictos.",
+        )
     for n, (trozo, lado) in enumerate(zip(pendientes, elecciones), 1):
         if lado == "mio" and _fichas_de(trozo["mio"]) != _fichas_de(trozo["nuevo"]):
             raise ErrorEdicion(422, f"En el conflicto {n} no puede conservar su versión: cambia las citas o imágenes del texto.")
