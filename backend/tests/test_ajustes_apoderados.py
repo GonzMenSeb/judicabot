@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from test_apoderados import ABOGADA, CC_ABOGADA, CC_ABOGADA_PLANA, EPS, PODER
 from test_graph import DECISION, ClienteCaido, Verificador, _doc, ingesta_con_abogada, ingesta_sintetica
 from test_render import lineas, seccion_informe
+from rendimiento import escalar
 
 from tutela2 import (
     api,
@@ -452,7 +453,7 @@ def test_ajustes_con_registro_danado_es_500_y_no_se_reescribe(cliente, caso_dir,
 
 
 def _esperar(cliente: TestClient, ubicacion: str) -> dict:
-    limite = time.time() + 10
+    limite = time.time() + escalar(10)
     while time.time() < limite:
         job = cliente.get(ubicacion).json()
         if job["estado"] != "corriendo":

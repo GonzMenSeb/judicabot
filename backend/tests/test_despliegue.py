@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from rendimiento import escalar
 
 from tutela2 import server
 
@@ -104,7 +105,7 @@ def desplegado(tmp_path):
                 **variables,
             }
         )
-        return subprocess.run([sys.executable, "-c", PROGRAMA], cwd=BACKEND, env=entorno, capture_output=True, text=True, timeout=180)
+        return subprocess.run([sys.executable, "-c", PROGRAMA], cwd=BACKEND, env=entorno, capture_output=True, text=True, timeout=escalar(180))
 
     return lanzar
 

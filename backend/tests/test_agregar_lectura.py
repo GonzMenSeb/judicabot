@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 from test_ingest import ACTA, ADMISORIO, CONCEDE, CUI, ESCRITO, FALLO, IMPUGNACION, NOTIFICA, P1, escribir, por_nombre
+from rendimiento import escalar
 
 from tutela2 import agregar, api, ingest, server
 from tutela2.config import Config, JevConfig
@@ -60,7 +61,7 @@ def _estado(servidor: TestClient, caso: str) -> dict:
 def _correr(servidor: TestClient, caso: str, cuerpo: dict) -> dict:
     r = servidor.post(f"/api/casos/{caso}/run", json=cuerpo)
     assert r.status_code == 200, r.text
-    limite = time.time() + 60
+    limite = time.time() + escalar(60)
     while time.time() < limite:
         job = servidor.get(f"/api/jobs/{r.json()['job_id']}").json()
         if job["estado"] != "corriendo":

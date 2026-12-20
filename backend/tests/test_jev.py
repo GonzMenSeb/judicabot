@@ -13,6 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 from pydantic import ValidationError
+from rendimiento import escalar
 
 from tutela2 import config as config_mod
 from tutela2 import jev as jev_mod
@@ -115,7 +116,7 @@ class ServidorLocal:
     def cerrar(self) -> None:
         self._httpd.shutdown()
         self._httpd.server_close()
-        self._hilo.join(timeout=5)
+        self._hilo.join(timeout=escalar(5))
 
 
 @pytest.fixture
@@ -284,7 +285,7 @@ def test_http_jev_no_reintenta_si_se_agota_el_tiempo_de_espera(sin_esperas, monk
         inicio = time.monotonic()
         with pytest.raises(ErrorJev) as e:
             cliente.preguntar("hola", PREGUNTA_EJEMPLO, "jev-latest")
-        assert time.monotonic() - inicio < 1.0
+        assert time.monotonic() - inicio < escalar(1.0)
     assert sin_esperas == [] and e.value.enviada is True and e.value.causa == "tiempo_agotado"
     assert str(e.value) == "Jev no respondió en 0.2 s."
 
@@ -742,15 +743,16 @@ def test_el_tiempo_maximo_acota_toda_la_consulta_aunque_la_respuesta_llegue_a_go
     inicio = time.monotonic()
     with pytest.raises(ErrorJev) as e:
         _crudo(servidor.url, timeout_s=0.6).preguntar("hola", PREGUNTA_EJEMPLO, "jev-latest")
-    assert time.monotonic() - inicio < 2.0
+    assert time.monotonic() - inicio < escalar(2.0)
     assert e.value.causa == "tiempo_agotado" and e.value.enviada is True and servidor.peticiones == 1 and sin_esperas == []
 
 
 def test_el_tiempo_maximo_incluye_los_reintentos(servidor_local, sin_esperas):
     servidor_local.responder((500, {}))
+    k = escalar(1.0)
     with pytest.raises(ErrorJev):
-        _http(servidor_local, timeout_s=1.0, reintentos=3, pausa_s=0.6).preguntar("hola", PREGUNTA_EJEMPLO, "jev-latest")
-    assert len(servidor_local.peticiones) == 2 and sin_esperas == [0.6]
+        _http(servidor_local, timeout_s=1.0 * k, reintentos=3, pausa_s=0.6 * k).preguntar("hola", PREGUNTA_EJEMPLO, "jev-latest")
+    assert len(servidor_local.peticiones) == 2 and sin_esperas == [0.6 * k]
 
 
 def test_seguir_sin_jev_abandona_la_consulta_en_curso(servidor_crudo, sin_esperas):
@@ -770,8 +772,8 @@ def test_seguir_sin_jev_abandona_la_consulta_en_curso(servidor_crudo, sin_espera
     threading.Event().wait(0.3)
     inicio = time.monotonic()
     omitir.set()
-    hilo.join(timeout=3)
-    assert not hilo.is_alive() and time.monotonic() - inicio < 1.5
+    hilo.join(timeout=escalar(3))
+    assert not hilo.is_alive() and time.monotonic() - inicio < escalar(1.5)
     e = resultado["error"]
     assert e.causa == "omitida" and e.enviada is True and e.reintentable is False and sin_esperas == []
     assert str(e) == "Se siguió sin Jev por decisión del usuario." and e.accion == ""
@@ -804,7 +806,7 @@ def test_al_agotarse_el_plazo_se_corta_la_conexion_aunque_el_error_llegue_a_gote
     with pytest.raises(ErrorJev) as e:
         _crudo(servidor.url, timeout_s=0.6).preguntar("hola", PREGUNTA_EJEMPLO, "jev-latest")
     assert e.value.causa == "tiempo_agotado" and servidor.peticiones == 1
-    assert cortada.wait(2) and _esperar_sin_peticiones()
+    assert cortada.wait(escalar(2)) and _esperar_sin_peticiones(escalar(2))
 
 
 def test_seguir_sin_jev_corta_la_conexion_y_no_deja_la_peticion_viva(servidor_crudo, sin_esperas):
@@ -824,7 +826,7 @@ def test_seguir_sin_jev_corta_la_conexion_y_no_deja_la_peticion_viva(servidor_cr
     assert _peticiones_vivas()
     omitir.set()
     hilo.join(timeout=3)
-    assert cortada.wait(2) and _esperar_sin_peticiones()
+    assert cortada.wait(escalar(2)) and _esperar_sin_peticiones(escalar(2))
 
 
 def test_ninguna_operacion_del_socket_dura_mas_que_el_plazo_restante(servidor_crudo, sin_esperas):
@@ -833,7 +835,7 @@ def test_ninguna_operacion_del_socket_dura_mas_que_el_plazo_restante(servidor_cr
     with pytest.raises(ErrorJev) as e:
         _crudo(servidor.url, timeout_s=0.5, reintentos=3).preguntar("hola", PREGUNTA_EJEMPLO, "jev-latest")
     assert e.value.causa == "tiempo_agotado" and servidor.peticiones == 1
-    assert _esperar_sin_peticiones(1.5) and time.monotonic() - inicio < 2.5
+    assert _esperar_sin_peticiones(escalar(1.5)) and time.monotonic() - inicio < min(escalar(2.5), 4.5)
 
 
 def test_con_la_senal_activa_no_sale_ninguna_peticion(servidor_local):

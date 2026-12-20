@@ -8,6 +8,7 @@ import urllib.error
 import urllib.request
 
 import pytest
+from rendimiento import escalar
 
 from tutela2 import registro_apoderados, vista
 from tutela2.models import Apoderado, Identificacion
@@ -157,19 +158,19 @@ def test_borrar_espera_a_la_escritura_en_curso(caso):
 
     def lento(r: Registro) -> None:
         dentro.set()
-        soltar.wait(5)
+        soltar.wait(escalar(5))
         r.consultas[CEDULA] = _consulta()
 
     escritor = threading.Thread(target=registro_apoderados.actualizar, args=(caso, lento))
     escritor.start()
-    assert dentro.wait(5)
+    assert dentro.wait(escalar(5))
     borrador = threading.Thread(target=registro_apoderados.borrar, args=(caso,))
     borrador.start()
     borrador.join(0.2)
     assert borrador.is_alive()
     soltar.set()
-    escritor.join(5)
-    borrador.join(5)
+    escritor.join(escalar(5))
+    borrador.join(escalar(5))
     assert not (caso / "apoderados").exists()
 
 

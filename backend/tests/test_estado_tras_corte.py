@@ -24,6 +24,7 @@ import pytest
 from fastapi.testclient import TestClient
 from langgraph.checkpoint.sqlite import SqliteSaver
 from test_graph import DECISION, Verificador, ingesta_sintetica
+from rendimiento import escalar
 
 from tutela2 import api, ingest, llm, resumen_caso, salidas, server, termino
 from tutela2 import citas as citas_real
@@ -276,7 +277,7 @@ def http(tmp_path, monkeypatch):
 
 
 def _esperar_trabajos(timeout: float = 180) -> None:
-    fin = time.monotonic() + timeout
+    fin = time.monotonic() + escalar(timeout)
     while any(j["estado"] == "corriendo" for j in server.JOBS.values()):
         assert time.monotonic() < fin, "los trabajos no terminaron"
         time.sleep(0.1)

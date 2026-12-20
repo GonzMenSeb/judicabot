@@ -6,6 +6,7 @@ import time
 from pathlib import Path
 
 import pytest
+from rendimiento import escalar
 
 from tutela2 import recursos
 from tutela2.recursos import MIB, Limite
@@ -173,11 +174,16 @@ class _Plan:
         self.presupuesto = presupuesto
 
 
-def _correr(presupuesto: Path | int, costos: list[int], pausa: float = 0.05) -> tuple[int, int]:
-    """(máximo de páginas a la vez, máximo de memoria reservada a la vez) con un hilo por página."""
+def _correr(presupuesto: Path | int, costos: list[int], esperadas: int | None = None, pausa: float = 0.05) -> tuple[int, int]:
+    """(máximo de páginas a la vez, máximo de memoria reservada a la vez) con un hilo por página.
+
+    Con ``esperadas``, cada página retiene su reserva hasta que haya tantas activas a la vez: el máximo no depende de que los
+    hilos arranquen antes de que la primera suelte. Sin ellas, retiene ``pausa`` segundos.
+    """
     pres = recursos.Presupuesto()
     candado = threading.Lock()
     estado = {"activas": 0, "max_activas": 0, "max_usado": 0}
+    completas = threading.Event()
 
     def pagina(costo: int) -> None:
         with pres.reservar(costo):
@@ -185,7 +191,12 @@ def _correr(presupuesto: Path | int, costos: list[int], pausa: float = 0.05) -> 
                 estado["activas"] += 1
                 estado["max_activas"] = max(estado["max_activas"], estado["activas"])
                 estado["max_usado"] = max(estado["max_usado"], pres.usado)
-            time.sleep(pausa)
+                if esperadas is not None and estado["activas"] >= esperadas:
+                    completas.set()
+            if esperadas is None:
+                time.sleep(pausa)
+            else:
+                completas.wait(escalar(10))
             with candado:
                 estado["activas"] -= 1
 
@@ -193,16 +204,16 @@ def _correr(presupuesto: Path | int, costos: list[int], pausa: float = 0.05) -> 
     for h in hilos:
         h.start()
     for h in hilos:
-        h.join(10)
+        h.join(escalar(10))
     assert not any(h.is_alive() for h in hilos)
     return estado["max_activas"], estado["max_usado"]
 
 
 def test_el_presupuesto_deja_pasar_solo_las_paginas_que_caben_a_la_vez(monkeypatch):
     monkeypatch.setattr(recursos, "plan_ocr", lambda: _Plan(1000))
-    activas, usado = _correr(1000, [400] * 8)
+    activas, usado = _correr(1000, [400] * 8, esperadas=2)
     assert activas == 2 and usado <= 1000
-    activas, usado = _correr(1000, [100] * 20)
+    activas, usado = _correr(1000, [100] * 20, esperadas=10)
     assert activas == 10 and usado <= 1000
 
 

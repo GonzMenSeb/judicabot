@@ -17,6 +17,7 @@ import pytest
 from fastapi.testclient import TestClient
 from pypdf import PdfReader
 from test_graph import DECISION, Verificador, _doc, ingesta_sintetica
+from rendimiento import escalar
 
 from tutela2 import (
     api,
@@ -414,7 +415,7 @@ def test_revision_valida_el_cuerpo(cliente, caso_dir, estado):
 
 
 def _esperar(cliente: TestClient, job_id: str) -> dict:
-    limite = time.time() + 5
+    limite = time.time() + escalar(5)
     while time.time() < limite:
         job = cliente.get(f"/api/jobs/{job_id}").json()
         if job["estado"] != "corriendo":
