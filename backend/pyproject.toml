@@ -42,5 +42,5 @@ testpaths = ["tests"]
 addopts = "-m 'not aceptacion'"
 markers = [
     "aceptacion: pruebas sobre los casos reales de referencia/ (lentas, con OCR)",
-    "serie: pruebas que dependen de qué hilo gana una carrera (los puts del checkpoint de LangGraph) o de la latencia medida; la CI las corre solas, después de las demás, que van en paralelo (pytest -n)",
+    "serie: pruebas que dependen de qué hilo gana una carrera (los puts del checkpoint de LangGraph); la CI las corre solas, antes de las demás, que van en paralelo (pytest -n)",
 ]

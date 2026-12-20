@@ -96,8 +96,7 @@ def _copiar(origen: Path, destino: Path) -> Path:
     return destino
 
 
-@pytest.fixture(scope="module")
-def recorrido(tmp_path_factory) -> Recorrido:
+def _grabar_recorrido(tmp_path_factory) -> Recorrido:
     raiz = tmp_path_factory.mktemp("corte")
     puntos: list[Punto] = []
     candado = threading.Lock()
@@ -160,6 +159,21 @@ def recorrido(tmp_path_factory) -> Recorrido:
         assert terminado["estado"] == "terminado", terminado["error"]
     final = _copiar(caso, raiz / "final")
     return Recorrido(puntos, final, frozenset(terminado["salidas"]))
+
+
+INTENTOS_DEL_RECORRIDO = 4
+
+
+@pytest.fixture(scope="module")
+def recorrido(tmp_path_factory) -> Recorrido:
+    """LangGraph lanza el ``put_writes`` de cada nodo y el ``put`` del checkpoint siguiente en hilos de fondo sin ordenarlos entre
+    sí: con la máquina cargada el segundo gana la carrera y ese nodo no deja su hueco en el recorrido. Se vuelve a grabar, hasta
+    ``INTENTOS_DEL_RECORRIDO`` veces, mientras falte algún nodo; la prueba de cobertura sigue exigiéndolos todos."""
+    for _ in range(INTENTOS_DEL_RECORRIDO):
+        grabado = _grabar_recorrido(tmp_path_factory)
+        if TODOS_LOS_NODOS <= {nombre for p in grabado.puntos for nombre in _tareas_sin_cerrar(p.carpeta)}:
+            break
+    return grabado
 
 
 def _tareas_sin_cerrar(carpeta: Path) -> list[str]:
