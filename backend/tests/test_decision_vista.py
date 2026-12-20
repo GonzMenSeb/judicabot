@@ -885,7 +885,6 @@ def test_numerales_son_los_del_resuelve_del_fallo_docx(sintetico, monkeypatch):
     assert len(esperados) >= 3
 
 
-@pytest.mark.serie
 def test_latencia_p95_con_el_caso_sintetico(sintetico, monkeypatch):
     raiz, decision = sintetico
     cliente = _cliente(monkeypatch, raiz)

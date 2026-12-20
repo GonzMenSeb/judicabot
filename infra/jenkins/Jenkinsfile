@@ -21,8 +21,8 @@ pipeline {
 
     options {
         disableConcurrentBuilds()
-        // 30 min aborted builds #91 and #92 before the image push; 60 min until the build-speed work shortens the pipeline.
-        timeout(time: 60, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '200'))
+        timeout(time: 20, unit: 'MINUTES')
     }
 
     stages {
@@ -87,13 +87,16 @@ pipeline {
                             export PATH="$HOME/.local/bin:$PATH"
                             corepack enable --install-directory "$HOME/.local/bin"
                             cd frontend
-                            pnpm install --frozen-lockfile
-                            pnpm check:tipos
-                            pnpm typecheck
-                            pnpm test --maxWorkers=2
-                            pnpm build --outDir ../.ci/dist
-                            DIST_DIR=../.ci/dist pnpm size
-                            node --test ../extension/pruebas/*.test.js
+                            nice -n 19 pnpm install --frozen-lockfile
+                            nice -n 19 pnpm check:tipos
+                            nice -n 19 pnpm typecheck
+                            nice -n 19 pnpm test --maxWorkers=2
+                            nice -n 19 pnpm build
+                            nice -n 19 pnpm size
+                            nice -n 19 node --test ../extension/pruebas/*.test.js
+                            if [ -r /sys/fs/cgroup/memory.peak ]; then
+                                echo "Peak memory of the container: $(( $(cat /sys/fs/cgroup/memory.peak) / 1048576 )) MiB"
+                            fi
                         '''
                     }
                 }
@@ -115,7 +118,6 @@ pipeline {
                                 for tool in soffice pdftotext tesseract; do
                                     command -v "$tool" >/dev/null || { echo "$tool is missing from the Test image: its tests would be skipped"; exit 1; }
                                 done
-                                pip install --quiet --user uv==0.9.25
                                 bash infra/jenkins/backend-tests.sh
                             '''
                         }
