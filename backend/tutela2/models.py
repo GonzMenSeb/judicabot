@@ -1004,6 +1004,7 @@ class Estado(TypedDict, total=False):
     errores: list[str]
     alertas: dict[str, list[str]]
     intentos: dict[str, int]
+    sin_reintento: dict[str, str]
     bitacora: Annotated[list[dict[str, Any]], operator.add]
     salidas: dict[str, str]
     jev_metadatos: Optional[dict[str, Any]]

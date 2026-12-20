@@ -206,7 +206,7 @@ Topología exacta del diseño:
 apertura → validar_apertura → consideraciones → verificar_consideraciones → decision → caso_concreto → validar_caso → ensamblar → END
 ```
 
-- **Bucles:** `validar_*` y `verificar_*` vuelven al nodo LLM si hay mensajes `BLOQUEA:` y `intentos[nodo] < cfg.max_intentos`. Al agotar los intentos, sigue con alertas.
+- **Bucles:** `validar_*` y `verificar_*` vuelven al nodo LLM si hay mensajes `BLOQUEA:` y `intentos[nodo] < cfg.max_intentos`. Al agotar los intentos, sigue con alertas. En `consideraciones` el ciclo también se detiene, con una alerta, si el intento deja exactamente los mismos errores `BLOQUEA:` que el anterior del mismo ciclo (`Estado.sin_reintento`; `graph.NODOS_SIN_REPETIR_ERRORES_IGUALES`): el modelo ya los recibió y repetir la llamada solo cobra otra vez. Las citas que el servidor no pudo verificar por falta de acceso a la relatoría (`relatoria == "inaccesible"`) no cuentan como causa de reintento mientras, con ellas, se alcance el mínimo de citas verificadas. Al cerrar el ciclo se registra una línea `consideraciones: N intentos; citas: A verificadas, B rechazadas, C para revisar; cierre: …` (sin datos del caso; en nivel de aviso si quedan errores) y, al terminar cada corrida, `Llamadas al modelo en <cmd>: N (<nodo> n, …)`.
 - **Pausa:** `decision` llama solo `interrupt(payload)` y valida con `Decision.model_validate`. Si `errores()` no está vacío, se vuelve a interrumpir con los errores en el payload. `rehacer_apertura` o `rehacer_consideraciones` llevan al nodo correspondiente con la instrucción y reinician sus intentos.
 - **Routers:** todos anotados con `-> Literal[...]`.
 - **Compilación:**

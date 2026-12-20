@@ -514,6 +514,12 @@ def _ids_repetidas(citas: list[CitaVerificada]) -> list[str]:
     return [c.id for k, c in enumerate(citas) if k in repetidas]
 
 
+def citas_sin_acceso(citas: Iterable[CitaVerificada]) -> list[CitaVerificada]:
+    """Las que no se pudieron verificar porque el servidor no obtuvo la página de la relatoría (403, red, tiempo agotado,
+    respuesta que no es la providencia): la causa no es su texto, así que repetir la redacción no las arregla."""
+    return [c for c in citas if c.relatoria == "inaccesible" and c.estado == "alerta"]
+
+
 def minimo_citas_ok(citas: Iterable[CitaVerificada], minimo: int, min_palabras: int) -> list[str]:
     citas = list(citas)
     verificadas = [c for c in citas if c.estado == "ok"]
@@ -523,16 +529,17 @@ def minimo_citas_ok(citas: Iterable[CitaVerificada], minimo: int, min_palabras: 
         return []
     if ok >= minimo:
         return [f"{ALERTA}Las consideraciones no tienen ninguna cita verificada; revise la jurisprudencia que las respalda."]
-    sin_acceso = [c for c in citas if c.relatoria == "inaccesible" and c.estado == "alerta"]
+    sin_acceso = citas_sin_acceso(citas)
     if ok + len(sin_acceso) >= minimo:
         nombres = ", ".join(f"{c.id} ({_nombre_cita(c)})" for c in sin_acceso)
         no_se_pudo = "no se pudo verificar" if len(sin_acceso) == 1 else "no se pudieron verificar"
         return [
             f"{ALERTA}Las consideraciones tienen {ok} {'cita verificada' if ok == 1 else 'citas verificadas'} y "
-            f"{'se exige' if minimo == 1 else 'se exigen'} al menos {minimo}: el mínimo no se cumple. {'La cita' if len(sin_acceso) == 1 else 'Las citas'} {nombres} "
+            f"{'se exige' if minimo == 1 else 'se exigen'} al menos {minimo}: el mínimo no se cumple. "
+            f"{'La cita' if len(sin_acceso) == 1 else 'Las citas'} {nombres} "
             f"{no_se_pudo} porque la relatoría de la Corte no respondió desde el servidor (no {'está rechazada' if len(sin_acceso) == 1 else 'están rechazadas'}; "
             "el sistema no repite la redacción, porque la causa es el acceso y no el texto). Verifique "
-            f"{'esa cita' if len(sin_acceso) == 1 else 'esas citas'} en la relatoría antes de firmar."
+            f"{'esa cita' if len(sin_acceso) == 1 else 'esas citas'} en la relatoría antes de firmar ({len(sin_acceso)} por revisar)."
         ]
     rechazadas = sum(1 for c in citas if c.estado == "rechazada")
     para_revisar = sum(1 for c in citas if c.estado == "alerta")
@@ -543,11 +550,20 @@ def minimo_citas_ok(citas: Iterable[CitaVerificada], minimo: int, min_palabras: 
     )
     distintas = (" distinta" if ok == 1 else " distintas") if repetidas else ""
     contenidas = f"; repetidas o contenidas en otra cita verificada: {', '.join(repetidas)}" if repetidas else ""
+    faltan = minimo - len(citas)
+    propuestas = "No se propuso ninguna cita" if not citas else f"Se {'propuso' if len(citas) == 1 else 'propusieron'} solo {len(citas)}"
+    agregar = (
+        f" {propuestas}: agregue {cuenta(faltan, 'cita más', 'citas más')}, de sentencias distintas que conozca con certeza, "
+        "sin inventar ni acortar fragmentos."
+        if faltan > 0
+        else ""
+    )
     return [
         f"{BLOQUEA}Las consideraciones tienen {ok} {'cita verificada' if ok == 1 else 'citas verificadas'}{distintas}; "
         f"{'se exige' if minimo == 1 else 'se exigen'} al menos {minimo} (propuestas: {len(citas)}; rechazadas: {rechazadas}; para revisar: {para_revisar}"
         f"{contenidas}, que no cuentan)."
         + (f" Citas que no cuentan:{detalle}\n" if detalle else " ")
+        + (agregar.lstrip() + " " if agregar else "")
         + "Regla: cada cita es un fragmento literal de la ratio decidendi de la sentencia, de una a tres "
         f"frases completas y de al menos {cuenta(min_palabras, 'palabra')}, tomado de la parte de la mayoría (no de un salvamento "
         "ni de una aclaración de voto) y que no sea texto de la Constitución, de un decreto ni de una ley. "

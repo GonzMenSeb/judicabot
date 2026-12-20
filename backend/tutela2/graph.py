@@ -5,6 +5,7 @@ import json
 import logging
 import traceback
 import unicodedata
+from contextvars import ContextVar, Token
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
@@ -55,6 +56,7 @@ def estado_inicial(caso_dir: Path, cfg: Config, ing: Ingesta) -> Estado:
         "errores": [],
         "alertas": {},
         "intentos": {},
+        "sin_reintento": {},
         "bitacora": list(ing.llamadas_jev),
         "salidas": {},
         "jev_metadatos": None,
@@ -151,6 +153,7 @@ def _llamar(
     intentos = dict(state.get("intentos") or {})
     intento = intentos.get(nodo, 0) + 1
     log.info("%s: llamada al modelo, intento %d", nodo, intento)
+    _contar_llamada(nodo)
     modelo = cfg.modelo_para(nodo)
     etapa = etapa or nodo
     eventos.emitir(
@@ -234,27 +237,87 @@ def _fusionar_metadatos(codigo: Metadatos, modelo: MetadatosLLM) -> Metadatos:
 
 
 _ETAPA_VALIDACION = {"consideraciones": "verificacion"}
+_ETAPA_EN_FRASE = {"apertura": "la apertura", "consideraciones": "las consideraciones", "caso_concreto": "el caso concreto"}
+
+_LLAMADAS_DE_LA_CORRIDA: ContextVar[dict[str, int] | None] = ContextVar("llamadas_de_la_corrida", default=None)
+
+
+def abrir_conteo_de_llamadas() -> Token:
+    """Empieza a contar, por nodo, las llamadas al modelo que hace la corrida en curso (cada una puede cobrarse)."""
+    return _LLAMADAS_DE_LA_CORRIDA.set({})
+
+
+def cerrar_conteo_de_llamadas(token: Token) -> dict[str, int]:
+    conteo = _LLAMADAS_DE_LA_CORRIDA.get() or {}
+    _LLAMADAS_DE_LA_CORRIDA.reset(token)
+    return dict(conteo)
+
+
+def llamadas_de_la_corrida() -> dict[str, int]:
+    return dict(_LLAMADAS_DE_LA_CORRIDA.get() or {})
+
+
+def _contar_llamada(nodo: str) -> None:
+    conteo = _LLAMADAS_DE_LA_CORRIDA.get()
+    if conteo is not None:
+        conteo[nodo] = conteo.get(nodo, 0) + 1
+
+
+def _firma_de_bloqueantes(bloqueantes: list[str]) -> list[str]:
+    return sorted(" ".join(m.split()) for m in bloqueantes)
+
+
+NODOS_SIN_REPETIR_ERRORES_IGUALES = ("consideraciones",)
+
+
+def _repite_el_intento_anterior(state: Estado, nodo: str, bloqueantes: list[str]) -> bool:
+    """El intento que se acaba de validar dejó exactamente los mismos errores bloqueantes que el anterior del mismo ciclo:
+    el modelo ya recibió esa lista y no cambió nada que la validación vea, así que repetir la llamada solo cobra otra vez."""
+    if nodo not in NODOS_SIN_REPETIR_ERRORES_IGUALES or state.get("intentos", {}).get(nodo, 0) < 2:
+        return False
+    previos = _bloqueantes((state.get("alertas") or {}).get(nodo) or [])
+    return bool(previos) and _firma_de_bloqueantes(previos) == _firma_de_bloqueantes(bloqueantes)
+
+
+def _hay_reintento(state: Estado, cfg: Config, nodo: str) -> bool:
+    """Lo decide el cierre de la validación y lo lee el enrutador: con errores bloqueantes y sin haber agotado los intentos,
+    salvo que el último intento haya repetido los errores del anterior (`sin_reintento`)."""
+    return bool(state.get("errores")) and state.get("intentos", {}).get(nodo, 0) < cfg.max_intentos and nodo not in (state.get("sin_reintento") or {})
 
 
 def _cierre_validacion(state: Estado, cfg: Config, nodo: str, mensajes: list[str]) -> dict:
     mensajes = _unicos(mensajes)
     bloqueantes = _bloqueantes(mensajes)
-    agotados = bloqueantes and state.get("intentos", {}).get(nodo, 0) >= cfg.max_intentos
+    intento = state.get("intentos", {}).get(nodo, 0)
+    agotados = bool(bloqueantes) and intento >= cfg.max_intentos
+    repetido = bool(bloqueantes) and not agotados and _repite_el_intento_anterior(state, nodo, bloqueantes)
     if bloqueantes:
         log.warning(
-            "%s: %d errores bloqueantes%s", nodo, len(bloqueantes), "" if agotados else "; se repite la llamada"
+            "%s: %s%s",
+            nodo,
+            cuenta(len(bloqueantes), "error bloqueante", "errores bloqueantes"),
+            "" if agotados else "; no se repite la llamada: son los mismos del intento anterior" if repetido else "; se repite la llamada",
         )
         for e in bloqueantes[:3]:
             log.warning("  %s", e[:240])
     agotado = "Se agotó el único intento" if cfg.max_intentos == 1 else f"Se agotaron los {cfg.max_intentos} intentos"
     if agotados:
         mensajes.append(f"ALERTA: {agotado} de {nodo} sin resolver los errores bloqueantes; revise manualmente.")
-    intento = state.get("intentos", {}).get(nodo, 0)
+    elif repetido:
+        mensajes.append(
+            f"ALERTA: El intento {intento} de {_ETAPA_EN_FRASE.get(nodo, nodo)} dejó los mismos errores bloqueantes que el anterior; "
+            "no se repitió la llamada al modelo porque no iba a cambiar el resultado. Quedaron reglas de calidad sin cumplir: revise manualmente."
+        )
     n_alertas = sum(1 for m in mensajes if m.startswith("ALERTA:"))
     if not bloqueantes:
         texto = f"Validación sin errores bloqueantes: {n_alertas} alerta{'' if n_alertas == 1 else 's'} para revisar."
     elif agotados:
         texto = f"{agotado} con {cuenta(len(bloqueantes), 'error bloqueante', 'errores bloqueantes')} sin resolver; queda para revisión manual."
+    elif repetido:
+        texto = (
+            f"{cuenta(len(bloqueantes), 'error bloqueante', 'errores bloqueantes')}, los mismos del intento anterior; "
+            "no se repite la llamada y queda para revisión manual."
+        )
     else:
         texto = f"{cuenta(len(bloqueantes), 'error bloqueante', 'errores bloqueantes')}; se repite la llamada (intento {intento + 1} de {cfg.max_intentos})."
     eventos.emitir(
@@ -263,7 +326,14 @@ def _cierre_validacion(state: Estado, cfg: Config, nodo: str, mensajes: list[str
         texto,
         {"nodo": nodo, "intento": intento, "bloqueantes": [e[:240] for e in bloqueantes[:3]], "n_bloqueantes": len(bloqueantes), "n_alertas": n_alertas},
     )
-    return {"errores": bloqueantes, "alertas": {**(state.get("alertas") or {}), nodo: mensajes}}
+    sin_reintento = {k: v for k, v in (state.get("sin_reintento") or {}).items() if k != nodo}
+    if repetido:
+        sin_reintento[nodo] = "mismos errores que el intento anterior"
+    return {
+        "errores": bloqueantes,
+        "alertas": {**(state.get("alertas") or {}), nodo: mensajes},
+        "sin_reintento": sin_reintento,
+    }
 
 
 def _exigir_dataset(cfg: Config) -> None:
@@ -504,6 +574,11 @@ def nodo_consideraciones(state: Estado, cfg: Config, cliente: LLMClient) -> dict
             f"\nMínimo de citas verificadas: {cfg.min_citas_ok}"
             f"\nMínimo de palabras por cita: {cfg.min_palabras_cita}"
         )
+        if cfg.min_citas_ok > 0:
+            limites += (
+                f"\nCitas que debes proponer: al menos {cfg.min_citas_ok} sentencias distintas en total, aunque haya menos reparos "
+                f"que ese número ({len(ap.reparos)}); cada una con un fragmento literal que puedas reproducir sin cambiar una palabra"
+            )
     user = "\n".join(
         [
             seccion("REPAROS", _json([{"id": r.id, "sintesis": r.sintesis} for r in ap.reparos])),
@@ -523,6 +598,41 @@ def nodo_consideraciones(state: Estado, cfg: Config, cliente: LLMClient) -> dict
 def _unir_motivos(motivos: list[str]) -> str:
     texto = " ".join(m.strip() for m in motivos) or "sin detalle"
     return texto if texto.endswith((".", "!", "?")) else f"{texto}."
+
+
+def _registrar_cierre_de_consideraciones(state: Estado, cfg: Config, verificadas: list[CitaVerificada], cierre: dict) -> None:
+    """Una línea por ciclo de consideraciones, cuando ya no habrá otra llamada al modelo: cuántas se hicieron (cada una puede
+    cobrarse), cómo quedaron las citas y por qué se cerró. Sin datos del caso."""
+    if _hay_reintento({**state, **cierre}, cfg, "consideraciones"):
+        return
+    intentos = state.get("intentos", {}).get("consideraciones", 0)
+    errores = cierre["errores"]
+    ok = sum(1 for cv in verificadas if cv.estado == "ok")
+    rechazadas = sum(1 for cv in verificadas if cv.estado == "rechazada")
+    para_revisar = [cv for cv in verificadas if cv.estado == "alerta"]
+    sin_acceso = lint.citas_sin_acceso(verificadas)
+    sin_ubicar = [cv for cv in para_revisar if cv.pagina_ok and cv.seccion == "desconocida"]
+    causas = [
+        *([f"{len(sin_acceso)} sin acceso a la relatoría"] if sin_acceso else []),
+        *([f"{len(sin_ubicar)} sin ubicar en la decisión de la mayoría"] if sin_ubicar else []),
+    ]
+    revisar = f"{len(para_revisar)} para revisar" + (f" ({', '.join(causas)})" if causas else "")
+    if not errores:
+        motivo = "sin errores bloqueantes"
+        if sin_acceso and ok < cfg.min_citas_ok:
+            motivo += "; el mínimo de citas verificadas queda sin cumplir solo por falta de acceso a la relatoría (alerta, sin repetir la llamada)"
+    elif "consideraciones" in cierre["sin_reintento"]:
+        motivo = f"{cuenta(len(errores), 'error bloqueante', 'errores bloqueantes')} iguales a los del intento anterior (no se repitió la llamada)"
+    else:
+        motivo = f"se agotaron los {cfg.max_intentos} intentos con {cuenta(len(errores), 'error bloqueante', 'errores bloqueantes')}"
+    (log.warning if errores else log.info)(
+        "consideraciones: %s; citas: %s, %s, %s; cierre: %s",
+        cuenta(intentos, "intento"),
+        cuenta(ok, "verificada"),
+        cuenta(rechazadas, "rechazada"),
+        revisar,
+        motivo,
+    )
 
 
 def nodo_verificar_consideraciones(state: Estado, cfg: Config) -> dict:
@@ -570,10 +680,9 @@ def nodo_verificar_consideraciones(state: Estado, cfg: Config) -> dict:
             f"ALERTA: Hay {len(cons.bloques)} bloques temáticos y el máximo configurado es {cfg.max_bloques_tematicos}."
         )
 
-    return {
-        "citas": [cv.model_dump(mode="json") for cv in verificadas],
-        **_cierre_validacion(state, cfg, "consideraciones", mensajes),
-    }
+    cierre = _cierre_validacion(state, cfg, "consideraciones", mensajes)
+    _registrar_cierre_de_consideraciones(state, cfg, verificadas, cierre)
+    return {"citas": [cv.model_dump(mode="json") for cv in verificadas], **cierre}
 
 
 def _payload_decision(state: Estado) -> dict:
@@ -804,12 +913,10 @@ def construir(
         return {**state, "caso_dir": str(caso_dir)} if caso_dir is not None else state
 
     def tras_validar_apertura(state: Estado) -> Literal["apertura", "apoderados"]:
-        reintentar = state.get("errores") and state.get("intentos", {}).get("apertura", 0) < cfg.max_intentos
-        return "apertura" if reintentar else "apoderados"
+        return "apertura" if _hay_reintento(state, cfg, "apertura") else "apoderados"
 
     def tras_verificar(state: Estado) -> Literal["consideraciones", "decision"]:
-        reintentar = state.get("errores") and state.get("intentos", {}).get("consideraciones", 0) < cfg.max_intentos
-        return "consideraciones" if reintentar else "decision"
+        return "consideraciones" if _hay_reintento(state, cfg, "consideraciones") else "decision"
 
     def tras_decision(state: Estado) -> Literal["apertura", "consideraciones", "caso_concreto", "restaurar_decision"]:
         if state.get("restauracion_correccion"):
@@ -822,8 +929,7 @@ def construir(
         return "caso_concreto"
 
     def tras_validar_caso(state: Estado) -> Literal["caso_concreto", "ensamblar"]:
-        reintentar = state.get("errores") and state.get("intentos", {}).get("caso_concreto", 0) < cfg.max_intentos
-        return "caso_concreto" if reintentar else "ensamblar"
+        return "caso_concreto" if _hay_reintento(state, cfg, "caso_concreto") else "ensamblar"
 
     g = StateGraph(Estado)
     g.add_node("apertura", lambda s: nodo_apertura(local(s), cfg, llm))

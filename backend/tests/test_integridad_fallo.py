@@ -314,12 +314,12 @@ def test_al_rehacer_las_consideraciones_el_modelo_recibe_los_errores_que_quedaro
     r = api.iniciar(caso)
     assert r["estado"] == "esperando_decision" and list(r["resumen"]["reglas_sin_cumplir"]) == ["consideraciones"]
     antes = llamadas(cliente, "consideraciones")
-    assert len(antes) == 3
+    assert len(antes) == 2
     cliente.corregido = True
 
     r = api.decidir(caso, {"accion": "rehacer_consideraciones", "instruccion": "Quite la cita que no existe."})
     assert r["estado"] == "esperando_decision"
-    rehecha = leer_secciones(llamadas(cliente, "consideraciones")[3])
+    rehecha = leer_secciones(llamadas(cliente, "consideraciones")[2])
     assert "[[CITA:zz]] no corresponde a ninguna cita" in rehecha["ERRORES"] and rehecha["ERRORES"].startswith("- BLOQUEA:")
     assert rehecha["INSTRUCCION"] == "Quite la cita que no existe."
     assert "SALIDA ANTERIOR" in rehecha

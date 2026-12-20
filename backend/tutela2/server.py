@@ -281,8 +281,15 @@ class _JobHandler(logging.Handler):
             self.job["log"].append(self.format(record))
 
 
+def _registrar_llamadas_al_modelo(cmd: str, llamadas: dict[str, int]) -> None:
+    """Cuántas llamadas al modelo hizo la corrida (cada una puede cobrarse), por nodo; nada si no hizo ninguna."""
+    if llamadas:
+        detalle = ", ".join(f"{nodo} {n}" for nodo, n in llamadas.items())
+        log.info("Llamadas al modelo en %s: %d (%s)", cmd, sum(llamadas.values()), detalle)
+
+
 def _ejecutar(job: dict[str, Any], fn: Callable[[], dict[str, Any]]) -> None:
-    from tutela2 import eventos
+    from tutela2 import eventos, graph
 
     buffer = eventos.buffer(job["id"]) or eventos.crear(job["id"])
     logger = logging.getLogger("tutela2")
@@ -294,6 +301,7 @@ def _ejecutar(job: dict[str, Any], fn: Callable[[], dict[str, Any]]) -> None:
     token = _JOB_ACTUAL.set(job["id"])
     token_eventos = eventos.activar(buffer)
     _, token_omision = jev.abrir_omision(job["id"])
+    token_llamadas = graph.abrir_conteo_de_llamadas()
     estado, error, resultado = "terminado", None, None
     try:
         eventos.emitir("sistema", "sistema", f"Inicio de «{job['cmd']}» en el caso {job['caso']}.", {"cmd": job["cmd"], "caso": job["caso"]})
@@ -301,12 +309,15 @@ def _ejecutar(job: dict[str, Any], fn: Callable[[], dict[str, Any]]) -> None:
         resultado = fn()
         if isinstance(resultado, dict) and resultado.get("ok") is False:
             estado, error = "error", resultado.get("error") or "La operación falló."
+        _registrar_llamadas_al_modelo(job["cmd"], graph.llamadas_de_la_corrida())
         log.info("Fin de %s: %s", job["cmd"], estado)
     except Exception as exc:
         detalle = fallos.depurar(str(exc))
+        _registrar_llamadas_al_modelo(job["cmd"], graph.llamadas_de_la_corrida())
         log.exception("Falló %s: %s", job["cmd"], detalle)
         estado, error = "error", detalle or type(exc).__name__
     finally:
+        graph.cerrar_conteo_de_llamadas(token_llamadas)
         jev.cerrar_omision(job["id"], token_omision)
         eventos.desactivar(token_eventos)
         _JOB_ACTUAL.reset(token)
