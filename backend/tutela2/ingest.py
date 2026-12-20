@@ -13,6 +13,7 @@ import unicodedata
 from collections import Counter
 from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -36,7 +37,7 @@ from .clasificar import (
     texto_cabecera,
 )
 from .clasificar import plano as _plano
-from . import almacenamiento, contexto_documentos, eventos
+from . import almacenamiento, contexto_documentos, eventos, recursos
 from .config import VARIABLE_CACHE, Config
 from .contexto_documentos import AVISO_REVISAR
 from .cuentas import cuenta
@@ -50,7 +51,7 @@ log = logging.getLogger("tutela2")
 
 MIN_CHARS_PAGINA = 30
 OCR_DPI = 300
-MAX_PIXELES_OCR = 100_000_000
+MAX_PIXELES_OCR = 36_000_000
 OCR_TIMEOUT_PAGINA_S = 120.0
 OCR_TIMEOUT_EXPEDIENTE_S = 1800.0
 EXTENSIONES = {".pdf", ".docx", ".txt"}
@@ -81,7 +82,54 @@ _PDFIUM = threading.RLock()
 
 
 def _max_hilos() -> int:
-    return min(8, os.cpu_count() or 4)
+    """Trabajadores de lectura: los que calcula recursos.plan_ocr según la memoria del contenedor y sus CPU (o TUTELA2_OCR_WORKERS)."""
+    return recursos.plan_ocr().trabajadores
+
+
+_POOL = threading.Lock()
+_POOL_COMPARTIDO: tuple[int, ThreadPoolExecutor] | None = None
+
+
+def _pool_lectura() -> ThreadPoolExecutor:
+    """El único grupo de trabajadores del proceso: todos los casos que se leen a la vez comparten estos hilos, en vez de abrir
+    uno propio por caso (con 3 casos y 6 CPU eran 18 tesseract a la vez)."""
+    global _POOL_COMPARTIDO
+    n = _max_hilos()
+    with _POOL:
+        if _POOL_COMPARTIDO is None or _POOL_COMPARTIDO[0] != n:
+            if _POOL_COMPARTIDO is not None:
+                _POOL_COMPARTIDO[1].shutdown(wait=False)
+            recursos.evitar_fragmentacion()
+            _POOL_COMPARTIDO = (n, ThreadPoolExecutor(max_workers=n, thread_name_prefix="lectura"))
+        return _POOL_COMPARTIDO[1]
+
+
+_OMP = threading.Lock()
+_OMP_USUARIOS = 0
+_OMP_PREVIO: str | None = None
+
+
+@contextmanager
+def _un_hilo_por_tesseract():
+    """OMP_THREAD_LIMIT=1 mientras haya alguna lectura en curso; el valor anterior se restituye al terminar la última.
+
+    La variable es del proceso: con dos casos leyéndose a la vez, guardar y restituir por caso dejaba el valor del primero."""
+    global _OMP_USUARIOS, _OMP_PREVIO
+    with _OMP:
+        if _OMP_USUARIOS == 0:
+            _OMP_PREVIO = os.environ.get("OMP_THREAD_LIMIT")
+            os.environ["OMP_THREAD_LIMIT"] = "1"
+        _OMP_USUARIOS += 1
+    try:
+        yield
+    finally:
+        with _OMP:
+            _OMP_USUARIOS -= 1
+            if _OMP_USUARIOS == 0:
+                if _OMP_PREVIO is None:
+                    os.environ.pop("OMP_THREAD_LIMIT", None)
+                else:
+                    os.environ["OMP_THREAD_LIMIT"] = _OMP_PREVIO
 
 
 def _sha256(ruta: Path) -> str:
@@ -299,11 +347,60 @@ class _PdfOcr:
                 pdf.close()
 
 
-def _escala_ocr(ancho_pt: float, alto_pt: float) -> float:
-    """Escala de render para el OCR: la de OCR_DPI, o menor si la imagen pasaría de MAX_PIXELES_OCR (una A1 a 300 dpi son 70 millones)."""
+def _max_pixeles() -> int:
+    """MAX_PIXELES_OCR, o menos si el presupuesto de memoria del contenedor no deja que una sola página ocupe tanto."""
+    return min(MAX_PIXELES_OCR, recursos.plan_ocr().pixeles_max)
+
+
+COBERTURA_IMAGEN_ESCANEADA = 0.6
+
+
+def _escala_nativa(pagina, ancho_pt: float, alto_pt: float) -> float | None:
+    """Escala a la que la imagen que cubre la página se dibuja píxel a píxel; None si no hay una (o si no se puede saber).
+
+    Un PDF que declara 72 dpi para un escaneo de 300 dpi (pasa cuando la herramienta que convirtió las imágenes a PDF no recibió la densidad) tiene una página de metros:
+    renderizarla a 300 dpi solo estira la imagen. Más píxeles que los de la imagen no traen más texto."""
+    try:
+        import pypdfium2.raw as raw
+
+        mejor = None
+        for objeto in pagina.get_objects(filter=[raw.FPDF_PAGEOBJ_IMAGE], max_depth=1):
+            izquierda, abajo, derecha, arriba = objeto.get_bounds()
+            ancho, alto = derecha - izquierda, arriba - abajo
+            px_ancho, px_alto = objeto.get_px_size()
+            if min(ancho, alto, px_ancho, px_alto) <= 0 or ancho * alto < COBERTURA_IMAGEN_ESCANEADA * ancho_pt * alto_pt:
+                continue
+            escala = max(px_ancho / ancho, px_alto / alto)
+            mejor = escala if mejor is None else max(mejor, escala)
+        return mejor
+    except Exception:
+        return None
+
+
+def _escala_ocr(ancho_pt: float, alto_pt: float, pagina=None) -> float:
+    """Escala de render para el OCR: la de OCR_DPI, o menor si la imagen pasaría de _max_pixeles() (una A2 a 300 dpi son 35 millones;
+    una A0 queda en unos 150 dpi, donde el texto de 11 pt se sigue leyendo). Con la ``pagina`` a mano, una escala reducida nunca pasa
+    de la resolución propia de la imagen escaneada que la llena."""
     escala = OCR_DPI / 72
     area = ancho_pt * alto_pt * escala * escala
-    return escala if area <= MAX_PIXELES_OCR else escala * (MAX_PIXELES_OCR / area) ** 0.5
+    tope = _max_pixeles()
+    if area <= tope:
+        return escala
+    escala *= (tope / area) ** 0.5
+    nativa = _escala_nativa(pagina, ancho_pt, alto_pt) if pagina is not None else None
+    return min(escala, nativa) if nativa else escala
+
+
+def _pixeles_de_la_pagina(pdf, n: int) -> float:
+    """Los píxeles que tendrá la imagen de la página ``n`` para el OCR (lo que fija su costo en memoria)."""
+    with _PDFIUM:
+        pagina = pdf[n - 1]
+        try:
+            ancho, alto = pagina.get_size()
+            escala = _escala_ocr(ancho, alto, pagina)
+            return ancho * escala * alto * escala
+        finally:
+            pagina.close()
 
 
 def _renderizar(pdf, n: int):
@@ -311,7 +408,7 @@ def _renderizar(pdf, n: int):
         pagina = pdf[n - 1]
         try:
             ancho, alto = pagina.get_size()
-            return pagina.render(scale=_escala_ocr(ancho, alto)).to_pil()
+            return pagina.render(scale=_escala_ocr(ancho, alto, pagina)).to_pil()
         finally:
             pagina.close()
 
@@ -342,13 +439,16 @@ def _ocr_pagina(pdf, n: int, sha: str, dir_cache: Path) -> str:
     en_cache = _de_cache(f)
     if en_cache is not None:
         return en_cache
-    imagen = _renderizar(pdf, n)
-    try:
-        crudo = pytesseract.image_to_string(imagen, lang="spa", config="--psm 1", timeout=OCR_TIMEOUT_PAGINA_S)
-    except RuntimeError as e:
-        if _es_tiempo_agotado(e):
-            raise OcrTiempoAgotado("pagina") from e
-        raise
+    with recursos.PRESUPUESTO_OCR.reservar(recursos.costo_pagina(_pixeles_de_la_pagina(pdf, n))):
+        imagen = _renderizar(pdf, n)
+        try:
+            crudo = pytesseract.image_to_string(imagen, lang="spa", config="--psm 1", timeout=OCR_TIMEOUT_PAGINA_S)
+        except RuntimeError as e:
+            if _es_tiempo_agotado(e):
+                raise OcrTiempoAgotado("pagina") from e
+            raise
+        finally:
+            del imagen
     texto = _limpiar(crudo)
     try:
         f.parent.mkdir(parents=True, exist_ok=True)
@@ -459,11 +559,12 @@ def _leer_expediente(
         terminados += 1
         _emitir_documento(docs[i], *leidos[i], terminados, len(docs))
 
-    with ThreadPoolExecutor(max_workers=_max_hilos()) as pool:
-        futuros = {
-            pool.submit(_leer_documento, ruta, d.doc_id): i
-            for i, (ruta, d) in enumerate(zip(archivos, docs))
-        }
+    pool = _pool_lectura()
+    futuros = {
+        pool.submit(_leer_documento, ruta, d.doc_id): i
+        for i, (ruta, d) in enumerate(zip(archivos, docs))
+    }
+    try:
         con_ocr: list[int] = []
         for futuro in as_completed(futuros):
             i = futuros[futuro]
@@ -474,6 +575,9 @@ def _leer_expediente(
                 terminar(i)
         if con_ocr:
             _leer_con_ocr(pool, sorted(con_ocr), archivos, docs, leidos, dir_cache, terminar)
+    finally:
+        for futuro in futuros:
+            futuro.cancel()
     return leidos
 
 
@@ -560,6 +664,7 @@ def _leer_con_ocr(
         pdfs[i].close()
         terminar(i)
 
+    futuros: dict = {}
     try:
         for i in indices:
             if not pendientes[i]:
@@ -598,8 +703,12 @@ def _leer_con_ocr(
             if not pendientes[i]:
                 cerrar(i)
     finally:
+        for futuro in futuros:
+            futuro.cancel()
         for pdf in pdfs.values():
             pdf.close()
+        recursos.devolver_memoria()
+        log.info("OCR terminado (%s): %s.", cuenta(total, "página"), recursos.uso_de_memoria())
     if sin_tiempo:
         sin_tiempo.sort()
         nombres = [archivos[i].name for i, _ in sin_tiempo]
@@ -1968,15 +2077,8 @@ def ingerir(caso_dir: Path, cfg: Config, jev: JevClient | None = None, previa: I
 
     ocr = cfg.ocr and _ocr_disponible()
     dir_cache = (cfg.cache_dir_path() / "ocr-psm1") if ocr else None
-    previo = os.environ.get("OMP_THREAD_LIMIT")
-    os.environ["OMP_THREAD_LIMIT"] = "1"
-    try:
+    with _un_hilo_por_tesseract():
         leidos = _leer_expediente(archivos, docs, dir_cache)
-    finally:
-        if previo is None:
-            os.environ.pop("OMP_THREAD_LIMIT", None)
-        else:
-            os.environ["OMP_THREAD_LIMIT"] = previo
     for d, (paginas, alertas_pagina, motivo) in zip(docs, leidos):
         d.paginas = paginas
         d.motivo_ilegible = motivo

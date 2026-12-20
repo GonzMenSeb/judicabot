@@ -276,8 +276,11 @@ def test_los_txt_ilegibles_o_en_ansi_quedan_explicados_en_el_caso(tmp_path):
 def test_la_escala_del_ocr_respeta_el_tope_de_pixeles():
     normal = ingest._escala_ocr(612, 792)
     assert normal == pytest.approx(ingest.OCR_DPI / 72)
-    a1 = ingest._escala_ocr(1684, 2384)
-    assert a1 == pytest.approx(ingest.OCR_DPI / 72)
+    a2 = ingest._escala_ocr(1191, 1684)
+    assert a2 == pytest.approx(ingest.OCR_DPI / 72)
+    a1, a0 = ingest._escala_ocr(1684, 2384), ingest._escala_ocr(2384, 3370)
+    assert 200 / 72 < a1 < ingest.OCR_DPI / 72
+    assert 150 / 72 <= a0 < a1
     for lado in (3000, 14400, 200_000):
         escala = ingest._escala_ocr(lado, lado)
         assert escala < ingest.OCR_DPI / 72
