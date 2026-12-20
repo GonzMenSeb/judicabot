@@ -16,7 +16,7 @@ async function conProveedorFalso(request: APIRequestContext, id: string): Promis
 }
 
 async function fotos(page: Page, nombre: string, zonas: Locator[]): Promise<void> {
-  const quieto = await page.addStyleTag({ content: "header, .dec-barra { display: none !important; } .dec-hoja { position: static !important; max-height: none !important; }" });
+  const quieto = await page.addStyleTag({ content: "header, .dec-barra, .toasts { display: none !important; } .dec-hoja { position: static !important; max-height: none !important; }" });
   for (const [ancho, alto] of [
     [1440, 900],
     [390, 844],
@@ -27,7 +27,7 @@ async function fotos(page: Page, nombre: string, zonas: Locator[]): Promise<void
       await zona.screenshot({ path: join(import.meta.dirname, "..", "capturas", `${nombre}-${i + 1}-${ancho}.png`) });
     }
   }
-  await quieto.evaluate((el) => el.remove());
+  await quieto.evaluate((el) => (el as HTMLElement).remove());
   await page.setViewportSize({ width: 1440, height: 900 });
 }
 
