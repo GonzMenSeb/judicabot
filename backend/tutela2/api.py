@@ -38,6 +38,7 @@ from tutela2 import (
     registro_apoderados,
     render,
     resumen_caso,
+    riesgo_salida,
     salidas,
     validacion,
     vigencia,
@@ -358,6 +359,8 @@ def _leer_estado(g: Any, hilo: dict, cfg: Config, caso_dir: Path, regenerar_prev
         estado, caso_dir, ok=estado != "error", payload=payload, resumen=_resumen(valores), error=tope or error
     )
     respuesta["tope_intentos"] = tope is not None
+    if estado == "error":
+        respuesta["sugerencia_esfuerzo"] = _sugerencia_esfuerzo(snap, cfg, caso_dir)
     if estado == "error" and _grafo_cerrado(snap):
         respuesta["salidas_incompletas"] = True
     if estado == "esperando_decision" and valores.get("ingesta") is not None:
@@ -431,6 +434,7 @@ def _respuesta_revision(caso_dir: Path, ing: Ingesta, cfg: Config) -> dict:
     resumen = _resumen_ingesta(caso_dir, ing)
     plan = contexto_documentos.apertura(ing, cfg.max_chars_documento)
     resumen["avisos_contexto"] = [r.aviso(previo=True) for r in plan.recortes]
+    resumen["riesgo_salida"] = riesgo_salida.estimar_apertura(plan, cfg)
     return _respuesta(estado, caso_dir, resumen=resumen)
 
 
@@ -905,7 +909,7 @@ def _fallos_consecutivos(
     """Fallos del nodo posteriores a su último éxito que cuentan para el tope de reintentos.
 
     No cuentan los que ``fallos.sin_coste`` identifica como no cobrables ni,
-    si se da ``cfg``, los de otro proveedor, modelo o ``max_tokens`` (cambiar la causa reinicia la cuenta). Una
+    si se da ``cfg``, los de otro proveedor, modelo, esfuerzo o ``max_tokens`` (cambiar la causa reinicia la cuenta). Una
     línea sin esos campos, escrita por una versión anterior, cuenta como coincidente.
     """
     exitos = [b for b in bitacora if b.get("nodo") == nodo]
@@ -919,12 +923,13 @@ def _fallos_consecutivos(
     ]
     if cfg is None:
         return registros
-    modelo = cfg.modelo_para(nodo)
+    modelo, esfuerzo = cfg.modelo_para(nodo), cfg.effort_para(nodo)
     return [
         f
         for f in registros
         if f.get("proveedor", cfg.llm.proveedor) == cfg.llm.proveedor
         and f.get("modelo_pedido", modelo) == modelo
+        and f.get("effort", esfuerzo) == esfuerzo
         and f.get("max_tokens", cfg.llm.max_tokens) == cfg.llm.max_tokens
     ]
 
@@ -945,14 +950,32 @@ _ETAPAS = {
 }
 
 
-def _mensaje_tope(snap: Any, cfg: Config, caso_dir: Path) -> str | None:
-    """Texto del tope de reintentos si el paso pendiente ya falló ``max_intentos`` veces seguidas; si no, ``None``."""
+def _fallos_del_paso_pendiente(snap: Any, cfg: Config, caso_dir: Path) -> tuple[str, list[dict]] | None:
     if not snap.next:
         return None
     nodo = snap.next[0]
-    seguidos = _fallos_consecutivos(
+    return nodo, _fallos_consecutivos(
         nodo, snap.values.get("bitacora") or [], caso_dir, cfg, desde=snap.values.get("fallos_anteriores_al_descarte", 0)
     )
+
+
+def _sugerencia_esfuerzo(snap: Any, cfg: Config, caso_dir: Path) -> dict | None:
+    """Qué esfuerzo ofrecer si el paso pendiente se cortó por el tope de salida con el esfuerzo que rige ahora; si no, ``None``."""
+    pendiente = _fallos_del_paso_pendiente(snap, cfg, caso_dir)
+    if not pendiente or not pendiente[1]:
+        return None
+    nodo, seguidos = pendiente
+    if fallos.clasificar(seguidos[-1]).clave != "tokens":
+        return None
+    return riesgo_salida.sugerir_tras_corte(nodo, cfg)
+
+
+def _mensaje_tope(snap: Any, cfg: Config, caso_dir: Path) -> str | None:
+    """Texto del tope de reintentos si el paso pendiente ya falló ``max_intentos`` veces seguidas; si no, ``None``."""
+    pendiente = _fallos_del_paso_pendiente(snap, cfg, caso_dir)
+    if pendiente is None:
+        return None
+    nodo, seguidos = pendiente
     if len(seguidos) < cfg.max_intentos:
         return None
     return (

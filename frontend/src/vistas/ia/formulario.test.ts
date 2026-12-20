@@ -18,6 +18,7 @@ const prefs: PreferenciasIa = {
   effort: "high",
   max_tokens: 64000,
   max_retries: 1,
+  guia_esfuerzo: {},
   origen: {},
   aviso: null,
 };
