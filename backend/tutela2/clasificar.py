@@ -605,6 +605,80 @@ def _por_nombre(nombre: str) -> tuple[Rol, str] | None:
     return None
 
 
+_VENTANA_OFICIO = 4000
+_PAGINAS_CON_TITULO = 4
+_VENTANA_TITULO = 800
+_VERBO_DE_RESPUESTA = (
+    r"(?:adjunt\w+|remit\w+|allego|allegamos|anexo|anexamos|aporto|aportamos|envio|enviamos|dar(?:le)?|damos|doy|dando"
+    r"|presento|presentamos|emito|emitimos|(?:me|nos)\s+permit\w+|procedo\s+a|procedemos\s+a)"
+)
+_OBJETO_DE_RESPUESTA = (
+    r"(?:a|al|de|del|frente\s+a)\s+(?:la\s+|el\s+|esta\s+)?(?:presente\s+|referida\s+)?"
+    r"(?:accion\s+(?:constitucional\s+)?(?:de\s+)?(?:tutela|amparo)|tutela|requerimiento|auto\s+(?:admisorio|de\s+vinculacion)|notificacion)"
+)
+_PISTAS_DE_OFICIO: tuple[tuple[str, str], ...] = (
+    (
+        "Oficio que da respuesta a la tutela",
+        rf"(?<!\bno )\b{_VERBO_DE_RESPUESTA}\s+(?:[\w,]+\s+){{0,4}}?(?:respuesta|contestaci\w+|descargos)\s+{_OBJETO_DE_RESPUESTA}",
+    ),
+    ("Informe de la accionada", r"(?<!\bno )\b(?:rind\w+|rendimos|rendir)\s+(?:[\w,]+\s+){0,3}?informe\b"),
+    (
+        "Oficio que contesta la tutela",
+        r"(?<!\bno )\b(?:contestar|descorrer)\s+(?:[\w,]+\s+){0,3}?(?:la\s+)?(?:accion\s+(?:constitucional\s+)?(?:de\s+)?)?tutela",
+    ),
+    (
+        "Oposición a las pretensiones",
+        r"\b(?:me|nos)\s+opon\w+\s+(?:\w+\s+){0,3}?(?:las|todas\s+las|cada\s+una\s+de\s+las)\s+pretensiones",
+    ),
+    ("Falta de legitimación por pasiva", r"\blegitimacion\s+(?:de\s+)?(?:la\s+)?(?:en\s+la\s+)?causa\s+por\s+pasiva"),
+)
+_TITULO_DE_CONTESTACION = re.compile(
+    r"(?m)^[ \t]*(?:escrito\s+de\s+|memorial\s+de\s+)?(?:(?:contestaci\w+|descargos)(?![^\n]{0,60}\b(?:peticion|solicitud|queja|reclamo|pqr))"
+    r"|respuesta(?:\s+(?:a|de)\s+(?:la\s+)?(?:presente\s+)?(?:accion|tutela)|\s+a\s+los\s+hechos|(?=[ \t]*[:.]?[ \t]*$))"
+    r"|pronunciamiento\s+(?:frente|respecto|sobre)\s+(?:a\s+)?(?:los\s+)?hechos)"
+)
+
+
+def _pagina_de(v: _Vista, posicion: int) -> int:
+    return bisect_right(v.limites, posicion) + 1 if v.limites else 1
+
+
+def _oficio_de_contestacion(v: _Vista) -> tuple[str, int, re.Match] | None:
+    """Rasgo de que el documento es la respuesta de una accionada aunque su comienzo sea un oficio remisorio.
+
+    Mira los primeros 4.000 caracteres (no solo los 700 que ocupan el radicado, el destinatario y la identificación de
+    la apoderada en un oficio) y el comienzo de las primeras páginas, donde empieza la contestación propiamente dicha.
+    Devuelve el rasgo, la página donde está y la coincidencia."""
+    ventanas = [(0, _VENTANA_OFICIO)]
+    for k in range(1, min(_PAGINAS_CON_TITULO, len(v.limites))):
+        ventanas.append((v.limites[k - 1], v.limites[k - 1] + _VENTANA_TITULO))
+    for a, b in ventanas:
+        if m := _TITULO_DE_CONTESTACION.search(v.g, a, b):
+            return "Título de contestación", _pagina_de(v, m.start()), m
+    for rasgo, patron in _PISTAS_DE_OFICIO:
+        if m := re.compile(patron).search(v.f, 0, _VENTANA_OFICIO):
+            return rasgo, _pagina_de(v, m.start()), m
+    return None
+
+
+_NOMBRE_DE_ANEXO = re.compile(r"anexo|poder|certificad|cedula|soporte|prueba|adjunto")
+
+
+def _nombre_dice_contestacion(nombre: str) -> bool:
+    """El nombre del archivo dice «Respuesta» o «Contestación» y no lo presenta como un anexo suyo («RespuestaAnexo3», «Poder»)."""
+    pista = _por_nombre(nombre)
+    return pista is not None and pista[0] == "contestacion" and not _NOMBRE_DE_ANEXO.search(plano(nombre))
+
+
+def _evidencia_contestacion(v: _Vista, nombre: str, pista: tuple[str, int, re.Match] | None) -> str:
+    por_nombre = f"El nombre del archivo ({nombre}) también lo indica." if _nombre_dice_contestacion(nombre) else ""
+    if pista is None:
+        return f"Nombre del archivo: {nombre}; el texto no trae rasgos de otro rol."
+    rasgo, pagina, m = pista
+    cita = v.cita_rango(m.start(), m.end() + 40)[:100]
+    return f"{rasgo} (p. {pagina}): «{cita}». {por_nombre}".strip()
+
+
 def clasificar(doc: Doc) -> tuple[Rol, str]:
     v = _vista(doc)
     if not v.original.strip():
@@ -651,8 +725,12 @@ def clasificar(doc: Doc) -> tuple[Rol, str]:
         m := v.buscar(r"contestaci\w+|\brespuesta\b|descargos|rinde\s+informe", 700)
     ) is not None and v.autoria == "parte":
         return "contestacion", v.cita(m)
+    if v.autoria != "juzgado" and (pista := _oficio_de_contestacion(v)) is not None:
+        return "contestacion", _evidencia_contestacion(v, doc.nombre, pista)
     if (m := v.buscar(r"\bmemorial\b", ENCABEZADO)) is not None:
         return "memorial", v.cita(m)
+    if v.autoria != "juzgado" and _nombre_dice_contestacion(doc.nombre):
+        return "contestacion", _evidencia_contestacion(v, doc.nombre, None)
     return "otro", EVIDENCIA_SIN_ROL
 
 
