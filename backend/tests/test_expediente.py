@@ -304,6 +304,18 @@ def test_los_pendientes_de_citas_con_alerta_coinciden_con_las_que_cuenta_la_vist
     assert "c4" in {c["id"] for c in datos["citas"]} and not any("(c4)" in linea for linea in informe)
 
 
+def test_el_pendiente_de_una_cita_con_alerta_nombra_su_radicado_del_dataset_si_lo_trae():
+    cv = CitaVerificada(
+        id="c3", sentencia_original="T-200/22", sentencia_norm="T-200/22", tipo="T", numero=200, anio=2022,
+        texto_citado="x", en_dataset=True, mp_dataset="José Fernando Reyes Cuartas", radicado_dataset="T-7493956",
+        pagina_ok=True, cobertura=0.7, estado="alerta", motivos=["Cobertura parcial."],
+    )
+    (linea,) = expediente._pendientes_de_citas({"citas": [cv.model_dump(mode="json")]}, Path("/no/existe"))
+    assert linea.startswith(
+        "Cita con alerta, sin marca en los .docx: Sentencia T-200 de 2022 (radicado T-7493956), con ponencia del Magistrado José Fernando Reyes Cuartas (c3)."
+    )
+
+
 def test_la_cita_con_alerta_lleva_su_motivo_sin_el_pasaje_cercano_y_con_la_url():
     cv = CitaVerificada(
         id="c3", sentencia_original="T-200/22", sentencia_norm="T-200/22", tipo="T", numero=200, anio=2022,

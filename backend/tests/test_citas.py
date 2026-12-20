@@ -33,6 +33,13 @@ FILAS = [
     ("T-539A/93", "Carlos Gaviria Díaz", "1993-11-22"),
     ("T-1000/99", "Alfredo Beltrán Sierra", "1999-12-02"),
 ]
+RADICADOS = {
+    "T-539A/93": ("T", "7201"),
+    "SU-712/13": ("T", "3731528"),
+    "C-252/94": ("D", "403"),
+    "T-157/14": ("T", "s.d."),
+    "T-892/11": ("T", ""),
+}
 TEXTO_BASE = (
     "La subsidiariedad de la acción de tutela exige que el afectado agote los mecanismos ordinarios de defensa "
     "antes de acudir al juez constitucional, salvo que estos no resulten idóneos ni eficaces para evitar la "
@@ -59,7 +66,8 @@ def _csv_bytes() -> bytes:
     w = csv.writer(buf, quoting=csv.QUOTE_ALL)
     w.writerow(COLUMNAS)
     for clave, mp, fecha in FILAS:
-        w.writerow(["Tutela", "T", "1", mp, "Salas de Revisión", clave.split("-")[0], clave, fecha + "T00:00:00.000", "s.d.", "s.d."])
+        tipo, numero = RADICADOS.get(clave, ("T", "1"))
+        w.writerow(["Tutela", tipo, numero, mp, "Salas de Revisión", clave.split("-")[0], clave, fecha + "T00:00:00.000", "s.d.", "s.d."])
     return buf.getvalue().encode("utf-8")
 
 
@@ -606,6 +614,70 @@ def test_formatear_referencia(kw, esperado):
     assert citas.formatear_referencia(_cv(**kw)) == esperado
 
 
+@pytest.mark.parametrize(
+    "kw,esperado",
+    [
+        (dict(radicado_dataset="T-7493956", mp_dataset="Carlos Libardo Bernal Pulido"), "Sentencia T-200 de 2022 (radicado T-7493956), con ponencia del Magistrado Carlos Libardo Bernal Pulido"),
+        (dict(radicado_dataset="T-7493956", mp_dataset="Conjuez"), "Sentencia T-200 de 2022 (radicado T-7493956)"),
+        (dict(radicado_dataset="T-7493956", mp_dataset=None), "Sentencia T-200 de 2022 (radicado T-7493956)"),
+        (dict(radicado_dataset=None, mp_dataset="Carlos Libardo Bernal Pulido"), "Sentencia T-200 de 2022, con ponencia del Magistrado Carlos Libardo Bernal Pulido"),
+        (dict(radicado_dataset="", mp_dataset="Carlos Libardo Bernal Pulido"), "Sentencia T-200 de 2022, con ponencia del Magistrado Carlos Libardo Bernal Pulido"),
+        (dict(radicado_dataset="D-403", tipo="C", numero=252, anio=1994, mp_dataset="Antonio Barrera Carbonell; Vladimiro Naranjo Mesa"), "Sentencia C-252 de 1994 (radicado D-403), con ponencia de los Magistrados Antonio Barrera Carbonell y Vladimiro Naranjo Mesa"),
+        (dict(radicado_dataset="T-1", tipo=None, numero=None, anio=None, sentencia_original="algo raro"), "Sentencia algo raro (radicado T-1)"),
+    ],
+)
+def test_formatear_referencia_imprime_el_radicado_solo_si_el_dataset_lo_trae(kw, esperado):
+    assert citas.formatear_referencia(_cv(**kw)) == esperado
+
+
+@pytest.mark.parametrize(
+    "fila,esperado",
+    [
+        ({"expediente_tipo": "T", "expediente_numero": "7493956"}, "T-7493956"),
+        ({"expediente_tipo": " D ", "expediente_numero": " 12 345 "}, "D-12 345"),
+        ({"expediente_tipo": "RE", "expediente_numero": "1"}, "RE-1"),
+        ({"expediente_tipo": "T", "expediente_numero": "T-7493956"}, "T-7493956"),
+        ({"expediente_tipo": "", "expediente_numero": "7493956"}, "7493956"),
+        ({"expediente_tipo": "s.d.", "expediente_numero": "7493956"}, "7493956"),
+        ({"expediente_tipo": "T", "expediente_numero": "s.d."}, None),
+        ({"expediente_tipo": "T", "expediente_numero": ""}, None),
+        ({"expediente_tipo": "T", "expediente_numero": None}, None),
+        ({"expediente_tipo": "T", "expediente_numero": "sin dato"}, None),
+        ({"expediente_tipo": "T"}, None),
+        ({}, None),
+    ],
+)
+def test_radicado_del_dataset(fila, esperado):
+    assert citas.radicado_del_dataset(fila) == esperado
+
+
+def test_la_cita_trae_el_radicado_del_dataset_sin_cambiar_su_identificacion(cfg):
+    sin_relatoria = cfg.model_copy(update={"verificar_relatoria": False})
+    con, letra, sd, vacio, ausente = _verificar(
+        sin_relatoria,
+        _p("T-200 de 2022", id_="c1"),
+        _p("Sentencia T-539A de 1993", id_="c2"),
+        _p("T-157 de 2014", id_="c3"),
+        _p("T-892 de 2011", id_="c4"),
+        _p("T-999 de 2020", id_="c5"),
+    )
+    assert [c.radicado_dataset for c in (con, letra, sd, vacio, ausente)] == ["T-1", "T-7201", None, None, None]
+    assert (letra.sentencia_norm, letra.tipo, letra.numero, letra.anio) == ("T-539A/93", "T", 539, 1993)
+    assert letra.url == "https://www.corteconstitucional.gov.co/relatoria/1993/T-539A-93.htm"
+    assert citas.formatear_referencia(letra).startswith("Sentencia T-539A de 1993 (radicado T-7201), con ponencia")
+    assert citas.formatear_referencia(sd) == "Sentencia T-157 de 2014, con ponencia de la Magistrada María Victoria Calle Correa"
+    assert not ausente.en_dataset and "radicado" not in citas.formatear_referencia(ausente)
+
+
+def test_el_dataset_sin_columnas_de_expediente_no_inventa_el_radicado(cfg):
+    (cfg.cache_path() / "cc_sentencias.csv").write_text(
+        '"magistrado_a","sentencia","fecha_sentencia"\n"José Fernando Reyes Cuartas","T-200/22","2022-06-06T00:00:00.000"\n', encoding="utf-8"
+    )
+    (cv,) = _verificar(cfg.model_copy(update={"verificar_relatoria": False}), _p("T-200 de 2022"))
+    assert cv.en_dataset and cv.radicado_dataset is None
+    assert citas.formatear_referencia(cv) == "Sentencia T-200 de 2022, con ponencia del Magistrado José Fernando Reyes Cuartas"
+
+
 def test_cargar_dataset_usa_cache_vigente_sin_red(cfg):
     ds = citas.cargar_dataset(cfg)
     assert set(ds) == {c for c, _, _ in FILAS}
@@ -817,7 +889,8 @@ def test_una_sentencia_con_letra_se_verifica_contra_su_fila_del_dataset_y_su_pag
     assert (cv.sentencia_norm, cv.tipo, cv.numero, cv.anio) == ("T-539A/93", "T", 539, 1993)
     assert cv.url == "https://www.corteconstitucional.gov.co/relatoria/1993/T-539A-93.htm"
     assert cv.en_dataset and cv.mp_dataset == "Carlos Gaviria Díaz"
-    assert citas.formatear_referencia(cv) == "Sentencia T-539A de 1993, con ponencia del Magistrado Carlos Gaviria Díaz"
+    assert cv.radicado_dataset == "T-7201"
+    assert citas.formatear_referencia(cv) == "Sentencia T-539A de 1993 (radicado T-7201), con ponencia del Magistrado Carlos Gaviria Díaz"
 
 
 def test_una_sentencia_con_letra_que_no_figura_con_esa_letra_no_se_confunde_con_la_de_numero_igual(cfg):

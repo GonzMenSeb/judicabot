@@ -1067,8 +1067,9 @@ def _a_revisar(cv: CitaVerificada, minimo: int) -> list[str]:
 def _fila_cita(cv: CitaVerificada, minimo: int) -> list[str]:
     palabras = _Revisar(f"{cv.n_palabras} (mín. {minimo})") if _corta(cv, minimo) else str(cv.n_palabras or "—")
     seccion = _SECCION_ES.get(cv.seccion, "—")
+    sentencia = cv.sentencia_norm or cv.sentencia_original
     return [
-        cv.sentencia_norm or cv.sentencia_original,
+        f"{sentencia} (radicado {cv.radicado_dataset})" if cv.radicado_dataset and cv.estado != "rechazada" else sentencia,
         cv.estado.upper(),
         f"{cv.cobertura * 100:.0f} %" if cv.cobertura is not None else "—",
         palabras,

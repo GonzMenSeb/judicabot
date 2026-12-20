@@ -1188,6 +1188,21 @@ def _pagina_corresponde(texto_norm: str, tipo: str, numero: int, anio: int, sufi
     return re.search(patron, texto_norm[:VENTANA_ID]) is not None
 
 
+_SIN_DATO_DEL_DATASET = frozenset({"", "s.d.", "s.d", "sd", "n/a", "na", "no aplica", "sin dato", "-", "--"})
+
+
+def radicado_del_dataset(fila: dict) -> str | None:
+    """El radicado (expediente) de la sentencia tal como lo registra el dataset oficial, p. ej. «T-7493956»; ninguno si el dataset
+    no lo trae o dice «s.d.». Nunca se deduce de otra fuente: una cita sin radicado en el dataset sale sin él."""
+    tipo = " ".join((fila.get("expediente_tipo") or "").split())
+    numero = " ".join((fila.get("expediente_numero") or "").split())
+    if numero.lower() in _SIN_DATO_DEL_DATASET or not any(c.isdigit() for c in numero):
+        return None
+    if tipo.lower() in _SIN_DATO_DEL_DATASET or numero.upper().startswith(f"{tipo.upper()}-"):
+        return numero
+    return f"{tipo}-{numero}"
+
+
 def _ponentes(mp: str | None) -> list[str]:
     nombres = [n.strip() for n in (mp or "").split(";")]
     return [n for n in nombres if n and normalizar_texto(n) not in NO_PONENTES]
@@ -1468,6 +1483,7 @@ def _contrastar(c: CitaPropuesta, cfg: Config, dataset: dict[str, dict], pagina)
     cv.en_dataset = True
     cv.mp_dataset = (fila.get("magistrado_a") or "").strip() or None
     cv.fecha_dataset = (fila.get("fecha_sentencia") or "")[:10] or None
+    cv.radicado_dataset = radicado_del_dataset(fila)
 
     if cv.fecha_dataset and cv.fecha_dataset[:4] != str(anio):
         cv.motivos.append(
@@ -1559,5 +1575,7 @@ def formatear_referencia(cv: CitaVerificada) -> str:
         base = f"Sentencia {cv.tipo}-{cv.numero:03d}{letra} de {cv.anio}"
     else:
         base = f"Sentencia {cv.sentencia_original}"
+    if cv.radicado_dataset:
+        base = f"{base} (radicado {cv.radicado_dataset})"
     nombres = _ponentes(cv.mp_dataset)
     return f"{base}, con ponencia {_frase_ponencia(nombres)}" if nombres else base
