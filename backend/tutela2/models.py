@@ -148,6 +148,7 @@ class Ingesta(BaseModel):
     ignorados: list[str] = []
     metadatos: Metadatos = Metadatos()
     llamadas_jev: list[dict] = []
+    accionadas_corregidas: bool = False
 
     @property
     def completo(self) -> bool:

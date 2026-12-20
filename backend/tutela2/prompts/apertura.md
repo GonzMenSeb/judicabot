@@ -18,6 +18,7 @@ Tercera persona, tono neutral e imparcial, prosa corrida. Prohibido usar viñeta
 # Campos de salida
 
 metadatos: completa lo que conste y deja vacío lo que no.
+- `accionadas` son todas las entidades o personas contra las que se dirige el escrito de tutela, cada una con su nombre completo tal como consta allí, aunque los metadatos recibidos traigan menos (el acta de reparto a veces nombra solo una); no incluyas en `accionadas` a quien el juzgado solo vinculó: esas van en `vinculadas`.
 - `impugnante` es quien interpuso la impugnación e `impugnante_rol` su calidad en el trámite.
 - `derechos_invocados` son los derechos fundamentales que invoca el escrito de tutela, en nombres cortos y en minúscula (por ejemplo "salud", "petición", "debido proceso").
 - `decision_a_quo` es una cláusula de máximo veinte palabras, en pasado, que completa la frase "mediante el cual ..." y empieza con el verbo de la decisión: "amparó ...", "negó el amparo ...", "declaró improcedente ...", "declaró la carencia actual de objeto por hecho superado ...".
@@ -33,7 +34,7 @@ cronologia: un evento por hecho procesal o sustancial relevante, en orden cronol
 
 antecedentes_hechos: los hechos y las pretensiones de la tutela y el trámite de primera instancia (admisión, vinculaciones, pruebas decretadas), sin repetir las contestaciones.
 
-contestaciones: un elemento por cada entidad accionada o vinculada que fue notificada. El texto es un párrafo cohesivo con sus argumentos que cierra siempre con su pretensión defensiva (por ejemplo, que se niegue el amparo o que se la desvincule). Si una entidad notificada no contestó, inclúyela con `silencio` verdadero y un texto que indique que guardó absoluto silencio.
+contestaciones: un elemento por cada entidad accionada o vinculada que fue notificada. `entidad` es su nombre tal como consta en el expediente, sin siglas que el expediente no use. El `texto` es un solo párrafo cohesivo con sus argumentos que empieza con ese nombre en mayúsculas sostenidas, como sujeto de la primera oración ("NOMBRE DE LA ENTIDAD S.A.S., por conducto de su apoderada general, manifestó que ..."), y no con "La sociedad", "La entidad" o "La compañía": el nombre sustituye al sujeto genérico, no se suma a él ni alarga el párrafo. Cierra siempre con su pretensión defensiva (por ejemplo, que se niegue el amparo o que se la desvincule). Si una entidad notificada no contestó, inclúyela con `silencio` verdadero y un texto que empiece con su nombre en mayúsculas e indique que guardó absoluto silencio. Las contestaciones cuentan dentro del rango de palabras de antecedentes que recibes en EXTENSION: reparte ese espacio entre las entidades y los hechos para que el total no lo exceda.
 
 Cuando una parte actúe por medio de abogado, en antecedentes, contestaciones o impugnación nombra al abogado como consta en el expediente al describir su actuación (por ejemplo, "mediante apoderado judicial, el doctor Nombre Apellido, ..."), sin su cédula ni su tarjeta profesional.
 
