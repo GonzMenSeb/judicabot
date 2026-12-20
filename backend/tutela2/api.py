@@ -76,6 +76,10 @@ def _respuesta(
     }
 
 
+def _con_mayuscula(texto: str) -> str:
+    return texto[:1].upper() + texto[1:]
+
+
 def _doc_resumen(ing: Ingesta, d: Any, visible: Callable[[str], str]) -> dict:
     return {
         "doc_id": d.doc_id,
@@ -94,6 +98,7 @@ def _doc_resumen(ing: Ingesta, d: Any, visible: Callable[[str], str]) -> dict:
         "jev_umbral": d.jev_umbral,
         "motivo_ilegible": d.motivo_ilegible or None,
         "rol_si_es_del_caso": d.rol_si_es_del_caso if d.rol == "otro" and d.rol_origen != "usuario" else None,
+        "motivo_pertenencia": _con_mayuscula(visible(d.motivo_pertenencia)) if d.motivo_pertenencia and not d.ruido else None,
     }
 
 

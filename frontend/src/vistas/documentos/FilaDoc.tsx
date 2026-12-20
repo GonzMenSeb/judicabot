@@ -130,7 +130,7 @@ export function FilaDoc({ doc, rol, tocado, editable, abierto, onRol, onConserva
                 </Chip>
               )}
               {doc.ajeno && (
-                <Chip tono="mal" title="Sus CUIs no corresponden a este caso; no se usa.">
+                <Chip tono="mal" title="Declara otro radicado y ninguno de este caso; no se entrega al modelo.">
                   Ajeno
                 </Chip>
               )}
@@ -144,11 +144,14 @@ export function FilaDoc({ doc, rol, tocado, editable, abierto, onRol, onConserva
               )}
             </span>
           )}
-          {doc.revisar && (
+          {(doc.revisar || doc.ajeno) && (
             <small class="docs-motivo">
               {tocado
-                ? "Confirmado al guardar: se entrega al modelo sin marca."
-                : "Su encabezado es de otro radicado, pero el texto nombra a las partes de este caso: se entrega al modelo con una marca."}
+                ? `Confirmado al guardar: se entrega al modelo${doc.revisar ? " sin marca" : ""}.`
+                : doc.motivo_pertenencia ||
+                  (doc.revisar
+                    ? "Su encabezado es de otro radicado, pero el texto nombra a las partes de este caso: se entrega al modelo con una marca."
+                    : "Sus radicados no corresponden a este caso: no se entrega al modelo.")}
             </small>
           )}
           {recupera && (
