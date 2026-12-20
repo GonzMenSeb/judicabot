@@ -724,8 +724,8 @@ def _unir_motivos(motivos: list[str]) -> str:
 
 
 def _registrar_cierre_de_consideraciones(state: Estado, cfg: Config, verificadas: list[CitaVerificada], cierre: dict) -> None:
-    """Una línea por ciclo de consideraciones, cuando ya no habrá otra llamada al modelo: cuántas se hicieron (cada una puede cobrarse),
-    cómo quedaron las citas y por qué se cerró. Sin datos del caso."""
+    """Una línea por ciclo de consideraciones, cuando ya no habrá otra llamada al modelo: cuántas se hicieron (cada una puede
+    cobrarse), cómo quedaron las citas y por qué se cerró. Sin datos del caso."""
     if _hay_reintento({**state, **cierre}, cfg, "consideraciones"):
         return
     intentos = state.get("intentos", {}).get("consideraciones", 0)
