@@ -44,6 +44,8 @@ export interface DocResumen {
   motivo_ilegible?: string | null;
   /** Rol que le correspondía por su contenido antes de que su radicado lo dejara como «Otro»; lo recupera al confirmar que es del caso. */
   rol_si_es_del_caso?: RolDoc | null;
+  /** Por qué su radicado no es el del caso y qué pasa con él (ajeno, para revisar); null si no se trata de eso. */
+  motivo_pertenencia?: string | null;
 }
 
 export interface DatosAuto {
