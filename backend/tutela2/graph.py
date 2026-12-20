@@ -14,7 +14,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 from pydantic import BaseModel, ValidationError
 
-from tutela2 import agencia, apoderados, citas, contexto_documentos, correcciones, defensas, entidades, eventos, expediente, fallos, formulas, ingest, lint, marcadores_reparto, prompts, relleno, termino
+from tutela2 import agencia, apoderados, citas, contexto_documentos, correcciones, defensas, entidades, eventos, expediente, fallos, formulas, hitos, ingest, lint, marcadores_reparto, prompts, relleno, termino
 from tutela2.config import Config
 from tutela2.cuentas import cuenta
 from tutela2.jev import JevClient, cliente_jev
@@ -89,7 +89,7 @@ _ETIQUETA_EXTENSION = {
     "antecedentes": "antecedentes (hechos y contestaciones sumados)",
     "consideraciones": "consideraciones (solo tu parte; el sistema antepone otras piezas)",
 }
-_SECCIONES_INSTRUCCION = ("AGENCIA OFICIOSA", "EXTENSION", "LIMITES", "LISTAS", "ERRORES", "INSTRUCCION")
+_SECCIONES_INSTRUCCION = ("AGENCIA OFICIOSA", "EXTENSION", "LIMITES", "SENTENCIAS HITO", "LISTAS", "ERRORES", "EDAD DE LAS CITAS", "INSTRUCCION")
 
 
 def _extension(cfg: Config, campos: tuple[str, ...]) -> str:
@@ -295,39 +295,62 @@ def _hay_reintento(state: Estado, cfg: Config, nodo: str) -> bool:
     return bool(state.get("errores")) and state.get("intentos", {}).get(nodo, 0) < cfg.max_intentos and nodo not in (state.get("sin_reintento") or {})
 
 
-def _cierre_validacion(state: Estado, cfg: Config, nodo: str, mensajes: list[str], *, repetido_antes: bool = False) -> dict:
+SIN_AVANCE_EN_CITAS = "no ganó citas verificadas y las citas sin respaldo cambiaron de sentencia"
+IGUALES_AL_ANTERIOR = "mismos errores que el intento anterior"
+
+
+def _cierre_validacion(
+    state: Estado, cfg: Config, nodo: str, mensajes: list[str], *, repetido_antes: bool = False, parada: str | None = None
+) -> dict:
+    """``parada`` es el motivo por el que otra llamada no iba a arreglar los bloqueos aunque el texto de los errores cambie (hoy:
+    ``SIN_AVANCE_EN_CITAS``); los errores idénticos al intento anterior se reconocen aquí mismo."""
     mensajes = _unicos(mensajes)
     bloqueantes = _bloqueantes(mensajes)
     intento = state.get("intentos", {}).get(nodo, 0)
     agotados = bool(bloqueantes) and intento >= cfg.max_intentos
-    repetido = bool(bloqueantes) and not agotados and (repetido_antes or _repite_el_intento_anterior(state, nodo, bloqueantes))
+    iguales = repetido_antes or _repite_el_intento_anterior(state, nodo, bloqueantes)
+    repetido = bool(bloqueantes) and not agotados and (iguales or parada is not None)
+    razon = IGUALES_AL_ANTERIOR if iguales or parada is None else parada
     if bloqueantes:
         log.warning(
             "%s: %s%s",
             nodo,
             cuenta(len(bloqueantes), "error bloqueante", "errores bloqueantes"),
-            "" if agotados else "; no se repite la llamada: son los mismos del intento anterior" if repetido else "; se repite la llamada",
+            ""
+            if agotados
+            else "; no se repite la llamada: son los mismos del intento anterior"
+            if repetido and razon == IGUALES_AL_ANTERIOR
+            else f"; no se repite la llamada: el intento {razon}"
+            if repetido
+            else "; se repite la llamada",
         )
         for e in bloqueantes[:3]:
             log.warning("  %s", e[:240])
     agotado = "Se agotó el único intento" if cfg.max_intentos == 1 else f"Se agotaron los {cfg.max_intentos} intentos"
     if agotados:
         mensajes.append(f"ALERTA: {agotado} de {nodo} sin resolver los errores bloqueantes; revise manualmente.")
-    elif repetido:
+    elif repetido and razon == IGUALES_AL_ANTERIOR:
         mensajes.append(
             f"ALERTA: El intento {intento} de {_ETAPA_EN_FRASE.get(nodo, nodo)} dejó los mismos errores bloqueantes que el anterior; "
             "no se repitió la llamada al modelo porque no iba a cambiar el resultado. Quedaron reglas de calidad sin cumplir: revise manualmente."
+        )
+    elif repetido:
+        mensajes.append(
+            f"ALERTA: El intento {intento} de {_ETAPA_EN_FRASE.get(nodo, nodo)} {razon}; no se repitió la llamada al modelo porque otra "
+            "repetición no iba a conseguir las citas que faltan. Quedaron reglas de calidad sin cumplir: revise manualmente."
         )
     n_alertas = sum(1 for m in mensajes if m.startswith("ALERTA:"))
     if not bloqueantes:
         texto = f"Validación sin errores bloqueantes: {n_alertas} alerta{'' if n_alertas == 1 else 's'} para revisar."
     elif agotados:
         texto = f"{agotado} con {cuenta(len(bloqueantes), 'error bloqueante', 'errores bloqueantes')} sin resolver; queda para revisión manual."
-    elif repetido:
+    elif repetido and razon == IGUALES_AL_ANTERIOR:
         texto = (
             f"{cuenta(len(bloqueantes), 'error bloqueante', 'errores bloqueantes')}, los mismos del intento anterior; "
             "no se repite la llamada y queda para revisión manual."
         )
+    elif repetido:
+        texto = f"{cuenta(len(bloqueantes), 'error bloqueante', 'errores bloqueantes')}; el intento {razon}: no se repite la llamada y queda para revisión manual."
     else:
         texto = f"{cuenta(len(bloqueantes), 'error bloqueante', 'errores bloqueantes')}; se repite la llamada (intento {intento + 1} de {cfg.max_intentos})."
     eventos.emitir(
@@ -338,7 +361,7 @@ def _cierre_validacion(state: Estado, cfg: Config, nodo: str, mensajes: list[str
     )
     sin_reintento = {k: v for k, v in (state.get("sin_reintento") or {}).items() if k != nodo}
     if repetido:
-        sin_reintento[nodo] = "mismos errores que el intento anterior"
+        sin_reintento[nodo] = razon
     return {
         "errores": bloqueantes,
         "alertas": {**(state.get("alertas") or {}), nodo: mensajes},
@@ -346,16 +369,21 @@ def _cierre_validacion(state: Estado, cfg: Config, nodo: str, mensajes: list[str
     }
 
 
-def _es_ultima_pasada(state: Estado, cfg: Config, nodo: str, mensajes: list[str]) -> bool:
-    """Tras esta validación no habrá otra llamada al modelo: se agotaron los intentos o el intento repite los errores del anterior."""
+def _es_ultima_pasada(state: Estado, cfg: Config, nodo: str, mensajes: list[str], parada: str | None = None) -> bool:
+    """Tras esta validación no habrá otra llamada al modelo: se agotaron los intentos, el intento repite los errores del anterior o ``parada``."""
     bloqueantes = _bloqueantes(_unicos(mensajes))
     if not bloqueantes:
         return True
-    return state.get("intentos", {}).get(nodo, 0) >= cfg.max_intentos or _repite_el_intento_anterior(state, nodo, bloqueantes)
+    return state.get("intentos", {}).get(nodo, 0) >= cfg.max_intentos or parada is not None or _repite_el_intento_anterior(state, nodo, bloqueantes)
 
 
 def _cierre_con_guardias(
-    state: Estado, cfg: Config, nodo: str, mensajes: list[str], guardias: list[tuple[list[str], list[str]]]
+    state: Estado,
+    cfg: Config,
+    nodo: str,
+    mensajes: list[str],
+    guardias: list[tuple[list[str], list[str]]],
+    parada: str | None = None,
 ) -> tuple[dict, bool]:
     """Cierra la validación con las guardias del texto del modelo: cada una es ``(bloqueos, avisos)``.
 
@@ -364,9 +392,9 @@ def _cierre_con_guardias(
     deje en el estado el texto corregido (sin el marcador, por ejemplo)."""
     bloqueos = [m for b, _ in guardias for m in b]
     if not bloqueos:
-        return _cierre_validacion(state, cfg, nodo, mensajes), False
-    if not _es_ultima_pasada(state, cfg, nodo, [*mensajes, *bloqueos]):
-        return _cierre_validacion(state, cfg, nodo, [*mensajes, *bloqueos]), False
+        return _cierre_validacion(state, cfg, nodo, mensajes, parada=parada), False
+    if not _es_ultima_pasada(state, cfg, nodo, [*mensajes, *bloqueos], parada):
+        return _cierre_validacion(state, cfg, nodo, [*mensajes, *bloqueos], parada=parada), False
     avisos = [m for _, a in guardias for m in a]
     intento = state.get("intentos", {}).get(nodo, 0)
     repetido = intento < cfg.max_intentos and _repite_el_intento_anterior(state, nodo, _bloqueantes(_unicos([*mensajes, *bloqueos])))
@@ -377,7 +405,7 @@ def _cierre_con_guardias(
         f"Texto del modelo corregido en {_ETAPA_EN_FRASE.get(nodo, nodo)}: {cuenta(len(avisos), 'aviso')} para el juez.",
         {"nodo": nodo, "n_avisos": len(avisos)},
     )
-    return _cierre_validacion(state, cfg, nodo, [*mensajes, *avisos], repetido_antes=repetido), True
+    return _cierre_validacion(state, cfg, nodo, [*mensajes, *avisos], repetido_antes=repetido, parada=parada), True
 
 
 def _exigir_dataset(cfg: Config) -> None:
@@ -630,6 +658,25 @@ def nodo_apoderados(state: Estado, cfg: Config, cliente: LLMClient) -> dict:
     return {**salida, **_con_identificacion(state, ident)}
 
 
+def _edad_de_las_citas(state: Estado) -> str:
+    """Solo en un reintento que ya va a ocurrir por otra causa: la edad de las citas del intento anterior, para que el modelo pueda preferir
+    sentencias posteriores al corte sin que cueste una llamada más."""
+    if not (state.get("intentos", {}).get("consideraciones", 0) > 0 and state.get("errores")):
+        return ""
+    previas = [cv for cv in (CitaVerificada.model_validate(c) for c in state.get("citas") or []) if cv.anio]
+    if not previas:
+        return ""
+    hoy = termino.hoy().year
+    corte = hoy - lint.ANIOS_CITA_ACTUAL
+    detalle = ", ".join(f"{cv.id} {cv.sentencia_norm or cv.sentencia_original} ({cv.anio}, {cuenta(hoy - cv.anio, 'año')})" for cv in previas)
+    antiguas = sum(1 for cv in previas if cv.anio < corte)
+    return (
+        f"Citas del intento anterior: {detalle}. {antiguas} de {len(previas)} son anteriores a {corte}. Si la doctrina sobre el punto lo "
+        f"permite, sustituye o complementa con sentencias de {corte} en adelante que reiteren o unifiquen la regla, sin inventar; si no, "
+        "conserva la que corresponde."
+    )
+
+
 def nodo_consideraciones(state: Estado, cfg: Config, cliente: LLMClient) -> dict:
     _exigir_dataset(cfg)
     ap = AperturaLLM.model_validate(state["apertura"])
@@ -649,6 +696,10 @@ def nodo_consideraciones(state: Estado, cfg: Config, cliente: LLMClient) -> dict
             )
     else:
         limites += "\nSin verificación contra la relatoría, `texto_citado` debe ser un fragmento literal: el sistema no puede tomarlo de la sentencia"
+    limites += (
+        f"\nVigencia de las citas: prefiere sentencias de {termino.hoy().year - lint.ANIOS_CITA_ACTUAL} en adelante cuando la doctrina "
+        "sobre el punto lo permita, sin inventar; una anterior solo si es la que originó o unificó la regla y ninguna posterior la modificó"
+    )
     user = "\n".join(
         [
             seccion("REPAROS", _json([{"id": r.id, "sintesis": r.sintesis} for r in ap.reparos])),
@@ -657,8 +708,10 @@ def nodo_consideraciones(state: Estado, cfg: Config, cliente: LLMClient) -> dict
             seccion("IMPUGNACION", ap.impugnacion),
             seccion("DEFENSAS", defensas.defensas_anonimas(ap, md)),
             seccion("LIMITES", limites),
+            *([seccion("SENTENCIAS HITO", hito)] if (hito := hitos.seccion_para_el_modelo(md.derechos_invocados)) else []),
             seccion("EXTENSION", _extension(cfg, ("consideraciones",))),
             *_correcciones(state, "consideraciones", "rehacer_consideraciones", "consideraciones"),
+            *([seccion("EDAD DE LAS CITAS", edad)] if (edad := _edad_de_las_citas(state)) else []),
         ]
     )
     cons, llamada, intentos = _llamar(cliente, cfg, state, "consideraciones", user, ConsideracionesLLM)
@@ -681,6 +734,9 @@ def _registrar_cierre_de_consideraciones(state: Estado, cfg: Config, verificadas
     rechazadas = sum(1 for cv in verificadas if cv.estado == "rechazada")
     elegidas = sum(1 for cv in verificadas if cv.pasaje_del_sistema)
     sin_relevancia = sum(1 for cv in verificadas if cv.resolucion == "sin_relevancia")
+    sin_bloqueo = rechazadas if _minimo_cubierto(cfg, verificadas) else 0
+    bajo_la_barra = sum(1 for cv in verificadas if cv.pasaje_del_sistema_a_revisar)
+    copiados = sum(1 for cv in verificadas if cv.copiado_del_sistema)
     para_revisar = [cv for cv in verificadas if cv.estado == "alerta"]
     sin_acceso = lint.citas_sin_acceso(verificadas)
     sin_ubicar = [cv for cv in para_revisar if cv.pagina_ok and cv.seccion == "desconocida"]
@@ -689,24 +745,55 @@ def _registrar_cierre_de_consideraciones(state: Estado, cfg: Config, verificadas
         *([f"{len(sin_acceso)} sin acceso a la relatoría"] if sin_acceso else []),
         *([f"{len(sin_ubicar)} sin ubicar en la decisión de la mayoría"] if sin_ubicar else []),
         *([f"{len(sin_mayoria)} sin poder delimitar la mayoría para elegir el pasaje"] if sin_mayoria else []),
+        *([f"{cuenta(bajo_la_barra, 'pasaje del sistema', 'pasajes del sistema')} bajo el {citas.UMBRAL_CUENTA:.0%} de cercanía"] if bajo_la_barra else []),
     ]
     revisar = f"{len(para_revisar)} para revisar" + (f" ({', '.join(causas)})" if causas else "")
+    de_rechazadas = [
+        *([f"{sin_relevancia} sin pasaje pertinente en la sentencia"] if sin_relevancia else []),
+        *([f"{sin_bloqueo} sin bloquear porque el mínimo ya se cumple"] if sin_bloqueo else []),
+    ]
     if not errores:
         motivo = "sin errores bloqueantes"
         if sin_acceso and ok < cfg.min_citas_ok:
             motivo += "; el mínimo de citas verificadas queda sin cumplir solo por falta de acceso a la relatoría (alerta, sin repetir la llamada)"
     elif "consideraciones" in cierre["sin_reintento"]:
-        motivo = f"{cuenta(len(errores), 'error bloqueante', 'errores bloqueantes')} iguales a los del intento anterior (no se repitió la llamada)"
+        razon = cierre["sin_reintento"]["consideraciones"]
+        motivo = (
+            f"{cuenta(len(errores), 'error bloqueante', 'errores bloqueantes')} iguales a los del intento anterior (no se repitió la llamada)"
+            if razon == IGUALES_AL_ANTERIOR
+            else f"{cuenta(len(errores), 'error bloqueante', 'errores bloqueantes')} y el último intento {razon} (no se repitió la llamada)"
+        )
     else:
         motivo = f"se agotaron los {cfg.max_intentos} intentos con {cuenta(len(errores), 'error bloqueante', 'errores bloqueantes')}"
     (log.warning if errores else log.info)(
-        "consideraciones: %s; citas: %s, %s, %s; cierre: %s",
+        "consideraciones: %s; citas: %s, %s, %s%s; cierre: %s",
         cuenta(intentos, "intento"),
         cuenta(ok, "verificada") + (f" ({elegidas} con el pasaje elegido por el sistema)" if elegidas else ""),
-        cuenta(rechazadas, "rechazada") + (f" ({sin_relevancia} sin pasaje pertinente en la sentencia)" if sin_relevancia else ""),
+        cuenta(rechazadas, "rechazada") + (f" ({'; '.join(de_rechazadas)})" if de_rechazadas else ""),
         revisar,
+        f"; copiados del sistema: {copiados}" if copiados else "",
         motivo,
     )
+
+
+def _minimo_cubierto(cfg: Config, verificadas: list[CitaVerificada]) -> bool:
+    """Ya hay tantas citas verificadas distintas como exige el mínimo (y al menos una): una cita rechazada de más no justifica repetir la
+    redacción, que se paga."""
+    return cfg.verificar_relatoria and lint.minimo_cumplido(verificadas, cfg.min_citas_ok)
+
+
+def _sin_cubrir(verificadas: list[CitaVerificada]) -> set[str]:
+    """Las sentencias cuya cita no cuenta por culpa de la cita misma: rechazadas, o con un pasaje del sistema que no llega a la barra."""
+    return {cv.sentencia_norm or cv.sentencia_original for cv in verificadas if cv.estado == "rechazada" or cv.pasaje_del_sistema_a_revisar}
+
+
+def _sin_avance_en_citas(state: Estado, previas: list[CitaVerificada], verificadas: list[CitaVerificada]) -> str | None:
+    """Desde el segundo intento: si el último no ganó citas verificadas y las sentencias que no cuentan cambiaron (alguna es nueva), el modelo
+    está cambiando de sentencia sin conseguir ninguna; otra llamada solo cobraría otra vez."""
+    if state.get("intentos", {}).get("consideraciones", 0) < 2 or not previas:
+        return None
+    ganadas = lint.recuento_de_citas(verificadas)[0] - lint.recuento_de_citas(previas)[0]
+    return SIN_AVANCE_EN_CITAS if ganadas <= 0 and _sin_cubrir(verificadas) - _sin_cubrir(previas) else None
 
 
 def nodo_verificar_consideraciones(state: Estado, cfg: Config) -> dict:
@@ -716,7 +803,9 @@ def nodo_verificar_consideraciones(state: Estado, cfg: Config) -> dict:
 
     contexto = lint.contexto_de_citas(cons)
     propuestas = [c if c.regla.strip() else c.model_copy(update={"regla": contexto.get(c.id, "")}) for c in cons.citas]
+    previas = [CitaVerificada.model_validate(c) for c in state.get("citas") or []]
     verificadas = citas.verificar_citas(propuestas, cfg, citas.cargar_dataset(cfg))
+    citas.reclasificar_copias(verificadas, previas, cfg)
     por_estado = {e: sum(1 for cv in verificadas if cv.estado == e) for e in ("ok", "alerta", "rechazada")}
     eventos.emitir(
         "verificacion",
@@ -727,8 +816,16 @@ def nodo_verificar_consideraciones(state: Estado, cfg: Config) -> dict:
     mensajes: list[str] = []
     minimo = lint.minimo_citas_ok(verificadas, cfg.min_citas_ok, cfg.min_palabras_cita) if cfg.verificar_relatoria else []
     detalle_en_minimo = any(m.startswith("BLOQUEA:") for m in minimo)
+    cubierto = _minimo_cubierto(cfg, verificadas)
     for cv in verificadas:
-        if cv.estado == "rechazada":
+        if cv.estado == "rechazada" and cubierto:
+            mensajes.append(
+                f"ALERTA: La cita {cv.id} ({cv.sentencia_original}) no se pudo respaldar con un pasaje de la sentencia: "
+                f"{_unir_motivos(cv.motivos)} Como el mínimo de citas verificadas "
+                "ya se cumple, no se repitió la redacción: en el documento queda ⟦FALTA: cita rechazada …⟧ en su lugar; sustitúyala o "
+                "quítela antes de firmar."
+            )
+        elif cv.estado == "rechazada":
             detalle = (
                 "su detalle está en la lista de citas que no cuentan del error del mínimo de citas verificadas."
                 if detalle_en_minimo
@@ -741,6 +838,7 @@ def nodo_verificar_consideraciones(state: Estado, cfg: Config) -> dict:
             mensajes.append(f"ALERTA: La cita {cv.id} ({cv.sentencia_original}) requiere confirmación: {_unir_motivos(cv.motivos[:1])}")
 
     mensajes += minimo
+    bloqueos_de_citas = set(_bloqueantes(mensajes))
     mensajes += lint.marcadores_consideraciones(cons)
     mensajes += lint.guardia_p3(cons, md)
     mensajes += lint.neutralidad_doctrinal(cons)
@@ -766,8 +864,15 @@ def nodo_verificar_consideraciones(state: Estado, cfg: Config) -> dict:
 
     corpus = relleno.Corpus.de_ingesta(state["ingesta"])
     hallados = relleno.hallar(cons, corpus, "consideraciones")
+    otros_bloqueos = [m for m in _bloqueantes(mensajes) if m not in bloqueos_de_citas] + relleno.bloqueos(hallados)
+    parada = None if otros_bloqueos else _sin_avance_en_citas(state, previas, verificadas)
     cierre, corregir = _cierre_con_guardias(
-        state, cfg, "consideraciones", mensajes, [(relleno.bloqueos(hallados), relleno.avisos_de_lo_quitado(hallados))]
+        state,
+        cfg,
+        "consideraciones",
+        mensajes,
+        [(relleno.bloqueos(hallados), relleno.avisos_de_lo_quitado(hallados))],
+        parada,
     )
     corregido = {"consideraciones": relleno.quitar(cons, corpus).model_dump(mode="json")} if corregir and hallados else {}
     _registrar_cierre_de_consideraciones(state, cfg, verificadas, cierre)

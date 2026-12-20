@@ -1,0 +1,582 @@
+{
+ "fuente": "Calibración de judicabot#278 (2026-12-20): primer pasaje que propone el sistema para cada par, etiquetado leyéndolo. Ver handoffs/JUDI-93/calibracion-relevancia.txt.",
+ "etiquetas": "s = respalda la regla, p = la respalda en parte, n = no la respalda",
+ "pares": [
+  {
+   "sentencia": "SU-961/99",
+   "regla": "La acción de tutela debe interponerse en un plazo razonable y proporcionado desde el hecho que vulnera el derecho; no tiene término de caducidad pero exige inmediatez.",
+   "relevancia": 0.6709,
+   "etiqueta": "s"
+  },
+  {
+   "sentencia": "SU-961/99",
+   "regla": "La tutela no está sujeta a caducidad, pero el juez debe valorar en cada caso si el tiempo transcurrido desde la vulneración es razonable.",
+   "relevancia": 0.5695,
+   "etiqueta": "s"
+  },
+  {
+   "sentencia": "SU-961/99",
+   "regla": "El perjuicio irremediable exige un daño inminente, grave y que requiera medidas urgentes e impostergables.",
+   "relevancia": 0.2521,
+   "etiqueta": "p"
+  },
+  {
+   "sentencia": "SU-961/99",
+   "regla": "La falta de motivación suficiente de una decisión judicial constituye un defecto que afecta el debido proceso.",
+   "relevancia": 0.3664,
+   "etiqueta": "n"
+  },
+  {
+   "sentencia": "T-225/93",
+   "regla": "El perjuicio irremediable que habilita la tutela como mecanismo transitorio debe ser inminente, grave y exigir medidas urgentes e impostergables.",
+   "relevancia": 0.6248,
+   "etiqueta": "s"
+  },
+  {
+   "sentencia": "T-225/93",
+   "regla": "La tutela procede como mecanismo transitorio cuando existe otro medio de defensa judicial pero este no evita un perjuicio irremediable.",
+   "relevancia": 0.5522,
+   "etiqueta": "s"
+  },
+  {
+   "sentencia": "T-225/93",
+   "regla": "La tutela es subsidiaria y solo procede cuando el afectado no dispone de otro medio de defensa judicial idóneo y eficaz.",
+   "relevancia": 0.3403,
+   "etiqueta": "s"
+  },
+  {
+   "sentencia": "T-225/93",
+   "regla": "La tutela debe presentarse en un plazo razonable desde el hecho que vulnera el derecho, según el principio de inmediatez.",
+   "relevancia": 0.4306,
+   "etiqueta": "n"
+  },
+  {
+   "sentencia": "T-106/93",
+   "regla": "El medio judicial ordinario excluye la tutela solo si es idóneo y eficaz para proteger el derecho, lo que debe apreciarse en concreto.",
+   "relevancia": 0.4489,
+   "etiqueta": "s"
+  },
+  {
+   "sentencia": "T-106/93",
+   "regla": "El habeas data permite conocer, actualizar y rectificar la información contenida en bancos de datos.",
+   "relevancia": 0.1547,
+   "etiqueta": "n"
+  },
+  {
+   "sentencia": "T-246/15",
+   "regla": "El requisito de inmediatez exige que la tutela se presente en un término razonable contado desde la vulneración del derecho.",
+   "relevancia": 0.4893,
+   "etiqueta": "s"
+  },
+  {
+   "sentencia": "T-246/15",
+   "regla": "La prohibición de reformatio in pejus impide agravar la situación del apelante único.",
+   "relevancia": 0.8218,
+   "etiqueta": "s"
+  },
+  {
+   "sentencia": "T-246/15",
+   "regla": "La tutela contra providencias judiciales es excepcional y exige cumplir requisitos generales y alguna causal específica de procedibilidad.",
+   "relevancia": 0.6882,
+   "etiqueta": "s"
+  },
+  {
+   "sentencia": "T-246/15",
+   "regla": "El principio de culpabilidad prohíbe la responsabilidad objetiva en materia sancionatoria.",
+   "relevancia": 0.3572,
+   "etiqueta": "n"
+  },
+  {
+   "sentencia": "C-590/05",
+   "regla": "La tutela contra providencias judiciales procede solo de manera excepcional cuando se cumplen requisitos generales y alguna causal específica de procedibilidad.",
+   "relevancia": 0.6035,
+   "etiqueta": "s"
+  },
+  {
+   "sentencia": "C-590/05",
+   "regla": "Los requisitos generales de procedibilidad de la tutela contra providencias judiciales incluyen relevancia constitucional, subsidiariedad e inmediatez.",
+   "relevancia": 0.451,
+   "etiqueta": "p"
+  },
+  {
+   "sentencia": "C-590/05",
+   "regla": "Los servidores judiciales deben motivar sus decisiones y la decisión sin motivación constituye un defecto que afecta el debido proceso.",
+   "relevancia": 0.5172,
+   "etiqueta": "n"
+  },
+  {
+   "sentencia": "C-590/05",
+   "regla": "La tutela no puede convertirse en una instancia adicional ni reemplazar los recursos ordinarios del proceso.",
+   "relevancia": 0.7313,
+   "etiqueta": "s"
+  },
+  {
+   "sentencia": "C-590/05",
+   "regla": "El defecto fáctico se configura cuando el juez omite o valora de manera arbitraria las pruebas del proceso.",
+   "relevancia": 0.4462,
+   "etiqueta": "n"
+  },
+  {
+   "sentencia": "C-590/05",
+   "regla": "La carencia actual de objeto por hecho superado se configura cuando cesa la afectación que dio origen a la tutela.",
+   "relevancia": 0.3003,
+   "etiqueta": "n"
+  },
+  {
+   "sentencia": "SU-540/07",
+   "regla": "La tutela contra providencias judiciales es excepcional y exige cumplir requisitos generales y causales específicas de procedibilidad.",
+   "relevancia": 0.5771,
+   "etiqueta": "s"
+  },
+  {
+   "sentencia": "SU-540/07",
+   "regla": "La libertad religiosa impide que el empleador discrimine al trabajador por sus creencias o su práctica religiosa.",
+   "relevancia": 0.4323,
+   "etiqueta": "n"
+  },
+  {
+   "sentencia": "SU-540/07",
+   "regla": "La acción de tutela debe interponerse en un plazo razonable desde el hecho vulnerador, según el principio de inmediatez.",
+   "relevancia": 0.3839,
+   "etiqueta": "n"
+  },
+  {
+   "sentencia": "SU-540/07",
+   "regla": "Las EPS no pueden negar un servicio de salud con fundamento en barreras administrativas.",
+   "relevancia": 0.401,
+   "etiqueta": "n"
+  },
+  {
+   "sentencia": "T-038/19",
+   "regla": "El juez de tutela debe integrar oficiosamente el contradictorio cuando existen terceros con interés legítimo en el resultado del proceso.",
+   "relevancia": 0.576,
+   "etiqueta": "s"
+  },
+  {
+   "sentencia": "T-038/19",
+   "regla": "La carencia actual de objeto por hecho superado se configura cuando desaparece la afectación que dio origen a la tutela y la pretensión queda satisfecha.",
+   "relevancia": 0.5292,
+   "etiqueta": "s"
+  },
+  {
+   "sentencia": "T-038/19",
+   "regla": "La carencia actual de objeto por daño consumado se presenta cuando la vulneración del derecho ya se concretó antes de la decisión.",
+   "relevancia": 0.4923,
+   "etiqueta": "n"
+  },
+  {
+   "sentencia": "T-038/19",
+   "regla": "La tutela contra providencias judiciales exige relevancia constitucional, subsidiariedad e inmediatez.",
+   "relevancia": 0.2679,
+   "etiqueta": "n"
+  },
+  {
+   "sentencia": "T-038/19",
+   "regla": "El agente oficioso debe manifestar que el titular del derecho no está en condiciones de promover su propia defensa.",
+   "relevancia": 0.2504,
+   "etiqueta": "n"
+  },
+  {
+   "sentencia": "SU-522/19",
+   "regla": "Aunque se configure carencia actual de objeto, el juez de tutela debe pronunciarse sobre la vulneración de derechos cuando sea necesario.",
+   "relevancia": 0.6659,
+   "etiqueta": "s"
+  },
+  {
+   "sentencia": "SU-522/19",
+   "regla": "La carencia actual de objeto puede configurarse como hecho superado, daño consumado o situación sobreviniente.",
+   "relevancia": 0.717,
+   "etiqueta": "p"
+  },
+  {
+   "sentencia": "SU-522/19",
+   "regla": "La falta de motivación suficiente de una decisión judicial constituye un defecto que afecta el debido proceso.",
+   "relevancia": 0.4906,
+   "etiqueta": "n"
+  },
+  {
+   "sentencia": "SU-522/19",
+   "regla": "La acción de tutela debe interponerse en un plazo razonable desde el hecho vulnerador.",
+   "relevancia": 0.5348,
+   "etiqueta": "n"
+  },
+  {
+   "sentencia": "C-038/20",
+   "regla": "La responsabilidad solidaria del propietario del vehículo por las multas de fotodetección es inconstitucional porque no hay imputabilidad personal de la infracción.",
+   "relevancia": 0.7331,
+   "etiqueta": "p"
+  },
+  {
+   "sentencia": "C-038/20",
+   "regla": "El principio de culpabilidad exige que la sanción se imponga por conducta propia del infractor y no por responsabilidad objetiva.",
+   "relevancia": 0.643,
+   "etiqueta": "s"
+  },
+  {
+   "sentencia": "C-038/20",
+   "regla": "Las sanciones administrativas deben respetar el debido proceso, incluida la presunción de inocencia.",
+   "relevancia": 0.4603,
+   "etiqueta": "n"
+  },
+  {
+   "sentencia": "C-038/20",
+   "regla": "El derecho de petición debe resolverse dentro de los términos legales con una respuesta de fondo.",
+   "relevancia": 0.2144,
+   "etiqueta": "n"
+  },
+  {
+   "sentencia": "C-980/10",
+   "regla": "La notificación de los actos administrativos garantiza el principio de publicidad y el derecho de defensa de los administrados.",
+   "relevancia": 1.0,
+   "etiqueta": "s"
+  },
+  {
+   "sentencia": "C-980/10",
+   "regla": "El debido proceso administrativo exige que el afectado conozca el acto y tenga oportunidad de controvertirlo.",
+   "relevancia": 0.5531,
+   "etiqueta": "s"
+  },
+  {
+   "sentencia": "C-980/10",
+   "regla": "El legislador tiene libertad de configuración para regular los procedimientos, pero no puede desconocer el debido proceso.",
+   "relevancia": 0.7815,
+   "etiqueta": "s"
+  },
+  {
+   "sentencia": "C-980/10",
+   "regla": "El principio de culpabilidad prohíbe la responsabilidad objetiva en materia sancionatoria.",
+   "relevancia": 0.7174,
+   "etiqueta": "s"
+  },
+  {
+   "sentencia": "C-595/10",
+   "regla": "La presunción de culpa o dolo en el procedimiento sancionatorio ambiental es constitucional porque el infractor puede desvirtuarla.",
+   "relevancia": 0.9254,
+   "etiqueta": "s"
+  },
+  {
+   "sentencia": "C-595/10",
+   "regla": "En el proceso sancionatorio ambiental la carga de la prueba puede invertirse sin violar la presunción de inocencia.",
+   "relevancia": 0.6304,
+   "etiqueta": "n"
+  },
+  {
+   "sentencia": "C-595/10",
+   "regla": "El Estado tiene el deber de proteger el medio ambiente sano y prevenir el daño ecológico.",
+   "relevancia": 0.7769,
+   "etiqueta": "s"
+  },
+  {
+   "sentencia": "C-595/10",
+   "regla": "La notificación de los actos administrativos garantiza el principio de publicidad.",
+   "relevancia": 0.5179,
+   "etiqueta": "n"
+  },
+  {
+   "sentencia": "C-1011/08",
+   "regla": "El dato negativo caduca y no puede reportarse indefinidamente: el término de permanencia se cuenta desde la extinción de la obligación.",
+   "relevancia": 0.5289,
+   "etiqueta": "p"
+  },
+  {
+   "sentencia": "C-1011/08",
+   "regla": "El titular debe ser avisado antes de que se reporte un dato negativo a la central de riesgo.",
+   "relevancia": 0.7148,
+   "etiqueta": "s"
+  },
+  {
+   "sentencia": "C-1011/08",
+   "regla": "El habeas data comprende los derechos a conocer, actualizar y rectificar la información que reposa en bancos de datos.",
+   "relevancia": 0.8281,
+   "etiqueta": "s"
+  },
+  {
+   "sentencia": "C-1011/08",
+   "regla": "El principio de veracidad exige que la información reportada sea veraz, completa y actualizada.",
+   "relevancia": 0.7284,
+   "etiqueta": "p"
+  },
+  {
+   "sentencia": "C-1011/08",
+   "regla": "La tutela contra providencias judiciales exige relevancia constitucional, subsidiariedad e inmediatez.",
+   "relevancia": 0.3436,
+   "etiqueta": "n"
+  },
+  {
+   "sentencia": "SU-082/95",
+   "regla": "El habeas data incluye el derecho a conocer, actualizar y rectificar la información que sobre una persona reposa en bancos de datos.",
+   "relevancia": 0.7428,
+   "etiqueta": "s"
+  },
+  {
+   "sentencia": "SU-082/95",
+   "regla": "La información sobre el incumplimiento de obligaciones debe ser veraz y no puede divulgarse indefinidamente como dato caduco.",
+   "relevancia": 0.4071,
+   "etiqueta": "p"
+  },
+  {
+   "sentencia": "SU-082/95",
+   "regla": "La autorización del titular es necesaria para reportar su información financiera a las centrales de riesgo.",
+   "relevancia": 0.5791,
+   "etiqueta": "s"
+  },
+  {
+   "sentencia": "SU-082/95",
+   "regla": "El perjuicio irremediable exige un daño inminente, grave y que requiera medidas urgentes e impostergables.",
+   "relevancia": 0.0854,
+   "etiqueta": "n"
+  },
+  {
+   "sentencia": "C-748/11",
+   "regla": "El tratamiento de datos personales requiere autorización previa, expresa e informada del titular.",
+   "relevancia": 0.854,
+   "etiqueta": "s"
+  },
+  {
+   "sentencia": "C-748/11",
+   "regla": "Los principios de finalidad, libertad, veracidad, transparencia y circulación restringida rigen el tratamiento de datos personales.",
+   "relevancia": 0.8566,
+   "etiqueta": "s"
+  },
+  {
+   "sentencia": "C-748/11",
+   "regla": "Los datos sensibles tienen un régimen de protección reforzado y su tratamiento está limitado.",
+   "relevancia": 0.6151,
+   "etiqueta": "s"
+  },
+  {
+   "sentencia": "C-748/11",
+   "regla": "La tutela es improcedente cuando transcurre un tiempo excesivo entre el hecho vulnerador y su interposición.",
+   "relevancia": 0.3201,
+   "etiqueta": "n"
+  },
+  {
+   "sentencia": "C-951/14",
+   "regla": "El derecho de petición es fundamental y comprende la pronta resolución, la respuesta de fondo y la notificación al peticionario.",
+   "relevancia": 0.7555,
+   "etiqueta": "s"
+  },
+  {
+   "sentencia": "C-951/14",
+   "regla": "La respuesta a una petición debe ser clara, precisa, congruente y de fondo, sin evasivas.",
+   "relevancia": 0.7926,
+   "etiqueta": "s"
+  },
+  {
+   "sentencia": "C-951/14",
+   "regla": "Los términos para resolver las peticiones deben ser razonables y las autoridades no pueden dilatarlos injustificadamente.",
+   "relevancia": 0.5046,
+   "etiqueta": "p"
+  },
+  {
+   "sentencia": "C-951/14",
+   "regla": "El dato negativo caduca y no puede reportarse indefinidamente en las centrales de riesgo.",
+   "relevancia": 0.2123,
+   "etiqueta": "n"
+  },
+  {
+   "sentencia": "T-760/08",
+   "regla": "El derecho a la salud es fundamental y autónomo y su protección puede exigirse mediante la acción de tutela.",
+   "relevancia": 0.635,
+   "etiqueta": "s"
+  },
+  {
+   "sentencia": "T-760/08",
+   "regla": "Las EPS no pueden negar un servicio de salud con fundamento en barreras administrativas que trasladan cargas al usuario.",
+   "relevancia": 0.6579,
+   "etiqueta": "s"
+  },
+  {
+   "sentencia": "T-760/08",
+   "regla": "Los niños y las niñas tienen derecho a una atención integral en salud sin barreras de acceso.",
+   "relevancia": 0.6102,
+   "etiqueta": "s"
+  },
+  {
+   "sentencia": "T-760/08",
+   "regla": "Debe ordenarse el suministro de servicios excluidos del plan cuando son necesarios para proteger la vida digna del paciente.",
+   "relevancia": 0.5741,
+   "etiqueta": "p"
+  },
+  {
+   "sentencia": "T-760/08",
+   "regla": "La notificación de los actos administrativos garantiza el principio de publicidad.",
+   "relevancia": 0.5463,
+   "etiqueta": "n"
+  },
+  {
+   "sentencia": "T-016/07",
+   "regla": "La salud es un derecho fundamental cuando su desconocimiento afecta la vida digna y la integridad personal del titular.",
+   "relevancia": 0.6595,
+   "etiqueta": "p"
+  },
+  {
+   "sentencia": "T-016/07",
+   "regla": "Los niños tienen derecho a que se les garantice el acceso a los servicios de salud que requieren aunque estén excluidos del plan.",
+   "relevancia": 0.4114,
+   "etiqueta": "n"
+  },
+  {
+   "sentencia": "T-016/07",
+   "regla": "La libertad religiosa impide que el empleador discrimine al trabajador por sus creencias.",
+   "relevancia": 0.268,
+   "etiqueta": "n"
+  },
+  {
+   "sentencia": "T-087/18",
+   "regla": "La compañera permanente tiene derecho a la sustitución pensional y la tutela procede si está en riesgo su mínimo vital.",
+   "relevancia": 0.6615,
+   "etiqueta": "n"
+  },
+  {
+   "sentencia": "T-087/18",
+   "regla": "La acción de tutela es improcedente cuando existe otro medio judicial idóneo, salvo perjuicio irremediable o sujeto de especial protección.",
+   "relevancia": 0.5631,
+   "etiqueta": "s"
+  },
+  {
+   "sentencia": "T-087/18",
+   "regla": "La compañera permanente concurre con el cónyuge cuando convivió con el causante hasta su muerte.",
+   "relevancia": 0.7657,
+   "etiqueta": "p"
+  },
+  {
+   "sentencia": "T-087/18",
+   "regla": "El estado de cosas inconstitucional se declara ante una vulneración masiva y reiterada de derechos por fallas estructurales.",
+   "relevancia": 0.266,
+   "etiqueta": "n"
+  },
+  {
+   "sentencia": "T-025/04",
+   "regla": "Se declara el estado de cosas inconstitucional cuando se vulneran masiva y reiteradamente derechos fundamentales por fallas estructurales.",
+   "relevancia": 0.679,
+   "etiqueta": "s"
+  },
+  {
+   "sentencia": "T-025/04",
+   "regla": "Las personas desplazadas tienen derecho a la atención humanitaria de emergencia y a la estabilización socioeconómica.",
+   "relevancia": 0.7035,
+   "etiqueta": "p"
+  },
+  {
+   "sentencia": "T-025/04",
+   "regla": "El derecho de petición debe resolverse dentro de los términos legales con una respuesta de fondo.",
+   "relevancia": 0.582,
+   "etiqueta": "p"
+  },
+  {
+   "sentencia": "SU-1023/01",
+   "regla": "El mínimo vital de los pensionados se afecta cuando se deja de pagar la mesada pensional y la tutela procede para protegerlo.",
+   "relevancia": 0.5884,
+   "etiqueta": "s"
+  },
+  {
+   "sentencia": "SU-1023/01",
+   "regla": "El pago oportuno de las mesadas pensionales protege el derecho al mínimo vital de personas de la tercera edad.",
+   "relevancia": 0.8714,
+   "etiqueta": "s"
+  },
+  {
+   "sentencia": "SU-225/98",
+   "regla": "El derecho a la vida y a la salud de los niños prevalece y obliga al Estado a garantizar la vacunación como medida de protección.",
+   "relevancia": 0.6284,
+   "etiqueta": "s"
+  },
+  {
+   "sentencia": "SU-225/98",
+   "regla": "Los derechos de los niños son fundamentales y prevalecen sobre los de los demás.",
+   "relevancia": 1.0,
+   "etiqueta": "s"
+  },
+  {
+   "sentencia": "SU-225/98",
+   "regla": "El mínimo vital es la porción de ingresos requerida para la subsistencia digna de la persona.",
+   "relevancia": 0.2436,
+   "etiqueta": "n"
+  },
+  {
+   "sentencia": "T-881/02",
+   "regla": "La dignidad humana protege el vivir como se quiere, el vivir bien y el vivir sin humillaciones.",
+   "relevancia": 0.6386,
+   "etiqueta": "s"
+  },
+  {
+   "sentencia": "T-881/02",
+   "regla": "Las personas privadas de la libertad están en una relación especial de sujeción que obliga al Estado a garantizarles sus derechos.",
+   "relevancia": 0.7578,
+   "etiqueta": "p"
+  },
+  {
+   "sentencia": "T-881/02",
+   "regla": "La dignidad humana es un principio y un derecho fundamental autónomo.",
+   "relevancia": 1.0,
+   "etiqueta": "s"
+  },
+  {
+   "sentencia": "T-406/92",
+   "regla": "Los derechos económicos, sociales y culturales pueden ser fundamentales por su conexidad con derechos fundamentales de aplicación inmediata.",
+   "relevancia": 0.8876,
+   "etiqueta": "s"
+  },
+  {
+   "sentencia": "T-406/92",
+   "regla": "La tutela procede para proteger derechos fundamentales y no para derechos colectivos que tienen acciones populares.",
+   "relevancia": 0.642,
+   "etiqueta": "n"
+  },
+  {
+   "sentencia": "T-585/10",
+   "regla": "La interrupción voluntaria del embarazo no es punible en los tres casos establecidos: riesgo para la vida o salud, malformación grave y violación.",
+   "relevancia": 0.5428,
+   "etiqueta": "s"
+  },
+  {
+   "sentencia": "T-585/10",
+   "regla": "Las entidades de salud no pueden imponer barreras administrativas para acceder a la interrupción voluntaria del embarazo en los casos permitidos.",
+   "relevancia": 0.4362,
+   "etiqueta": "n"
+  },
+  {
+   "sentencia": "T-585/10",
+   "regla": "La objeción de conciencia es individual y no puede invocarse por instituciones ni para negar el servicio.",
+   "relevancia": 0.4091,
+   "etiqueta": "n"
+  },
+  {
+   "sentencia": "T-585/10",
+   "regla": "La tutela debe interponerse en un plazo razonable desde el hecho vulnerador, según el principio de inmediatez.",
+   "relevancia": 0.2778,
+   "etiqueta": "n"
+  },
+  {
+   "sentencia": "C-355/06",
+   "regla": "La interrupción voluntaria del embarazo no es punible en los tres casos establecidos: riesgo para la vida o salud, malformación grave y violación.",
+   "relevancia": 0.6336,
+   "etiqueta": "n"
+  },
+  {
+   "sentencia": "C-355/06",
+   "regla": "Los derechos sexuales y reproductivos de la mujer son derechos fundamentales protegidos por la Constitución.",
+   "relevancia": 1.0,
+   "etiqueta": "p"
+  },
+  {
+   "sentencia": "C-355/06",
+   "regla": "El legislador tiene un amplio margen de configuración en materia penal pero está limitado por los derechos fundamentales y la dignidad humana.",
+   "relevancia": 0.7396,
+   "etiqueta": "s"
+  },
+  {
+   "sentencia": "T-153/98",
+   "regla": "El hacinamiento carcelario vulnera la dignidad humana de los reclusos y configura un estado de cosas inconstitucional.",
+   "relevancia": 0.5954,
+   "etiqueta": "s"
+  },
+  {
+   "sentencia": "T-153/98",
+   "regla": "El Estado debe garantizar a las personas privadas de la libertad condiciones mínimas de vida digna.",
+   "relevancia": 0.8007,
+   "etiqueta": "s"
+  }
+ ]
+}

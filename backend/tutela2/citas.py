@@ -47,6 +47,9 @@ NGRAMA_CERCANO = 3
 UMBRAL_PASAJE_CERCANO = 0.5
 MAX_PALABRAS_PASAJE = 150
 UMBRAL_RELEVANCIA = 0.45
+UMBRAL_CUENTA = 0.75
+SOLAPE_COPIA = 0.8
+NGRAMA_COPIA = 4
 MAX_CANDIDATOS = 3
 MIN_TERMINOS_REGLA = 4
 LARGO_RAIZ = 6
@@ -1212,6 +1215,34 @@ class PasajeCandidato(NamedTuple):
     relevancia: float
 
 
+def _pesos_de_consulta(indice: _IndiceTerminos, consulta_t: frozenset[str]) -> tuple[dict[str, float], float]:
+    ausente = math.log(1 + len(indice.terminos))
+    pesos = {t: indice.peso.get(t, ausente) for t in consulta_t}
+    return pesos, sum(pesos.values())
+
+
+def relevancia_del_pasaje(texto: str, pasaje: str, consulta: str) -> float:
+    """La misma cercanía léxica que ``pasajes_candidatos`` calcula por ventana, para un pasaje que ya se tiene: la parte del peso de los
+    términos de la consulta que aparece en él, con el peso de cada término tomado de ``texto`` (la mayoría de la sentencia)."""
+    consulta_t = _terminos(consulta)
+    pesos, total = _pesos_de_consulta(_indice_de_terminos(texto), consulta_t)
+    if total <= 0:
+        return 0.0
+    presentes = _terminos(pasaje)
+    return round(sum(pesos[t] for t in consulta_t if t in presentes) / total, 4)
+
+
+def _gramas_de_copia(texto: str) -> frozenset[tuple[str, ...]]:
+    return frozenset(_ngramas(normalizar_texto(texto, False).split(), NGRAMA_COPIA))
+
+
+def coincide_con_pasaje(texto: str, pasaje: str) -> bool:
+    """Si ``texto`` es ``pasaje`` o casi (uno contenido en el otro, módulo espacios, puntuación y mayúsculas, con un solape de 4-gramas de
+    al menos ``SOLAPE_COPIA`` sobre el más corto)."""
+    a, b = _gramas_de_copia(texto), _gramas_de_copia(pasaje)
+    return bool(a and b) and len(a & b) / min(len(a), len(b)) >= SOLAPE_COPIA
+
+
 def pasajes_candidatos(
     texto: str, consulta: str, min_palabras: int, excluidos: Iterable[str] = (), maximo: int = MAX_CANDIDATOS
 ) -> list[PasajeCandidato]:
@@ -1224,9 +1255,7 @@ def pasajes_candidatos(
     fuente = _fuente_cercana(texto)
     oraciones = fuente.oraciones
     consulta_t = _terminos(consulta)
-    ausente = math.log(1 + len(indice.terminos))
-    pesos = {t: indice.peso.get(t, ausente) for t in consulta_t}
-    total = sum(pesos.values())
+    pesos, total = _pesos_de_consulta(indice, consulta_t)
     if total <= 0:
         return []
     ventanas: list[tuple[float, float, int, int]] = []
@@ -1310,6 +1339,8 @@ def _mp_coincide(declarado: str, mp_dataset: str) -> bool:
 
 
 def verificar_citas(citas: list[CitaPropuesta], cfg: Config, dataset: dict[str, dict]) -> list[CitaVerificada]:
+    from tutela2 import hitos
+
     paginas: dict[str, Relatoria] = {}
 
     def pagina(url: str) -> Relatoria:
@@ -1323,10 +1354,11 @@ def verificar_citas(citas: list[CitaPropuesta], cfg: Config, dataset: dict[str, 
         f"Verificación de {cuenta(len(citas), 'cita')} contra el dataset de la Corte Constitucional ({cuenta(len(dataset), 'sentencia')}).",
         {"citas": len(citas), "dataset": len(dataset), "relatoria": cfg.verificar_relatoria},
     )
-    verificadas = []
+    resultado: dict[int, CitaVerificada] = {}
     usados: dict[str, list[str]] = {}
     consultadas: set[str] = set()
-    for c in citas:
+    for k in sorted(range(len(citas)), key=lambda k: (not hitos.es_hito(citas[k].sentencia), k)):
+        c = citas[k]
         url = _url_de_propuesta(c)
         if url and url not in consultadas and len(consultadas) >= MAX_SENTENCIAS_POR_VERIFICACION:
             cv = _sobre_el_tope(c, url)
@@ -1334,7 +1366,7 @@ def verificar_citas(citas: list[CitaPropuesta], cfg: Config, dataset: dict[str, 
             if url:
                 consultadas.add(url)
             cv = _verificar(c, cfg, dataset, pagina, usados)
-        verificadas.append(cv)
+        resultado[k] = cv
         cobertura_txt = f"cobertura {cv.cobertura:.0%}" if cv.cobertura is not None else "sin cobertura medida"
         motivo = f" {cv.motivos[0]}" if cv.motivos and cv.estado != "ok" else ""
         eventos.emitir(
@@ -1350,6 +1382,7 @@ def verificar_citas(citas: list[CitaPropuesta], cfg: Config, dataset: dict[str, 
                 "motivos": cv.motivos,
             },
         )
+    verificadas = [resultado[k] for k in range(len(citas))]
     for clave, aviso in _AVISO_SIN_ACCESO.items():
         sin_acceso = sorted({
             cv.sentencia_norm
@@ -1415,7 +1448,108 @@ def _verificar(
 
 
 PREFIJO_PASAJE_DEL_SISTEMA = "Pasaje elegido por el sistema"
+PREFIJO_PASAJE_A_REVISAR = "Pasaje propuesto por el sistema"
+PREFIJO_PASAJE_CERCANO = "El pasaje más cercano"
 MIN_RELEVANCIA_PARA_SUGERIR = 0.3
+
+
+def _ofrecidos_del_intento_anterior(previas: Iterable[CitaVerificada]) -> dict[str, list[tuple[str, str]]]:
+    """Por sentencia, los pasajes que el sistema ya puso delante del modelo o eligió en el intento anterior, cada uno con la regla contra la
+    que se midió: el pasaje más cercano de una cita que no tenía pasaje pertinente, y el texto de las que el código eligió o el modelo copió."""
+    salida: dict[str, list[tuple[str, str]]] = {}
+    for p in previas:
+        regla = p.regla_evaluada or p.regla
+        if not p.sentencia_norm or not regla.strip():
+            continue
+        textos = [
+            p.pasaje_cercano if p.resolucion == "sin_relevancia" else None,
+            p.texto_citado if p.resolucion in ("sistema", "sistema_a_revisar") or p.copiado_del_sistema else None,
+        ]
+        salida.setdefault(p.sentencia_norm, []).extend((t, regla) for t in textos if t and t.strip())
+    return salida
+
+
+def _regla_del_pasaje_ofrecido(cv: CitaVerificada, texto: str, ofrecidos: dict[str, list[tuple[str, str]]]) -> str | None:
+    """La regla original con la que el sistema midió un pasaje que ``texto`` repite, si lo repite."""
+    if not cv.sentencia_norm:
+        return None
+    return next((regla for pasaje, regla in ofrecidos.get(cv.sentencia_norm, ()) if coincide_con_pasaje(texto, pasaje)), None)
+
+
+def _clase_de_cercania(relevancia: float) -> Literal["sistema", "sistema_a_revisar", "sin_relevancia"]:
+    if relevancia >= UMBRAL_CUENTA:
+        return "sistema"
+    return "sistema_a_revisar" if relevancia >= UMBRAL_RELEVANCIA else "sin_relevancia"
+
+
+def _como_pasaje_del_sistema(cv: CitaVerificada, relevancia: float, descripcion: str) -> None:
+    """``cv`` ya trae en ``texto_citado`` un pasaje literal y verificado que el código eligió: su cercanía con la regla decide si cuenta
+    (``ok``) o si solo se propone al juez (``alerta``). Nunca se presenta como comprobada su pertinencia."""
+    cv.resolucion = _clase_de_cercania(relevancia)
+    if cv.resolucion == "sistema":
+        cv.motivos.insert(
+            0,
+            f"{PREFIJO_PASAJE_DEL_SISTEMA}: {descripcion} (cercanía léxica del {relevancia:.0%}). Confirme que respalda esa regla antes de firmar.",
+        )
+        return
+    cv.estado = "alerta"
+    cv.motivos.insert(
+        0,
+        f"{PREFIJO_PASAJE_A_REVISAR} para revisar, con cercanía léxica del {relevancia:.0%} (se exige el {UMBRAL_CUENTA:.0%} para contarlo "
+        f"como verificado): no cuenta para el mínimo de citas. {descripcion[:1].upper()}{descripcion[1:]}. Confirme en la relatoría que "
+        "respalda esa regla antes de firmar.",
+    )
+
+
+def reclasificar_copias(verificadas: list[CitaVerificada], previas: Iterable[CitaVerificada], cfg: Config) -> None:
+    """Las citas que el modelo entregó con un texto que repite un pasaje que el sistema ya había ofrecido o elegido en el intento anterior
+    (``previas``) dejan de ser texto propio del modelo: se tratan como pasaje del sistema, medido contra la regla original."""
+    ofrecidos = _ofrecidos_del_intento_anterior(previas)
+    if not ofrecidos:
+        return
+    paginas: dict[str, Relatoria] = {}
+
+    def pagina(url: str) -> Relatoria:
+        if url not in paginas:
+            paginas[url] = consultar_relatoria(url, cfg)
+        return paginas[url]
+
+    for cv in verificadas:
+        if cv.resolucion is None and cv.texto_citado.strip():
+            regla_original = _regla_del_pasaje_ofrecido(cv, cv.texto_citado, ofrecidos)
+            if regla_original is not None:
+                _tratar_copia_del_sistema(cv, regla_original, pagina)
+
+
+def _tratar_copia_del_sistema(cv: CitaVerificada, regla_original: str, pagina) -> CitaVerificada:
+    """El modelo devolvió como texto un pasaje que el sistema ya había ofrecido o elegido: se trata como pasaje del sistema y su cercanía se
+    mide contra la regla original, no contra la que el modelo reescribió a la medida del pasaje."""
+    cv.copiado_del_sistema = True
+    cv.regla_evaluada = regla_original
+    if cv.estado != "ok" or not cv.pagina_ok:
+        cv.motivos = [m for m in cv.motivos if not m.startswith(PREFIJO_PASAJE_CERCANO)]
+        cv.pasaje_cercano = None
+        return cv
+    mayoria = separar_secciones(pagina(cv.url).texto).mayoria
+    relevancia = relevancia_del_pasaje(mayoria, cv.texto_citado, regla_original)
+    nombre = cv.sentencia_norm or cv.sentencia_original
+    cambio = f" y la reescribió como «{cv.regla}»" if cv.regla and cv.regla != regla_original else ""
+    if _clase_de_cercania(relevancia) == "sin_relevancia":
+        cv.estado = "rechazada"
+        cv.resolucion = "sin_relevancia"
+        cv.motivos.append(
+            f"El texto citado es el pasaje de la sentencia {nombre} que el sistema ya había propuesto para la regla «{regla_original}»{cambio} "
+            f"y que no la trata (cercanía léxica del {relevancia:.0%}; se exige al menos el {UMBRAL_RELEVANCIA:.0%}): copiarlo no lo vuelve "
+            "pertinente. Cambie de sentencia por otra que sí trate esa regla."
+        )
+        return cv
+    _como_pasaje_del_sistema(
+        cv,
+        relevancia,
+        f"el modelo entregó como texto el pasaje de la sentencia {nombre} que el sistema ya había propuesto para la regla «{regla_original}»{cambio}, "
+        "y se midió contra la regla original",
+    )
+    return cv
 
 
 def _sin_texto_del_modelo(
@@ -1458,12 +1592,11 @@ def _sin_texto_del_modelo(
             continue
         elegida = _aplicar_reglas_de_texto(_contrastar(c.model_copy(update={"texto_citado": cand.texto}), cfg, dataset, pagina), cfg)
         if elegida.estado == "ok":
-            elegida.resolucion = "sistema"
-            elegida.motivos.insert(
-                0,
-                f"{PREFIJO_PASAJE_DEL_SISTEMA}: el modelo no entregó el texto y el código tomó de la decisión de la mayoría de la sentencia "
-                f"{nombre} el pasaje literal más cercano a la regla «{regla}» (cercanía léxica del {cand.relevancia:.0%}). "
-                "Confirme que respalda esa regla antes de firmar.",
+            _como_pasaje_del_sistema(
+                elegida,
+                cand.relevancia,
+                f"el modelo no entregó el texto y el código tomó de la decisión de la mayoría de la sentencia {nombre} el pasaje literal "
+                f"más cercano a la regla «{regla}»",
             )
             usados.setdefault(cv.sentencia_norm or "", []).append(cand.texto)
             return elegida
@@ -1472,17 +1605,14 @@ def _sin_texto_del_modelo(
     cv.motivos.append(
         f"Ningún pasaje de la decisión de la mayoría de la sentencia {nombre} se acerca lo bastante a la regla «{regla}» "
         f"(la mejor coincidencia es del {mejor:.0%} y se exige el {UMBRAL_RELEVANCIA:.0%}): la sentencia puede no tratar esa regla. "
-        "Cambie de sentencia o, si recuerda el texto literal, escríbalo sin cambiar una palabra."
+        "Cambie de sentencia por otra que sí trate esa regla (con `texto_citado` vacío el sistema busca el pasaje) o, si recuerda el texto "
+        "literal de esta, escríbalo sin cambiar una palabra; no reescriba la regla para ajustarla a un pasaje."
         if len(_terminos(regla)) >= MIN_TERMINOS_REGLA
         else f"La cita no trae el texto ni una regla de al menos {MIN_TERMINOS_REGLA} palabras con contenido, así que el sistema no puede "
         f"elegir un pasaje de la sentencia {nombre}. Indique en `regla` qué respalda esta sentencia."
     )
     if candidatos and mejor >= MIN_RELEVANCIA_PARA_SUGERIR and _pasaje_verificable(candidatos[0].texto, pagina(cv.url).texto, cfg, cv.sentencia_norm):
         cv.pasaje_cercano = candidatos[0].texto
-        cv.motivos.append(
-            f"El pasaje más cercano en la sentencia {nombre} dice textualmente: «{candidatos[0].texto}». Si respalda la regla, "
-            "cópielo sin ningún cambio."
-        )
     return cv
 
 

@@ -1820,6 +1820,7 @@ def test_cita_rechazada_con_pasaje_cercano_aparece_una_sola_vez_en_los_errores(c
 
 
 def test_cita_rechazada_conserva_su_detalle_completo_si_el_minimo_no_bloquea(cfg_relatoria_real, tmp_path):
+    """Con el mínimo cubierto la rechazada ya no es un error bloqueante (#281): queda como alerta para el juez con el mismo detalle."""
     estado = _estado_en_verificacion(cfg_relatoria_real, tmp_path)
     cons = ConsideracionesLLM.model_validate(estado["consideraciones"])
     corta = "La tutela es un mecanismo residual y subsidiario de protección constitucional."
@@ -1827,9 +1828,10 @@ def test_cita_rechazada_conserva_su_detalle_completo_si_el_minimo_no_bloquea(cfg
     cons.citas[1].sentencia, cons.citas[1].texto_citado = "T-200 de 2022", S_GRAVE
     flexible = cfg_relatoria_real.model_copy(update={"min_citas_ok": 1})
     salida = graph.nodo_verificar_consideraciones({**estado, "consideraciones": cons.model_dump(mode="json")}, flexible)
-    (rechazo,) = [e for e in salida["errores"] if "La cita c1" in e]
-    assert f"dice textualmente: «{S_CORTA} {S_SIGUE}»" in rechazo and "ratio decidendi" in rechazo
-    assert not any("se exigen al menos" in e for e in salida["errores"])
+    assert salida["errores"] == []
+    (rechazo,) = [m for m in salida["alertas"]["consideraciones"] if "La cita c1" in m and "no se pudo respaldar" in m]
+    assert rechazo.startswith("ALERTA: ") and f"dice textualmente: «{S_CORTA} {S_SIGUE}»" in rechazo and "ratio decidendi" in rechazo
+    assert not any("se exigen al menos" in m for m in salida["alertas"]["consideraciones"])
 
 
 # --- Nodo apoderados ---

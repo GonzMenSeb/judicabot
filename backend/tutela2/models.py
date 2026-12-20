@@ -373,14 +373,25 @@ class CitaVerificada(BaseModel):
     motivos: list[str] = []
     pasaje_cercano: Optional[str] = None
     regla: str = ""
-    resolucion: Optional[Literal["sistema", "sin_relevancia", "sin_mayoria"]] = None
-    """Solo para las citas que el modelo propuso sin texto: ``sistema`` si el pasaje lo eligió el código en la sentencia,
-    ``sin_relevancia`` si ninguno trataba la regla, ``sin_mayoria`` si no se pudo delimitar la decisión de la mayoría."""
+    resolucion: Optional[Literal["sistema", "sistema_a_revisar", "sin_relevancia", "sin_mayoria"]] = None
+    """Solo para las citas cuyo pasaje eligió el código (el modelo no entregó texto, o copió uno que el sistema ya había ofrecido):
+    ``sistema`` si el pasaje se acerca a la regla lo bastante para contar, ``sistema_a_revisar`` si trata la regla pero no llega a esa
+    barra (queda «para revisar» y no cuenta), ``sin_relevancia`` si ninguno trataba la regla, ``sin_mayoria`` si no se pudo delimitar
+    la decisión de la mayoría."""
+    regla_evaluada: str = ""
+    """La regla contra la que el sistema midió la cercanía del pasaje cuando no es ``regla``: si el modelo copió un pasaje que el
+    sistema ya había ofrecido y reescribió la regla a su medida, aquí queda la regla original del intento anterior."""
+    copiado_del_sistema: bool = False
+    """El modelo entregó como texto un pasaje que el sistema ya había ofrecido o elegido en el intento anterior."""
     _cobertura_anulada: bool = PrivateAttr(default=False)
 
     @property
     def pasaje_del_sistema(self) -> bool:
         return self.resolucion == "sistema"
+
+    @property
+    def pasaje_del_sistema_a_revisar(self) -> bool:
+        return self.resolucion == "sistema_a_revisar"
 
 
 RolParte = Literal["accionante", "accionada", "vinculada", "otro"]
