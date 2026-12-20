@@ -581,7 +581,13 @@ def iniciar(caso_dir: str | Path, descartar: bool = False, confirmar_sin_texto: 
             respaldo = _descartar_trabajo(caso_dir)
             _generar_previos(caso_dir, ing, cfg, efectivo)
         md = expediente.metadatos_con_partes(ing.metadatos, guardado)
-        ing = ing.model_copy(update={"metadatos": md, "alertas": _alertas_de_partes(ing, guardado, md)})
+        ing = ing.model_copy(
+            update={
+                "metadatos": md,
+                "alertas": _alertas_de_partes(ing, guardado, md),
+                "accionadas_corregidas": bool(expediente.accionadas_corregidas(guardado)),
+            }
+        )
         with _grafo(caso_dir, cfg, cliente) as (g, hilo):
             g.invoke(graph.estado_inicial(caso_dir, cfg, ing), hilo, durability="sync")
             respuesta = _leer_estado(g, hilo, cfg, caso_dir, regenerar_previo=True)

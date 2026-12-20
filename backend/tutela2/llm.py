@@ -637,14 +637,10 @@ class FakeClient:
                     )
                 )
 
-        contestaciones = [
-            Contestacion(
-                entidad=re.sub(r"^[\d_ ]+|\.\w+$", "", d["nombre"]) or "Entidad",
-                silencio=False,
-                texto=_contestacion_fake(d["texto"]),
-            )
-            for d in por_rol.get("contestacion", [])
-        ]
+        contestaciones = []
+        for d in por_rol.get("contestacion", []):
+            entidad = re.sub(r"^[\d_ ]+|\.\w+$", "", d["nombre"]) or "Entidad"
+            contestaciones.append(Contestacion(entidad=entidad, silencio=False, texto=_contestacion_fake(d["texto"], entidad)))
 
         fallo = " ".join(d["texto"] for d in por_rol.get("fallo_a_quo", [])).upper()
         escrito = " ".join(d["texto"] for d in por_rol.get("escrito_tutela", [])).lower()
@@ -872,15 +868,16 @@ def _parte_cercana(plano: str, pos: int, partes: list[str]) -> str:
     return partes[0] if partes else ""
 
 
-def _contestacion_fake(texto: str) -> str:
+def _contestacion_fake(texto: str, entidad: str) -> str:
     plano = "\n".join(filter(None, (" ".join(linea.split()) for linea in texto.splitlines())))
     abogado = next((m for m in _FAKE_ABOGADO.finditer(plano) if _FAKE_TP.search(plano, m.end(), m.end() + 300)), None)
+    sujeto = entidad.upper()
     if abogado is None:
-        return "La entidad dio respuesta a la acción de tutela y solicitó que se negara el amparo por improcedente."
+        return f"{sujeto} dio respuesta a la acción de tutela y solicitó que se negara el amparo por improcedente."
     nombre = " ".join(abogado.group("nombre").split()).title()
     femenino = abogado.group("titulo").lower() in ("doctora", "dra.", "abogada")
     quien = f"su apoderada judicial, la doctora {nombre}" if femenino else f"su apoderado judicial, el doctor {nombre}"
-    return f"La entidad, mediante {quien}, dio respuesta a la acción de tutela y solicitó que se negara el amparo por improcedente."
+    return f"{sujeto}, mediante {quien}, dio respuesta a la acción de tutela y solicitó que se negara el amparo por improcedente."
 
 
 _ROLES_EVENTO = (

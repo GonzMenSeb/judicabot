@@ -1222,12 +1222,14 @@ def test_fake_apertura_nombra_al_abogado_de_la_contestacion():
     cfg = Config(llm=LLMConfig(proveedor="fake"))
     user = llm.seccion("DOCUMENTOS", ingest.texto_para_llm(_ingesta_con_abogada())) + llm.seccion("METADATOS", "{}")
     salida, _ = FakeClient().estructurado("apertura", "s", user, AperturaLLM, cfg)
-    assert salida.contestaciones[0].texto.startswith(
-        "La entidad, mediante su apoderada judicial, la doctora Andrea Paola Giraldo Montoya, dio respuesta"
+    contestacion = salida.contestaciones[0]
+    assert contestacion.texto.startswith(
+        f"{contestacion.entidad.upper()}, mediante su apoderada judicial, la doctora Andrea Paola Giraldo Montoya, dio respuesta"
     )
     sin_abogado = llm.seccion("DOCUMENTOS", "### DOC 1a-001 | contestacion | c.pdf\n[p. 1]\nLa entidad contesta.")
     salida, _ = FakeClient().estructurado("apertura", "s", sin_abogado, AperturaLLM, cfg)
-    assert salida.contestaciones[0].texto.startswith("La entidad dio respuesta")
+    contestacion = salida.contestaciones[0]
+    assert contestacion.entidad == "c" and contestacion.texto.startswith("C dio respuesta")
 
 
 def test_la_salida_de_apoderados_del_fake_pasa_la_verificacion():
