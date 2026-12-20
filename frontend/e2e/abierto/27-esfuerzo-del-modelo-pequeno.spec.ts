@@ -82,14 +82,14 @@ test("ia: lo ya guardado con Haiku y xhigh se avisa al abrir y no se cambia solo
   expect(await leerIa(request)).toMatchObject({ modelo: HAIKU, effort: "xhigh" });
 });
 
-const SALIDA_DEL_MODELO = "Memorial de la entidad vinculada. Se oponen a las pretensiones por los motivos que se exponen a continuación. ".repeat(20);
+const TEXTO_DEL_MEMORIAL = "Memorial de la entidad vinculada. Se oponen a las pretensiones por los motivos que se exponen a continuación. ".repeat(20);
 
 test("Documentos: un expediente grande con Haiku y xhigh avisa en la barra, un clic baja a high y el caso se puede iniciar", async ({ page, request }) => {
   test.setTimeout(120_000);
   await guardarEsfuerzo(request, HAIKU, "xhigh");
   const nombre = "Expediente sintético grande con Haiku";
   const carpeta = copiarInsumos("esfuerzo-expediente-grande");
-  for (let i = 0; i < 14; i++) writeFileSync(join(carpeta, "C01Principal", `${String(100 + i)}Memorial.txt`), `Memorial número ${i + 1}. ${SALIDA_DEL_MODELO}`);
+  for (let i = 0; i < 14; i++) writeFileSync(join(carpeta, "C01Principal", `${String(100 + i)}Memorial.txt`), `Memorial número ${i + 1}. ${TEXTO_DEL_MEMORIAL}`);
   await page.goto("/#/segunda");
   await elegirCarpeta(page, carpeta);
   await page.getByLabel("Nombre del caso (opcional)").fill(nombre);
