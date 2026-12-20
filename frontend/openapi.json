@@ -894,6 +894,14 @@
             ],
             "title": "Cobertura"
           },
+          "confirmable": {
+            "title": "Confirmable",
+            "type": "boolean"
+          },
+          "confirmada": {
+            "title": "Confirmada",
+            "type": "boolean"
+          },
           "detalle": {
             "anyOf": [
               {
@@ -920,6 +928,10 @@
           },
           "id": {
             "title": "Id",
+            "type": "string"
+          },
+          "pasaje_sha256": {
+            "title": "Pasaje Sha256",
             "type": "string"
           },
           "sin_relatoria": {
@@ -951,6 +963,51 @@
           "detalle"
         ],
         "title": "CitaVista",
+        "type": "object"
+      },
+      "ConfirmacionCita": {
+        "properties": {
+          "confirmada": {
+            "title": "Confirmada",
+            "type": "boolean"
+          },
+          "faltan": {
+            "title": "Faltan",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "verificadas": {
+            "title": "Verificadas",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "confirmada",
+          "verificadas",
+          "faltan"
+        ],
+        "title": "ConfirmacionCita",
+        "type": "object"
+      },
+      "ConfirmarCita": {
+        "properties": {
+          "pasaje_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pasaje Sha256"
+          }
+        },
+        "title": "ConfirmarCita",
         "type": "object"
       },
       "ConflictoEdicion": {
@@ -4465,6 +4522,128 @@
           }
         },
         "summary": "Revisar Apoderado"
+      }
+    },
+    "/api/casos/{caso_id}/citas/{cita_id}/confirmacion": {
+      "delete": {
+        "operationId": "quitar_confirmacion_api_casos__caso_id__citas__cita_id__confirmacion_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "caso_id",
+            "required": true,
+            "schema": {
+              "title": "Caso Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "cita_id",
+            "required": true,
+            "schema": {
+              "title": "Cita Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfirmacionCita"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Caso o cita no encontrados."
+          },
+          "409": {
+            "description": "Hay una ejecución en curso, el caso no está donde se puede confirmar o el pasaje cambió."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "description": "No se pudo guardar la confirmación."
+          }
+        },
+        "summary": "Quitar Confirmacion"
+      },
+      "put": {
+        "operationId": "confirmar_cita_api_casos__caso_id__citas__cita_id__confirmacion_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "caso_id",
+            "required": true,
+            "schema": {
+              "title": "Caso Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "cita_id",
+            "required": true,
+            "schema": {
+              "title": "Cita Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmarCita"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfirmacionCita"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Caso o cita no encontrados."
+          },
+          "409": {
+            "description": "Hay una ejecución en curso, el caso no está donde se puede confirmar o el pasaje cambió."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "description": "No se pudo guardar la confirmación."
+          }
+        },
+        "summary": "Confirmar Cita"
       }
     },
     "/api/casos/{caso_id}/config": {

@@ -191,6 +191,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/casos/{caso_id}/citas/{cita_id}/confirmacion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Confirmar Cita */
+        put: operations["confirmar_cita_api_casos__caso_id__citas__cita_id__confirmacion_put"];
+        post?: never;
+        /** Quitar Confirmacion */
+        delete: operations["quitar_confirmacion_api_casos__caso_id__citas__cita_id__confirmacion_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/casos/{caso_id}/config": {
         parameters: {
             query?: never;
@@ -1197,6 +1215,10 @@ export interface components {
         CitaVista: {
             /** Cobertura */
             cobertura: number | null;
+            /** Confirmable */
+            confirmable?: boolean;
+            /** Confirmada */
+            confirmada?: boolean;
             /** Detalle */
             detalle: string | null;
             /**
@@ -1208,12 +1230,30 @@ export interface components {
             fuente: string;
             /** Id */
             id: string;
+            /** Pasaje Sha256 */
+            pasaje_sha256?: string;
             /** Sin Relatoria */
             sin_relatoria?: boolean;
             /** Texto */
             texto: string;
             /** Url */
             url?: string | null;
+        };
+        /** ConfirmacionCita */
+        ConfirmacionCita: {
+            /** Confirmada */
+            confirmada: boolean;
+            /** Faltan */
+            faltan: number;
+            /** Id */
+            id: string;
+            /** Verificadas */
+            verificadas: number;
+        };
+        /** ConfirmarCita */
+        ConfirmarCita: {
+            /** Pasaje Sha256 */
+            pasaje_sha256?: string | null;
         };
         /** ConflictoEdicion */
         ConflictoEdicion: {
@@ -2860,6 +2900,116 @@ export interface operations {
                 };
             };
             /** @description El registro de apoderados del caso está dañado. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    confirmar_cita_api_casos__caso_id__citas__cita_id__confirmacion_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                caso_id: string;
+                cita_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmarCita"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfirmacionCita"];
+                };
+            };
+            /** @description Caso o cita no encontrados. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Hay una ejecución en curso, el caso no está donde se puede confirmar o el pasaje cambió. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description No se pudo guardar la confirmación. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    quitar_confirmacion_api_casos__caso_id__citas__cita_id__confirmacion_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                caso_id: string;
+                cita_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfirmacionCita"];
+                };
+            };
+            /** @description Caso o cita no encontrados. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Hay una ejecución en curso, el caso no está donde se puede confirmar o el pasaje cambió. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description No se pudo guardar la confirmación. */
             500: {
                 headers: {
                     [name: string]: unknown;

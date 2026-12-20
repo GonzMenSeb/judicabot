@@ -861,6 +861,7 @@ for _modulo in (
     "rutas_dataset",
     "rutas_extension",
     "rutas_ediciones",
+    "rutas_citas",
     "rutas_apoderados",
     "rutas_ajustes_apoderados",
     "rutas_expediente",

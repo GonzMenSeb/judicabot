@@ -62,6 +62,9 @@ class CitaVista(BaseModel):
     detalle: str | None
     url: str | None = None
     sin_relatoria: bool | SkipJsonSchema[None] = _opcional()
+    confirmable: bool | SkipJsonSchema[None] = _opcional()
+    confirmada: bool | SkipJsonSchema[None] = _opcional()
+    pasaje_sha256: str | SkipJsonSchema[None] = _opcional()
 
 
 class EntradaIndice(BaseModel):
@@ -291,7 +294,11 @@ def ids_citados(datos: dict) -> set[str]:
 
 
 def cita_vista(cv, referencia: str) -> dict:
-    """``sin_relatoria`` solo viaja cuando es verdadero: la referencia de esa cita lleva ``⟦FALTA⟧`` en el documento."""
+    """``sin_relatoria`` solo viaja cuando es verdadero: la referencia de esa cita lleva ``⟦FALTA⟧`` en el documento. ``confirmable`` (un
+    pasaje que el sistema propuso «para revisar»), ``confirmada`` (el que el juez confirmó) y la huella del pasaje, que la confirmación
+    debe devolver, tampoco viajan cuando no aplican."""
+    from tutela2.confirmacion_citas import huella_del_pasaje
+
     return {
         "id": cv.id,
         "texto": cv.texto_citado,
@@ -301,6 +308,9 @@ def cita_vista(cv, referencia: str) -> dict:
         "detalle": "; ".join(cv.motivos) or None,
         "url": cv.url if cv.estado != "rechazada" and cv.url else None,
         **({"sin_relatoria": True} if cv.relatoria and cv.estado != "rechazada" else {}),
+        **({"confirmable": True} if cv.pasaje_del_sistema_a_revisar else {}),
+        **({"confirmada": True} if cv.confirmada_por_el_juez else {}),
+        **({"pasaje_sha256": huella_del_pasaje(cv)} if cv.pasaje_del_sistema_a_revisar or cv.confirmada_por_el_juez else {}),
     }
 
 

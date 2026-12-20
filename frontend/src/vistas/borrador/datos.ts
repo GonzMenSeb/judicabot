@@ -365,7 +365,11 @@ export function construirRevision(
       nivel: cita.estado === "rechazada" ? "mal" : cita.estado === "revisar" ? "alerta" : "ok",
       origen: seccion ? `Cita · ${seccion}` : "Cita",
       titulo: mayuscula(cita.fuente) || cita.id,
-      linea: cita.estado === "verificada" ? `Verificada · cobertura ${porcentaje(cita.cobertura)}` : (motivos[0] ?? ETIQUETA_ESTADO_CITA[cita.estado]),
+      linea: cita.confirmada
+        ? "Confirmada por el juez · pasaje que eligió el sistema"
+        : cita.estado === "verificada"
+          ? `Verificada · cobertura ${porcentaje(cita.cobertura)}`
+          : (motivos[0] ?? ETIQUETA_ESTADO_CITA[cita.estado]),
       lineaCompleta: false,
       detalle: { tipo: "cita", cita, motivos },
       marca: { tipo: "cita", id: cita.id },

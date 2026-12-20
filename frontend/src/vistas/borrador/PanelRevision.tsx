@@ -1,4 +1,6 @@
+import type { ComponentChild } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import type { CitaVista } from "../../api/contrato";
 import { porcentaje } from "../../estado";
 import { Aviso, Boton, Chip, cx } from "../../ui";
 import { avisoDePendientes } from "../reglas";
@@ -39,6 +41,8 @@ export interface PropsPanelRevision {
   pestana: Pestana;
   alPestana: (pestana: Pestana) => void;
   apoderados: PanelApoderados;
+  /** Lo que se ofrece en el detalle de una cita que el juez puede confirmar; llega cuando su código termina de descargarse. */
+  confirmar?: (cita: CitaVista) => ComponentChild;
 }
 
 const mismaMarca = (a: Seleccion | null, b: Seleccion | null): boolean => a !== null && b !== null && a.tipo === b.tipo && a.id === b.id;
@@ -133,9 +137,10 @@ interface PropsDetalle {
   umbral: number | undefined;
   alVerEnTexto: PropsPanelRevision["alVerEnTexto"];
   acciones: AccionesApoderado;
+  confirmar: PropsPanelRevision["confirmar"];
 }
 
-function Detalle({ detalle, umbral, alVerEnTexto, acciones }: PropsDetalle) {
+function Detalle({ detalle, umbral, alVerEnTexto, acciones, confirmar }: PropsDetalle) {
   if (detalle.tipo === "apoderado") return <DetalleApoderado apoderado={detalle.apoderado} acciones={acciones} />;
   if (detalle.tipo === "cita") {
     const { cita, motivos } = detalle;
@@ -167,6 +172,7 @@ function Detalle({ detalle, umbral, alVerEnTexto, acciones }: PropsDetalle) {
             </a>
           )}
         </div>
+        {(cita.confirmable || cita.confirmada) && confirmar?.(cita)}
       </>
     );
   }
@@ -210,9 +216,10 @@ interface PropsFila {
   alAbrir: (clave: string | null) => void;
   alVerEnTexto: PropsPanelRevision["alVerEnTexto"];
   acciones: AccionesApoderado;
+  confirmar: PropsPanelRevision["confirmar"];
 }
 
-function Fila({ item, hecha, abierta, activa, soloLectura, umbral, alRevisar, alAbrir, alVerEnTexto, acciones }: PropsFila) {
+function Fila({ item, hecha, abierta, activa, soloLectura, umbral, alRevisar, alAbrir, alVerEnTexto, acciones, confirmar }: PropsFila) {
   const expandida = abierta && item.detalle !== null;
   const { etiqueta } = item;
   const chip = etiqueta && !etiqueta.giro ? etiqueta : null;
@@ -271,7 +278,7 @@ function Fila({ item, hecha, abierta, activa, soloLectura, umbral, alRevisar, al
       )}
       {expandida && item.detalle && (
         <div class="bor-fila-detalle">
-          <Detalle detalle={item.detalle} umbral={umbral} alVerEnTexto={alVerEnTexto} acciones={acciones} />
+          <Detalle detalle={item.detalle} umbral={umbral} alVerEnTexto={alVerEnTexto} acciones={acciones} confirmar={confirmar} />
         </div>
       )}
     </li>
@@ -298,6 +305,7 @@ export function PanelRevision({
   pestana,
   alPestana,
   apoderados,
+  confirmar,
 }: PropsPanelRevision) {
   const [verComprobado, setVerComprobado] = useState(false);
   const cuerpo = useRef<HTMLDivElement>(null);
@@ -412,6 +420,7 @@ export function PanelRevision({
       alAbrir={alAbrir}
       alVerEnTexto={alVerEnTexto}
       acciones={acciones}
+      confirmar={confirmar}
     />
   );
 

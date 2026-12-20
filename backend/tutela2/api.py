@@ -23,6 +23,7 @@ from tutela2 import (
     agregar,
     almacenamiento,
     citas,
+    confirmacion_citas,
     contexto_documentos,
     correcciones,
     descarte,
@@ -33,6 +34,7 @@ from tutela2 import (
     graph,
     hilos,
     ingest,
+    lint,
     llm,
     marcadores_reparto,
     prompts,
@@ -45,7 +47,7 @@ from tutela2 import (
     vigencia,
 )
 from tutela2.config import Config
-from tutela2.models import DatosAuto, Decision, Ingesta, Metadatos, Rol, normalizar_decision
+from tutela2.models import CitaVerificada, DatosAuto, Decision, Ingesta, Metadatos, Rol, normalizar_decision
 
 log = logging.getLogger("tutela2")
 
@@ -1055,12 +1057,13 @@ def _motivo_regeneracion(e: Exception, caso_dir: Path) -> str:
 
 
 @resumen_caso.tras_transicion
-def regenerar_fallo(caso_dir: str | Path) -> dict:
+def regenerar_fallo(caso_dir: str | Path, cambios_al_estado: dict | None = None) -> dict:
     """Vuelve a armar el fallo, su vista previa y los documentos finales de un caso terminado con lo que el caso ya guardó.
 
     No llama al proveedor de IA y no cambia la decisión: usa la decisión, los textos y las citas del historial del caso, y sus
     archivos y configuración de ahora. Es una acción pedida por quien revisa y reemplaza lo generado antes. Si algo falla, devuelve
-    ``salidas/`` a como estaba y el caso sigue terminado, con el mismo fallo.
+    ``salidas/`` a como estaba y el caso sigue terminado, con el mismo fallo. ``cambios_al_estado`` (la confirmación de una cita por el
+    juez) entra al estado junto con lo regenerado y solo si la regeneración sale bien.
     """
     caso_dir = Path(caso_dir).resolve()
     try:
@@ -1072,7 +1075,7 @@ def regenerar_fallo(caso_dir: str | Path) -> dict:
             actual, _, aviso = _clasificar_caso(snap, caso_dir)
             if actual != "terminado":
                 return _respuesta(actual, caso_dir, ok=False, error=mensaje_de_cambio("regenerar_fallo", actual, detalle=aviso))
-            valores = dict(snap.values)
+            valores = {**snap.values, **(cambios_al_estado or {})}
             if not any((d or {}).get("accion") == "decidir" for d in valores.get("decisiones") or []):
                 return _respuesta(actual, caso_dir, ok=False, error="El caso no tiene una decisión registrada: no hay con qué regenerar el fallo.")
             try:
@@ -1093,7 +1096,7 @@ def regenerar_fallo(caso_dir: str | Path) -> dict:
                 )
                 with salidas.conservando(caso_dir):
                     cambios = graph.nodo_ensamblar({**valores, "caso_dir": str(caso_dir)}, cfg)
-                    g.update_state(hilo, cambios, as_node="ensamblar")
+                    g.update_state(hilo, {**(cambios_al_estado or {}), **cambios}, as_node="ensamblar")
             except salidas.RestitucionFallida as e:
                 return _respuesta(
                     actual,
@@ -1113,6 +1116,73 @@ def regenerar_fallo(caso_dir: str | Path) -> dict:
             return _leer_estado(g, hilo, cfg, caso_dir)
     except Exception as e:
         return _fallo(caso_dir, e)
+
+
+MOTIVO_NO_CONFIRMABLE = "El caso no está en un punto donde se pueda confirmar una cita: solo mientras espera la decisión o ya con el fallo."
+
+
+def _confirmacion_hecha(citas_: list[CitaVerificada], cita_id: str, cfg: Config) -> dict:
+    ok = lint.recuento_de_citas(citas_)[0]
+    cv = next(c for c in citas_ if c.id == cita_id)
+    return {
+        "id": cita_id,
+        "confirmada": cv.confirmada_por_el_juez,
+        "verificadas": ok,
+        "faltan": max(0, cfg.min_citas_ok - ok) if cfg.verificar_relatoria else 0,
+    }
+
+
+def confirmar_cita(caso_dir: str | Path, cita_id: str, pasaje_sha256: str | None, confirmar: bool) -> dict:
+    """El juez confirma (o deja de confirmar) un pasaje que el sistema propuso «para revisar», sin llamar al modelo.
+
+    La confirmación se guarda en la carpeta del caso con la sentencia, la regla y la huella del pasaje; la cita pasa a contar como
+    verificada y sigue marcada, y lo que dependía de las citas se recalcula: las alertas del borrador, el borrador previo y su vista
+    mientras el caso espera la decisión, o el fallo, su vista y los documentos finales (con el mecanismo de ``regenerar_fallo``) si ya
+    está terminado. Si algo falla, el archivo de confirmaciones vuelve a como estaba. Devuelve ``{id, confirmada, verificadas, faltan}``;
+    ``ErrorConfirmacion`` lleva el código HTTP de lo que impide hacerlo."""
+    caso_dir = Path(caso_dir).resolve()
+    if not (caso_dir / "hilo.sqlite").exists():
+        raise confirmacion_citas.ErrorConfirmacion(409, "El caso no tiene un borrador: no hay citas que confirmar.")
+    cfg = cfgmod.cargar(caso_dir)
+    with _grafo(caso_dir, cfg) as (g, hilo):
+        snap = g.get_state(hilo)
+        actual, _, _ = _clasificar_caso(snap, caso_dir)
+        if actual not in ("esperando_decision", "terminado"):
+            raise confirmacion_citas.ErrorConfirmacion(409, MOTIVO_NO_CONFIRMABLE)
+        valores = {**snap.values, "caso_dir": str(caso_dir)}
+        citas_ = [CitaVerificada.model_validate(c) for c in valores.get("citas") or []]
+        cv = next((c for c in citas_ if c.id == cita_id), None)
+        if cv is None:
+            raise confirmacion_citas.ErrorConfirmacion(404, "El caso no tiene esa cita.")
+        if confirmar and cv.resolucion == "sistema_a_revisar":
+            if pasaje_sha256 and pasaje_sha256 != confirmacion_citas.huella_del_pasaje(cv):
+                raise confirmacion_citas.ErrorConfirmacion(409, "El pasaje de la cita cambió desde que lo vio: vuelva a leerlo antes de confirmarlo.")
+        elif confirmar and cv.resolucion != "confirmada":
+            raise confirmacion_citas.ErrorConfirmacion(409, "Solo se confirma un pasaje que el sistema propuso «para revisar».")
+        elif not confirmar and cv.resolucion != "confirmada":
+            return _confirmacion_hecha(citas_, cita_id, cfg)
+        if confirmar == cv.confirmada_por_el_juez:
+            return _confirmacion_hecha(citas_, cita_id, cfg)
+        anteriores, fecha = confirmacion_citas.cambiar(caso_dir, cv, confirmar)
+        try:
+            if confirmar:
+                confirmacion_citas.marcar(cv, fecha)
+            else:
+                confirmacion_citas.desmarcar(cv)
+            cambios = graph.cambios_por_confirmacion(valores, cfg, citas_)
+            if actual == "esperando_decision":
+                g.update_state(hilo, cambios, as_node="verificar_consideraciones")
+                g.invoke(None, hilo, durability="sync")
+                _leer_estado(g, hilo, cfg, caso_dir, regenerar_previo=True)
+                return _confirmacion_hecha(citas_, cita_id, cfg)
+        except BaseException:
+            confirmacion_citas.guardar(caso_dir, anteriores)
+            raise
+    respuesta = regenerar_fallo(caso_dir, cambios)
+    if not respuesta.get("ok", True):
+        confirmacion_citas.guardar(caso_dir, anteriores)
+        raise confirmacion_citas.ErrorConfirmacion(500, str(respuesta.get("error") or "No se pudo regenerar el fallo."))
+    return _confirmacion_hecha(citas_, cita_id, cfg)
 
 
 @resumen_caso.tras_transicion

@@ -24,6 +24,7 @@ interface Respuestas {
   identificar?: () => unknown;
   ediciones?: unknown | number | (() => unknown);
   editar?: (cuerpo: unknown, url: string) => unknown;
+  confirmacion?: (cuerpo: unknown, metodo: string, url: string) => unknown;
   servidor?: { api_key: boolean; gemini_key?: boolean };
 }
 
@@ -69,6 +70,7 @@ function simularRed({
   identificar,
   ediciones = 404,
   editar,
+  confirmacion,
   servidor,
 }: Respuestas = {}) {
   const llamadas: { url: string; metodo: string; cuerpo: unknown }[] = [];
@@ -79,6 +81,7 @@ function simularRed({
     if (url === "/api/estado-servidor" && servidor) {
       return responder({ proveedor: "anthropic", gemini_key: false, jev_key: false, jev_key_invalida: false, modelo: "claude-sonnet-5-5", modelos: [], modelos_gemini: [], festivos: [], ...servidor });
     }
+    if ((metodo === "PUT" || metodo === "DELETE") && url.endsWith("/confirmacion") && confirmacion) return responder(confirmacion(cuerpo, metodo, url));
     if (url.endsWith("/vista/borrador")) return responder(typeof vista === "function" ? vista() : vista);
     if (metodo === "GET" && url.endsWith("/ediciones")) return responder(typeof ediciones === "function" ? ediciones() : ediciones);
     if (metodo === "PUT" && /\/ediciones\/[^/]+$/.test(url) && editar) return responder(editar(cuerpo, url));
@@ -1852,5 +1855,120 @@ describe("Última corrección", () => {
     expect(await screen.findByText(textoConsideraciones)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Entendido" }));
     expect(screen.queryByText(textoConsideraciones)).toBeNull();
+  });
+});
+
+describe("Confirmación del juez de un pasaje del sistema", () => {
+  const HUELLA = "ab".repeat(32);
+  const RUTA = `/api/casos/${CASO}/citas/c2/confirmacion`;
+  const RESPUESTA = { id: "c2", confirmada: true, verificadas: 2, faltan: 0 };
+
+  const paraRevisar = (): CitaVista => ({ ...VISTA_BORRADOR.citas.find((c) => c.id === "c2")!, confirmable: true, pasaje_sha256: HUELLA });
+  const confirmada = (): CitaVista => ({
+    ...paraRevisar(),
+    estado: "verificada",
+    confirmable: undefined,
+    confirmada: true,
+    detalle: "Confirmada por el juez: usted leyó este pasaje y lo aceptó como respaldo de la regla.",
+  });
+  const vistaCon = (cita: CitaVista) => ({ ...VISTA_BORRADOR, citas: VISTA_BORRADOR.citas.map((c) => (c.id === "c2" ? cita : c)) });
+
+  it("una cita «para revisar» del sistema ofrece confirmarla: envía la huella del pasaje y vuelve a leer el borrador", async () => {
+    let actual = vistaCon(paraRevisar());
+    const llamadas = simularRed({
+      vista: () => actual,
+      confirmacion: () => {
+        actual = vistaCon(confirmada());
+        return RESPUESTA;
+      },
+    });
+    await abrir();
+    fireEvent.click(citaEnTexto(/SU-508/));
+    const detalle = await screen.findByRole("dialog", { name: "Sentencia SU-508 de 2020" });
+    const boton = await within(detalle).findByRole("button", { name: "Confirmar que respalda la regla" });
+    expect(within(detalle).getByText("Con alerta")).toBeTruthy();
+    fireEvent.click(boton);
+
+    await within(detalle).findByRole("button", { name: "Quitar la confirmación" });
+    const envio = llamadas.find((l) => l.url === RUTA);
+    expect(envio).toMatchObject({ metodo: "PUT", cuerpo: { pasaje_sha256: HUELLA } });
+    expect(within(detalle).getByText("Confirmada por el juez")).toBeTruthy();
+    expect(within(detalle).queryByText("Verificada")).toBeNull();
+    expect(within(detalle).getByText(/Confirmada por el juez: usted leyó este pasaje/)).toBeTruthy();
+    expect(citaEnTexto(/SU-508/).classList.contains("verificada")).toBe(true);
+  });
+
+  it("quitar la confirmación vuelve a dejar la cita «para revisar»", async () => {
+    let actual = vistaCon(confirmada());
+    const llamadas = simularRed({
+      vista: () => actual,
+      confirmacion: () => {
+        actual = vistaCon(paraRevisar());
+        return { ...RESPUESTA, confirmada: false, verificadas: 1, faltan: 1 };
+      },
+    });
+    await abrir();
+    fireEvent.click(citaEnTexto(/SU-508/));
+    const detalle = await screen.findByRole("dialog", { name: "Sentencia SU-508 de 2020" });
+    fireEvent.click(await within(detalle).findByRole("button", { name: "Quitar la confirmación" }));
+
+    await within(detalle).findByRole("button", { name: "Confirmar que respalda la regla" });
+    expect(llamadas.find((l) => l.url === RUTA)).toMatchObject({ metodo: "DELETE" });
+    expect(within(detalle).getByText("Con alerta")).toBeTruthy();
+    expect(within(detalle).queryByText("Confirmada por el juez")).toBeNull();
+  });
+
+  it("si el servidor no la guarda, muestra su motivo y no cambia lo que se ve", async () => {
+    const llamadas = simularRed({
+      vista: vistaCon(paraRevisar()),
+      confirmacion: () => new Falla(409, "El pasaje cambió desde que lo vio: vuelva a leerlo."),
+    });
+    await abrir();
+    fireEvent.click(citaEnTexto(/SU-508/));
+    const detalle = await screen.findByRole("dialog", { name: "Sentencia SU-508 de 2020" });
+    fireEvent.click(await within(detalle).findByRole("button", { name: "Confirmar que respalda la regla" }));
+
+    expect((await within(detalle).findByRole("alert")).textContent).toBe("El pasaje cambió desde que lo vio: vuelva a leerlo.");
+    expect(within(detalle).getByRole("button", { name: "Confirmar que respalda la regla" })).toBeTruthy();
+    expect(llamadas.filter((l) => l.url.endsWith("/vista/borrador")).length).toBe(1);
+  });
+
+  it("una cita que el juez no puede confirmar no ofrece nada", async () => {
+    const llamadas = simularRed();
+    await abrir();
+    fireEvent.click(citaEnTexto(/SU-508/));
+    const detalle = await screen.findByRole("dialog", { name: "Sentencia SU-508 de 2020" });
+    expect(within(detalle).queryByRole("button", { name: /confirmación|Confirmar/ })).toBeNull();
+    fireEvent.click(filaDe(/Sentencia T-999 de 2019/));
+    expect(within(panel()).queryByRole("button", { name: /confirmación|Confirmar/ })).toBeNull();
+    expect(llamadas.some((l) => l.url.endsWith("/confirmacion"))).toBe(false);
+  });
+
+  it("la fila del panel, donde está la marca «Revisado», ofrece la misma confirmación", async () => {
+    let actual = vistaCon(paraRevisar());
+    const llamadas = simularRed({
+      vista: () => actual,
+      confirmacion: () => {
+        actual = vistaCon(confirmada());
+        return RESPUESTA;
+      },
+    });
+    await abrir();
+    expect(marcaRevisado("Sentencia SU-508 de 2020")).toBeTruthy();
+    fireEvent.click(filaDe(/Sentencia SU-508 de 2020/));
+    fireEvent.click(await within(panel()).findByRole("button", { name: "Confirmar que respalda la regla" }));
+
+    await waitFor(() => expect(llamadas.find((l) => l.url === RUTA)).toMatchObject({ metodo: "PUT", cuerpo: { pasaje_sha256: HUELLA } }));
+    await waitFor(() => expect(within(panel()).queryByRole("button", { name: "Revisado: Sentencia SU-508 de 2020" })).toBeNull());
+    fireEvent.click(within(panel()).getByRole("button", { name: /Comprobado/ }));
+    expect(within(panel()).getByText(/Confirmada por el juez · pasaje que eligió el sistema/)).toBeTruthy();
+  });
+
+  it("marcar «Revisado» no confirma nada: solo el botón de confirmar llama al servidor", async () => {
+    const llamadas = simularRed({ vista: vistaCon(paraRevisar()), confirmacion: () => RESPUESTA });
+    await abrir();
+    fireEvent.click(marcaRevisado("Sentencia SU-508 de 2020"));
+    expect(marcaRevisado("Sentencia SU-508 de 2020").getAttribute("aria-pressed")).toBe("true");
+    expect(llamadas.some((l) => l.url.endsWith("/confirmacion"))).toBe(false);
   });
 });
