@@ -13,7 +13,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 from pydantic import BaseModel, ValidationError
 
-from tutela2 import apoderados, citas, contexto_documentos, correcciones, defensas, eventos, expediente, fallos, formulas, ingest, lint, prompts, termino
+from tutela2 import apoderados, citas, contexto_documentos, correcciones, defensas, entidades, eventos, expediente, fallos, formulas, ingest, lint, prompts, termino
 from tutela2.config import Config
 from tutela2.jev import JevClient, cliente_jev
 from tutela2.jev_metadatos import FALLO_APERTURA, verificar_apertura
@@ -289,6 +289,10 @@ def nodo_apertura(state: Estado, cfg: Config, cliente: LLMClient) -> dict:
     )
     ap, llamada, intentos = _llamar(cliente, cfg, state, "apertura", user, AperturaLLM, lectura_parcial=bool(plan.recortes))
     metadatos = _fusionar_metadatos(ing.metadatos, ap.metadatos)
+    cotejo = _cotejar_accionadas(ing, ap.metadatos)
+    if cotejo is not None and cotejo.ampliada:
+        metadatos = metadatos.model_copy(update={"accionadas": cotejo.lista})
+    ap = entidades.nombrar_contestaciones(ap, [*metadatos.accionadas, *metadatos.vinculadas])
     return {
         "apertura": ap.model_dump(mode="json"),
         "metadatos": metadatos.model_dump(mode="json"),
@@ -314,6 +318,13 @@ def _clave_comparable(valor: Any) -> Any:
     return uno(valor) if isinstance(valor, str) else valor
 
 
+def _cotejar_accionadas(ing: Ingesta, modelo: MetadatosLLM) -> entidades.Cotejo | None:
+    a, b = ing.metadatos.accionadas, modelo.accionadas
+    if not (a and b) or _clave_comparable(a) == _clave_comparable(b):
+        return None
+    return entidades.cotejar_accionadas(ing, modelo)
+
+
 def _verificar_metadatos(ap: AperturaLLM, ing: Ingesta) -> list[str]:
     mensajes: list[str] = []
     modelo = ap.metadatos.model_dump()
@@ -326,11 +337,13 @@ def _verificar_metadatos(ap: AperturaLLM, ing: Ingesta) -> list[str]:
     codigo = ing.metadatos.model_dump()
     for campo in _CAMPOS_COMPARABLES:
         a, b = codigo.get(campo), modelo.get(campo)
-        if a and b and _clave_comparable(a) != _clave_comparable(b):
+        if campo != "accionadas" and a and b and _clave_comparable(a) != _clave_comparable(b):
             mensajes.append(
                 f"{lint.ALERTA}En metadatos, campo {campo}, la ingesta extrajo {a!r} y el modelo leyó {b!r}; "
                 "se conserva el de la ingesta, verifique cuál es correcto."
             )
+    if cotejo := _cotejar_accionadas(ing, ap.metadatos):
+        mensajes.append(entidades.mensaje_accionadas(cotejo))
     return mensajes
 
 

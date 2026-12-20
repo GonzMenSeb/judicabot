@@ -126,13 +126,17 @@ def accionada_anterior(guardado: DatosAuto | None) -> str | None:
     return None
 
 
+def accionadas_corregidas(guardado: DatosAuto | None) -> list[str]:
+    if guardado is None or accionada_anterior(guardado):
+        return []
+    return [n.strip() for n in (guardado.accionada or "").split(";") if n.strip()]
+
+
 def metadatos_con_partes(md: Metadatos, guardado: DatosAuto | None) -> Metadatos:
     if guardado is None:
         return md
     accionante = (guardado.accionante or "").strip()
-    accionadas = []
-    if not accionada_anterior(guardado):
-        accionadas = [n.strip() for n in (guardado.accionada or "").split(";") if n.strip()]
+    accionadas = accionadas_corregidas(guardado)
     return md.model_copy(update={"accionante": accionante or md.accionante, "accionadas": accionadas or md.accionadas})
 
 
