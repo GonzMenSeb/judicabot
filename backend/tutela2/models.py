@@ -310,6 +310,7 @@ class CitaVerificada(BaseModel):
     en_dataset: bool = False
     mp_dataset: Optional[str] = None
     fecha_dataset: Optional[str] = None
+    radicado_dataset: Optional[str] = None
     url: Optional[str] = None
     pagina_ok: bool = False
     relatoria: Optional[Literal["no_publicada", "inaccesible"]] = None

@@ -365,6 +365,20 @@ def test_caso_concreto_solo_recibe_citas_aprobadas(cfg, tmp_path, verificador):
     assert [c["id"] for c in citas_json] == ["c2"]
 
 
+def test_caso_concreto_recibe_la_referencia_con_el_radicado_del_dataset(cfg, tmp_path, verificador, monkeypatch):
+    def con_radicado(propuestas, cfg_, dataset):
+        salida = verificador(propuestas, cfg_, dataset)
+        for cv in salida:
+            cv.radicado_dataset = "T-7493956"
+        return salida
+
+    monkeypatch.setattr(citas_real, "verificar_citas", con_radicado)
+    g, h, cliente = arrancar(cfg, tmp_path)
+    g.invoke(Command(resume=DECISION), h, durability="sync")
+    user_caso = [u for n, u in cliente.llamadas if n == "caso_concreto"][0]
+    assert "Sentencia T-200 de 2022 (radicado T-7493956), con ponencia del Magistrado José Fernando Reyes Cuartas" in user_caso
+
+
 def test_decision_invalida_reinterrumpe(cfg, tmp_path):
     g, h, _ = arrancar(cfg, tmp_path)
     incompleta = {"accion": "decidir", "resultado": "REVOCAR"}

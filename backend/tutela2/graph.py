@@ -661,8 +661,8 @@ def _reparos_con_disposicion(ap: AperturaLLM, decision: Decision) -> list[dict]:
 
 
 def _emitir_recortes(nodo: str, plan: contexto_documentos.Contexto) -> None:
-    parciales = sum(bool(r.paginas) for r in plan.recortes)
-    omitidos = len(plan.recortes) - parciales
+    omitidos = sum(r.omitido for r in plan.recortes)
+    parciales = len(plan.recortes) - omitidos
     eventos.emitir(
         nodo, "lee",
         f"Por el límite de lectura, archivos recibidos en parte: {parciales}; archivos no recibidos: {omitidos}.",

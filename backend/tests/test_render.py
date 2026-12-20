@@ -968,6 +968,50 @@ def test_tabla_de_citas_del_informe_muestra_texto_longitud_y_seccion(tmp_path):
     assert "T-b/22 | ALERTA | 80 % | 27 | desconocida | — | https://example.test/b | “TEXTO_b fragmento literal.” | —" in texto
 
 
+def test_la_referencia_lleva_el_radicado_del_dataset_en_v_y_vi_y_nunca_el_de_una_cita_rechazada(tmp_path):
+    estado = construir_estado()
+    radicados = {"c1": "T-7493956", "c2": "D-403", "c3": "T-5555555"}
+    for c in estado["citas"]:
+        c["radicado_dataset"] = radicados[c["id"]]
+    texto = lineas(render_fallo(tmp_path, estado, "B"))
+    plano = "\n".join(texto)
+    vi = texto.index(t("B", "VI. CASO CONCRETO"))
+    esperado = "Sentencia T-200 de 2022 (radicado T-7493956), con ponencia del Magistrado José Fernando Reyes Cuartas"
+    assert any(esperado in linea for linea in texto[:vi]) and any(esperado in linea for linea in texto[vi:])
+    assert "Sentencia SU-082 de 1995 (radicado D-403), con ponencia del Magistrado Jorge Arango Mejía" in plano
+    assert "T-5555555" not in plano and "T-999 de 2020 (radicado" not in plano
+
+
+def test_la_cita_sin_verificar_contra_la_relatoria_conserva_su_radicado_del_dataset_y_su_pendiente(tmp_path):
+    estado = construir_estado()
+    c2 = next(c for c in estado["citas"] if c["id"] == "c2")
+    c2.update(radicado_dataset="D-403", relatoria="inaccesible", url="https://example.test/SU-082-95.htm")
+    plano = "\n".join(lineas(render_fallo(tmp_path, estado, "B")))
+    assert "Sentencia SU-082 de 1995 (radicado D-403), con ponencia del Magistrado Jorge Arango Mejía ⟦FALTA: cita sin verificar contra la relatoría" in plano
+
+
+def test_la_cita_sin_radicado_en_el_dataset_sale_sin_el(tmp_path):
+    plano = "\n".join(lineas(render_fallo(tmp_path, construir_estado(), "B")))
+    assert "Sentencia T-200 de 2022, con ponencia del Magistrado José Fernando Reyes Cuartas" in plano and "radicado" not in plano
+
+
+def test_la_tabla_del_informe_muestra_el_radicado_de_las_citas_no_rechazadas(tmp_path):
+    estado = estado_con_citas(
+        cita("a", radicado_dataset="T-7493956"),
+        cita("b", "alerta", radicado_dataset="D-403"),
+        cita("c", "rechazada", radicado_dataset="T-5555555"),
+        cita("d"),
+    )
+    texto = lineas(render.render_informe(estado, Config(), tmp_path / "i.docx"))
+    filas = [linea.split(" | ")[:2] for linea in texto if linea.startswith("T-") and " | " in linea]
+    assert filas == [
+        ["T-a/22 (radicado T-7493956)", "OK"],
+        ["T-b/22 (radicado D-403)", "ALERTA"],
+        ["T-c/22", "RECHAZADA"],
+        ["T-d/22", "OK"],
+    ]
+
+
 def test_tabla_de_citas_acota_el_texto_citado_largo(tmp_path):
     largo = " ".join(f"palabra{i}" for i in range(200))
     estado = estado_con_citas(cita("a", texto_citado=f"  {largo}\n\n  final  "))
