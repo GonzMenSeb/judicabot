@@ -1221,9 +1221,13 @@ def test_cero_citas_vuelve_a_pedir_y_cumple_a_la_segunda(cfg_relatoria, tmp_path
     assert len(v["citas"]) == 2
 
 
-@pytest.mark.parametrize("paso", ["sin_citas", "cortas"])
-def test_invariante_sin_citas_ok_siempre_hay_bloqueo_visible(cfg_relatoria, tmp_path, paso):
-    cliente = ClienteConGuionDeCitas(paso)
+@pytest.mark.parametrize(
+    "guion",
+    [("sin_citas", "cortas", "sin_citas"), ("cortas", "sin_citas", "cortas")],
+    ids=["sin_citas", "cortas"],
+)
+def test_invariante_sin_citas_ok_siempre_hay_bloqueo_visible(cfg_relatoria, tmp_path, guion):
+    cliente = ClienteConGuionDeCitas(*guion)
     g, h, _ = arrancar(cfg_relatoria, tmp_path, cliente=cliente)
     v = g.get_state(h).values
     assert g.get_state(h).next == ("decision",)
@@ -1233,6 +1237,22 @@ def test_invariante_sin_citas_ok_siempre_hay_bloqueo_visible(cfg_relatoria, tmp_
     assert any(m.startswith("BLOQUEA:") and "se exigen al menos 2" in m for m in alertas)
     assert any("Se agotaron" in m for m in alertas)
     assert v["errores"]
+
+
+@pytest.mark.parametrize("paso", ["sin_citas", "cortas"])
+def test_si_el_modelo_repite_lo_mismo_el_bloqueo_sigue_visible_y_no_se_cobra_otra_llamada(cfg_relatoria, tmp_path, paso):
+    cliente = ClienteConGuionDeCitas(paso)
+    g, h, _ = arrancar(cfg_relatoria, tmp_path, cliente=cliente)
+    v = g.get_state(h).values
+    assert g.get_state(h).next == ("decision",)
+    assert v["intentos"]["consideraciones"] == 2
+    assert len([n for n, _ in cliente.llamadas if n == "consideraciones"]) == 2
+    assert not [c for c in v["citas"] if c["estado"] == "ok"]
+    alertas = v["alertas"]["consideraciones"]
+    assert any(m.startswith("BLOQUEA:") and "se exigen al menos 2" in m for m in alertas)
+    assert any(m.startswith("ALERTA:") and "mismos errores bloqueantes que el anterior" in m for m in alertas)
+    assert not any("Se agotaron" in m for m in alertas)
+    assert v["errores"] and graph.reglas_sin_cumplir(v["alertas"])["consideraciones"]
 
 
 def test_con_las_citas_validas_no_hay_bloqueo_por_minimo(cfg_relatoria, tmp_path):
