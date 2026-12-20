@@ -37,7 +37,7 @@ El OCR es lo que más memoria usa: cada página en proceso ocupa un `tesseract` 
 | Carga | Antes | Después |
 |---|---|---|
 | 1 caso, un PDF de 12 páginas A4 a 300 dpi | 1532 MiB (6 `tesseract`), 9 s | 889 MiB (4 `tesseract`), 10 s |
-| 3 casos a la vez, cada uno con 12 páginas A4 y 20 carta a 200 dpi | muerto por falta de memoria (exit 137) con 2 GiB, y con 4 GiB; sin límite llegó a 4281 MiB (18 `tesseract`) y 67 s | 931 MiB (4 `tesseract`), 29 s |
+| 3 casos a la vez, cada uno con 12 páginas A4 y 20 carta a 200 dpi | muerto por falta de memoria (exit 137) con 2 GiB y con 4 GiB; con 8 GiB llegó a 4281 MiB (18 `tesseract`) y 67 s | 931 MiB (4 `tesseract`), 29 s |
 | 1 caso con páginas A3, A2, A1, A0 y seis de 2480×3508 pt (151 millones de píxeles a 300 dpi) | muerto por falta de memoria con 2 GiB y también con 8 GiB | 1024 MiB, termina |
 | Servidor en reposo tras leer los 3 casos | 442 MiB | 163 MiB |
 
