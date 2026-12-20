@@ -14,7 +14,9 @@ from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from tutela2 import formulas, termino
 from tutela2.models import (
+    MSG_PUNTO_VACIO,
     PLAZO_MAXIMO,
+    Alcance,
     Decision,
     DisposicionDerecho,
     DisposicionReparo,
@@ -62,6 +64,7 @@ DISPOSICIONES_REPARO = _opciones(DisposicionReparo, "disposicion")
 DISPOSICIONES_DERECHO = _opciones(DisposicionDerecho, "disposicion")
 VERBOS = _opciones(Orden, "verbo")
 UNIDADES = _opciones(Plazo, "unidad")
+TIPOS_ALCANCE = _opciones(Alcance, "tipo")
 CAUSALES = tuple(formulas.CAUSALES)
 
 _TEXTOS = {
@@ -282,6 +285,58 @@ def _compulsa(v: Any, h: _Hallazgos) -> dict[str, Any] | None:
     return compulsa
 
 
+def _alcance(v: Any, h: _Hallazgos) -> dict[str, Any] | None:
+    if v is None:
+        return None
+    if not isinstance(v, dict):
+        h.append(("alcance", "El alcance de la decisión no es válido."))
+        return None
+    alcance: dict[str, Any] = {}
+    tipo = _opcion(v.get("tipo"), "alcance.tipo", "El tipo de alcance", TIPOS_ALCANCE, h)
+    if tipo:
+        alcance["tipo"] = tipo
+    for campo, etiqueta in (("numeral", "El numeral del alcance"), ("en_cuanto", "El texto «en cuanto» del alcance")):
+        texto = _texto(v.get(campo), f"alcance.{campo}", etiqueta, h, colapsar=True)
+        if texto is not None:
+            alcance[campo] = texto
+    return alcance
+
+
+def _pronunciamientos(v: Any, h: _Hallazgos) -> list[dict[str, Any]]:
+    salida = []
+    for i, x in enumerate(_lista(v, "pronunciamientos", "Los pronunciamientos", h)):
+        base, n = f"pronunciamientos.{i}", i + 1
+        if not isinstance(x, dict):
+            h.append((base, f"El pronunciamiento {n} no es válido."))
+            salida.append({})
+            continue
+        item: dict[str, Any] = {}
+        sentido = _opcion(x.get("sentido"), f"{base}.sentido", f"El sentido del pronunciamiento {n}", SUSTITUTIVAS, h)
+        if sentido:
+            item["sentido"] = sentido
+        item["frente_a"] = _nombres(x.get("frente_a"), f"{base}.frente_a", f"Las entidades del pronunciamiento {n}", h)
+        salida.append(item)
+    return salida
+
+
+def _confirmacion(v: Any, h: _Hallazgos) -> dict[str, Any] | None:
+    if v is None:
+        return None
+    if not isinstance(v, dict):
+        h.append(("confirmacion", "La confirmación de la decisión no es válida."))
+        return None
+    confirmacion: dict[str, Any] = {}
+    en_lo_demas = _booleano(v.get("en_lo_demas"), "confirmacion.en_lo_demas", "Confirmar en lo demás", h)
+    if en_lo_demas is not None:
+        confirmacion["en_lo_demas"] = en_lo_demas
+    puntos = []
+    for i, x in enumerate(_lista(v.get("puntos"), "confirmacion.puntos", "Los puntos confirmados", h)):
+        texto = _texto(x, f"confirmacion.puntos.{i}", f"El punto confirmado {i + 1}", h, colapsar=True)
+        puntos.append(texto if texto is not None else "")
+    confirmacion["puntos"] = puntos
+    return confirmacion
+
+
 def _estandar(v: Any, h: _Hallazgos) -> dict[str, Any]:
     if v is None:
         return {}
@@ -338,6 +393,14 @@ def _limpiar(parcial: dict[str, Any], h: _Hallazgos) -> dict[str, Any]:
         texto = _texto(parcial.get(campo), campo, etiqueta, h, MAX_FECHA)
         if texto is not None and texto.strip():
             d[campo] = texto.strip()
+    alcance = _alcance(parcial.get("alcance"), h)
+    if alcance is not None:
+        d["alcance"] = alcance
+    d["frente_a"] = _nombres(parcial.get("frente_a"), "frente_a", "La lista «frente a»", h)
+    d["pronunciamientos"] = _pronunciamientos(parcial.get("pronunciamientos"), h)
+    confirmacion = _confirmacion(parcial.get("confirmacion"), h)
+    if confirmacion is not None:
+        d["confirmacion"] = confirmacion
     d["por_reparo"] = _reparos(parcial.get("por_reparo"), h)
     d["derechos"] = _derechos(parcial.get("derechos"), h)
     d["ordenes"] = _ordenes(parcial.get("ordenes"), h)
@@ -360,6 +423,10 @@ _CAMPO_POR_ERROR = (
     ("Si se ampara", "ordenes"),
     ("Al amparar, deje", "derechos"),
     ("Con «Negar el amparo»", "derechos"),
+    ("Con un alcance parcial", "alcance.en_cuanto"),
+    ("Con «Confirmar» se confirma toda", "resultado"),
+    ("Con «Revocar» toda la sentencia", "confirmacion"),
+    ("Hay varios pronunciamientos", "pronunciamientos"),
     ("Clave de numeral inválida", "orden_numerales"),
     ("Decidido por", "decidido_por"),
     ("Con «Confirmar» la impugnación", "por_reparo"),
@@ -368,12 +435,20 @@ _CAMPO_POR_ERROR = (
 
 
 _PLAZO_DE_ORDEN = re.compile(r"^El plazo de la orden (\d+)\b")
+_SENTIDO_DE_PRONUNCIAMIENTO = re.compile(r"^El pronunciamiento (\d+) no indica qué se decide")
+_ENTIDAD_REPETIDA = re.compile(r" aparece en más de un pronunciamiento\.$")
 _MISMO_TERMINO_DE_ORDEN = re.compile(r"^«Mismo término» de la orden (\d+)\b")
 
 
 def _campos_del_error(mensaje: str, dec: Decision) -> list[str]:
     if mensaje == MSG_LIBRE_VACIO:
         return [f"numerales_libres.{i}" for i, t in enumerate(dec.numerales_libres) if not t.strip()]
+    if mensaje == MSG_PUNTO_VACIO:
+        return [f"confirmacion.puntos.{i}" for i, t in enumerate(dec.confirmacion.puntos) if not t.strip()]
+    if (m := _SENTIDO_DE_PRONUNCIAMIENTO.match(mensaje)):
+        return [f"pronunciamientos.{int(m.group(1)) - 1}.sentido"]
+    if _ENTIDAD_REPETIDA.search(mensaje):
+        return ["pronunciamientos"]
     if (m := _PLAZO_DE_ORDEN.match(mensaje)):
         return [f"ordenes.{int(m.group(1)) - 1}.plazo.n"]
     for campo, motivo in dec.errores_de_fechas():

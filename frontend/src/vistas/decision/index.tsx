@@ -25,8 +25,10 @@ import {
   idDeCampo,
   leerHallazgos,
   moverClave,
+  partesDelCaso,
   resumenCorto,
 } from "./formulario";
+import { Confirmacion } from "./Pronunciamientos";
 import { Resuelve } from "./Resuelve";
 import type { Cambiar } from "./Secciones";
 import { Derechos, Ordenes, Otras, QueDecide, Reparos, Salida } from "./Secciones";
@@ -256,6 +258,7 @@ function Editor({ caso, payload, proveedor, config, bloqueado, base, avisosConte
     guardarBorrador(caso, payload, f, Boolean(obsoleto || borradorDistinto));
   }, [caso, payload, f, obsoleto, borradorDistinto]);
 
+  const partes = useMemo(() => partesDelCaso(payload), [payload]);
   const decision = useMemo(() => aDecision(f), [f]);
   const cuerpoActual = useMemo(() => JSON.stringify(decision), [decision]);
   const vista = useVistaPrevia(caso, decision, f.resultado !== "");
@@ -440,10 +443,11 @@ function Editor({ caso, payload, proveedor, config, bloqueado, base, avisosConte
       )}
       <div class="dec-dos">
         <form class="dec-form" onSubmit={(e) => e.preventDefault()} noValidate aria-label="Decisión del juez">
-          <QueDecide f={f} cambiar={cambiar} err={err} />
+          <QueDecide f={f} cambiar={cambiar} err={err} partes={partes} />
           <Reparos f={f} cambiar={cambiar} err={err} payload={payload} />
           <Derechos f={f} cambiar={cambiar} err={err} />
           <Ordenes f={f} cambiar={cambiar} err={err} />
+          <Confirmacion f={f} cambiar={cambiar} err={err} partes={partes} />
           <Otras f={f} cambiar={cambiar} err={err} />
           <Salida f={f} cambiar={cambiar} err={err} fechaHoy={vistaLista?.fecha_por_defecto ? vistaLista.fecha_fallo : undefined} avisaDecididoPor={avisos.some((a) => a.campo === "decidido_por")} />
         </form>
@@ -492,7 +496,7 @@ function Editor({ caso, payload, proveedor, config, bloqueado, base, avisosConte
           <Aviso tipo="alerta">El modelo no leerá todo el expediente. Use «Revisar» para volver a la lista de archivos afectados antes de enviar.</Aviso>
         )}
         <ul class="dec-confirmacion">
-          {decision.resultado && <li>Resultado: {decision.resultado}</li>}
+          {decision.resultado && <li>Resultado: {decision.resultado}{decision.alcance ? " (parcial)" : ""}</li>}
           {decision.sustitutiva && <li>En su lugar: {decision.sustitutiva.replace(/_/g, " ").toLowerCase()}</li>}
           {decision.causal && <li>Causal: {CAUSAL_TEXTO[decision.causal]}</li>}
           {decision.ordenes.length > 0 && <li>Órdenes: {decision.ordenes.length}</li>}

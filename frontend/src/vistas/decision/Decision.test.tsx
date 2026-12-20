@@ -5,6 +5,7 @@ import { estadoServidor } from "../../estado";
 import { consulta } from "../../rutas";
 import { APODERADOS_BORRADOR } from "../borrador/mock";
 import Decision from "./index";
+import { formularioInicial } from "./formulario";
 import type { PayloadDecision } from "./tipos";
 
 const CASO = "caso-1";
@@ -1321,5 +1322,204 @@ describe("Decisión: la compuerta del servidor y la vista previa tardía", () =>
     expect(screen.queryByRole("heading", { name: "¿Enviar la decisión?" })).toBeNull();
     expect(estadoBarra()).toContain("Para enviar falta: el plazo de cada orden");
     expect(llamadas.some((l) => l.url.endsWith("/run"))).toBe(false);
+  });
+});
+
+describe("Decisión: RESUELVE ampliado (#253)", () => {
+  const conPartes = {
+    ok: true,
+    estado: "esperando_decision",
+    payload: { ...payload, accionadas: ["Fuente Beta S.A.", "Operador Alfa S.A."], vinculadas: ["Entidad Delta"] },
+    salidas: [],
+    resumen: {},
+    error: null,
+    job_activo: null,
+    proveedor_llm: "fake",
+  };
+  const NUEVOS = ["alcance", "frente_a", "pronunciamientos", "confirmacion"];
+  const ultimaVista = (llamadas: Llamada[]) => vistas(llamadas).at(-1)?.cuerpo;
+  const casilla = (nombre: string, dentro?: HTMLElement) => (dentro ? within(dentro) : screen).getByRole("checkbox", { name: nombre });
+
+  it("el alcance, la confirmación y «frente a» no aparecen sin resultado ni con «Confirmar»", async () => {
+    servidor({ estado: conPartes });
+    await montar();
+    for (const resultado of ["Confirmar", null]) {
+      if (resultado) elegir(resultado);
+      expect(screen.queryByRole("radiogroup", { name: "Alcance" })).toBeNull();
+      expect(screen.queryByRole("heading", { name: "Lo que se confirma del a quo" })).toBeNull();
+      expect(screen.queryByText("Frente a (opcional)")).toBeNull();
+    }
+    elegir("Revocar");
+    expect(screen.getByRole("radiogroup", { name: "Alcance" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Lo que se confirma del a quo" })).toBeTruthy();
+    expect(screen.queryByText("Frente a (opcional)")).toBeNull();
+    elegir("Negar");
+    expect(screen.getByText("Frente a (opcional)")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Agregar otro pronunciamiento" })).toBeTruthy();
+  });
+
+  it("una decisión sin usar nada de esto viaja a la vista previa sin los campos nuevos", async () => {
+    const llamadas = servidor({ estado: conPartes });
+    await montar();
+    elegir("Revocar");
+    elegir("Negar");
+    await waitFor(() => expect(Object.keys(ultimaVista(llamadas) ?? {})).toContain("sustitutiva"));
+    for (const campo of NUEVOS) expect(ultimaVista(llamadas)).not.toHaveProperty(campo);
+  });
+
+  it("el alcance parcial pide el «en cuanto» y viaja limpio a la vista previa", async () => {
+    const llamadas = servidor({ estado: conPartes });
+    await montar();
+    elegir("Revocar");
+    elegir("Negar");
+    elegir("Solo un numeral o aspecto");
+    escribir("Numeral o numerales de la sentencia", " primero ");
+    escribir("Exclusivamente en cuanto…", "declaró  la cosa juzgada");
+    escribir("Por qué, en pocas líneas", "El Despacho no encuentra cosa juzgada.");
+    await waitFor(() => expect(ultimaVista(llamadas)?.alcance).toEqual({ tipo: "PARCIAL", numeral: "primero", en_cuanto: "declaró la cosa juzgada" }));
+    escribir("Exclusivamente en cuanto…", "");
+    expect(estadoBarra()).toContain("Para enviar falta: ");
+    expect(estadoBarra()).toContain("en cuanto a qué se revoca o modifica");
+    fireEvent.click(screen.getByRole("button", { name: "Enviar decisión y redactar" }));
+    expect(await screen.findByText(/Con un alcance parcial, complete «en cuanto…»/, { selector: ".dec-error" })).toBeTruthy();
+    await waitFor(() => expect(document.activeElement?.id).toBe("dec-alcance-cuanto"));
+    elegir("Toda la sentencia");
+    await waitFor(() => expect(ultimaVista(llamadas)).not.toHaveProperty("alcance"));
+    expect(estadoBarra()).not.toContain("en cuanto");
+  });
+
+  it("«frente a» ofrece las partes del caso con su rol, deja corregir cómo se nombran y admite otra entidad", async () => {
+    const llamadas = servidor({ estado: conPartes });
+    await montar();
+    elegir("Revocar");
+    elegir("Negar");
+    const grupo = screen.getByText("Frente a (opcional)").closest("fieldset") as HTMLElement;
+    expect(within(grupo).getAllByRole("checkbox").map((c) => c.closest("label")?.textContent)).toEqual(["Fuente Beta S.A.", "Operador Alfa S.A.", "Entidad Delta"]);
+    expect(within(grupo).getAllByText("Accionada")).toHaveLength(2);
+    expect(within(grupo).getAllByText("Vinculada")).toHaveLength(1);
+    fireEvent.click(casilla("Fuente Beta S.A.", grupo));
+    fireEvent.click(casilla("Operador Alfa S.A.", grupo));
+    fireEvent.input(within(grupo).getByLabelText("Cómo se nombra «Fuente Beta S.A.» en el RESUELVE"), { target: { value: "la Fuente Beta S.A." } });
+    fireEvent.input(within(grupo).getByLabelText(/Otra entidad/), { target: { value: " la EPS  Épsilon " } });
+    fireEvent.click(within(grupo).getByRole("button", { name: "Agregar entidad" }));
+    expect(within(grupo).getByText("No figura entre las partes del caso")).toBeTruthy();
+    await waitFor(() => expect(ultimaVista(llamadas)?.frente_a).toEqual(["la Fuente Beta S.A.", "Operador Alfa S.A.", "la EPS Épsilon"]));
+    fireEvent.click(casilla("Operador Alfa S.A.", grupo));
+    await waitFor(() => expect(ultimaVista(llamadas)?.frente_a).toEqual(["la Fuente Beta S.A.", "la EPS Épsilon"]));
+  });
+
+  it("sin las partes del caso (un caso anterior) «frente a» sigue funcionando con «Otra entidad»", async () => {
+    const llamadas = servidor();
+    await montar();
+    elegir("Revocar");
+    elegir("Negar");
+    const grupo = screen.getByText("Frente a (opcional)").closest("fieldset") as HTMLElement;
+    expect(within(grupo).getByText(/No se recibieron las partes del caso/)).toBeTruthy();
+    fireEvent.input(within(grupo).getByLabelText(/Otra entidad/), { target: { value: "Operador Alfa S.A." } });
+    fireEvent.keyDown(within(grupo).getByLabelText(/Otra entidad/), { key: "Enter" });
+    await waitFor(() => expect(ultimaVista(llamadas)?.frente_a).toEqual(["Operador Alfa S.A."]));
+  });
+
+  it("otros pronunciamientos: cada uno con su sentido y sus entidades, y se pueden quitar", async () => {
+    const llamadas = servidor({ estado: conPartes });
+    await montar();
+    elegir("Revocar");
+    elegir("Negar");
+    fireEvent.click(screen.getByRole("button", { name: "Agregar otro pronunciamiento" }));
+    fireEvent.click(screen.getByRole("button", { name: "Agregar otro pronunciamiento" }));
+    const uno = screen.getByRole("group", { name: "Otro pronunciamiento 1" });
+    const dos = screen.getByRole("group", { name: "Otro pronunciamiento 2" });
+    fireEvent.click(casilla("Operador Alfa S.A.", uno));
+    fireEvent.change(within(dos).getByLabelText("Qué decide"), { target: { value: "IMPROCEDENTE" } });
+    fireEvent.click(casilla("Entidad Delta", dos));
+    await waitFor(() =>
+      expect(ultimaVista(llamadas)?.pronunciamientos).toEqual([
+        { sentido: "NEGAR", frente_a: ["Operador Alfa S.A."] },
+        { sentido: "IMPROCEDENTE", frente_a: ["Entidad Delta"] },
+      ]),
+    );
+    fireEvent.click(within(uno).getByRole("button", { name: "Quitar pronunciamiento" }));
+    await waitFor(() => expect(ultimaVista(llamadas)?.pronunciamientos).toEqual([{ sentido: "IMPROCEDENTE", frente_a: ["Entidad Delta"] }]));
+    expect(screen.queryByRole("group", { name: "Otro pronunciamiento 2" })).toBeNull();
+  });
+
+  it("un pronunciamiento que ampara abre los derechos y las órdenes aunque la sustitutiva sea otra", async () => {
+    servidor({ estado: conPartes });
+    await montar();
+    elegir("Revocar");
+    elegir("Declarar improcedente");
+    expect(screen.queryByRole("heading", { name: "Derechos invocados" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Agregar otro pronunciamiento" }));
+    expect(screen.getByRole("heading", { name: "Derechos invocados" })).toBeTruthy();
+    const sentido = () => within(screen.getByRole("group", { name: "Otro pronunciamiento 1" })).getByLabelText("Qué decide");
+    fireEvent.change(sentido(), { target: { value: "IMPROCEDENTE" } });
+    expect(screen.queryByRole("heading", { name: "Derechos invocados" })).toBeNull();
+    fireEvent.change(sentido(), { target: { value: "AMPARAR" } });
+    expect(screen.getByRole("heading", { name: "Derechos invocados" })).toBeTruthy();
+    elegir("Confirmar");
+    expect(screen.queryByRole("heading", { name: "Derechos invocados" })).toBeNull();
+    expect(screen.queryByText("Otros pronunciamientos")).toBeNull();
+  });
+
+  it("confirmación: «en lo demás», puntos y atajos por cada vinculada", async () => {
+    const llamadas = servidor({ estado: conPartes });
+    await montar();
+    elegir("Modificar");
+    fireEvent.click(screen.getByRole("checkbox", { name: "Confirmar en lo demás" }));
+    fireEvent.click(screen.getByRole("button", { name: "+ Desvinculación de Entidad Delta" }));
+    fireEvent.click(screen.getByRole("button", { name: "+ Desvinculación de Entidad Delta" }));
+    escribir("Puntos concretos que se confirman", "la desvinculación de Entidad Delta\nla abstención de imponer sanciones");
+    await waitFor(() =>
+      expect(ultimaVista(llamadas)?.confirmacion).toEqual({ en_lo_demas: true, puntos: ["la desvinculación de Entidad Delta", "la abstención de imponer sanciones"] }),
+    );
+    expect(screen.getByLabelText("Puntos concretos que se confirman")).toHaveProperty("value", "la desvinculación de Entidad Delta\nla abstención de imponer sanciones");
+    expect(screen.queryByRole("button", { name: /Desvinculación de Fuente/ })).toBeNull();
+  });
+
+  it("un borrador guardado antes de estos campos se abre completo y no los envía", async () => {
+    const llamadas = servidor({ estado: conPartes });
+    const { alcance, numeral, enCuanto, frente, pronunciamientos, confirmaResto, puntos, ...antiguo } = formularioInicial(payload, "Juez Demo");
+    void [alcance, numeral, enCuanto, frente, pronunciamientos, confirmaResto, puntos];
+    sessionStorage.setItem(
+      `judicabot:decision:${CASO}`,
+      JSON.stringify({ previo: payload.previo_sha256, punto: payload.punto_decision, anterior: false, formulario: { ...antiguo, resultado: "REVOCAR", sustitutiva: "NEGAR", eje: "Lo que escribió antes." } }),
+    );
+    await montar();
+    expect((screen.getByLabelText("Por qué, en pocas líneas") as HTMLTextAreaElement).value).toBe("Lo que escribió antes.");
+    expect(screen.getByRole("radiogroup", { name: "Alcance" })).toBeTruthy();
+    await waitFor(() => expect(ultimaVista(llamadas)?.resultado).toBe("REVOCAR"));
+    for (const campo of NUEVOS) expect(ultimaVista(llamadas)).not.toHaveProperty(campo);
+  });
+
+  it("al enviar, la decisión lleva los campos nuevos y el diálogo dice que es parcial", async () => {
+    const llamadas = servidor({
+      estado: conPartes,
+      vista: (cuerpo) => ({ ...numeralesDe(cuerpo), encabezado: cuerpo.alcance ? "REVOCA PARCIALMENTE" : encabezadoFalso(cuerpo) }),
+    });
+    await montar();
+    elegir("Revocar");
+    elegir("Negar");
+    elegir("Solo un numeral o aspecto");
+    escribir("Exclusivamente en cuanto…", "declaró la cosa juzgada");
+    escribir("Por qué, en pocas líneas", "El Despacho no encuentra cosa juzgada.");
+    fireEvent.click(screen.getByRole("checkbox", { name: "Operador Alfa S.A." }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Confirmar en lo demás" }));
+    await waitFor(() => expect(estadoBarra()).toContain("Listo para enviar."));
+    fireEvent.click(screen.getByRole("button", { name: "Enviar decisión y redactar" }));
+    const dialogo = await screen.findByRole("dialog", { name: "¿Enviar la decisión?" });
+    expect(within(dialogo).getByText("Resultado: REVOCAR (parcial)")).toBeTruthy();
+    expect(await within(dialogo).findByText("REVOCA PARCIALMENTE")).toBeTruthy();
+    fireEvent.click(within(dialogo).getByRole("button", { name: "Enviar decisión" }));
+    await waitFor(() => expect(llamadas.some((l) => l.url.endsWith("/run"))).toBe(true));
+    const decision = llamadas.find((l) => l.url.endsWith("/run"))?.cuerpo.decision;
+    expect(decision).toMatchObject({
+      resultado: "REVOCAR",
+      alcance: { tipo: "PARCIAL", numeral: "", en_cuanto: "declaró la cosa juzgada" },
+      frente_a: ["Operador Alfa S.A."],
+      confirmacion: { en_lo_demas: true, puntos: [] },
+      previo_sha256: payload.previo_sha256,
+      punto_decision: payload.punto_decision,
+    });
+    expect(decision).not.toHaveProperty("pronunciamientos");
   });
 });

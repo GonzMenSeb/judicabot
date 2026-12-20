@@ -16,6 +16,8 @@ const payload: PayloadDecision = {
   impugnante_rol: "accionante",
   impugnantes: [],
   derechos_invocados: ["salud", "mínimo vital"],
+  accionadas: ["Nueva EPS S.A."],
+  vinculadas: ["Secretaría de Salud de Medellín"],
   pruebas_nuevas_2a: [],
   fecha_hoy: "2026-11-03",
   errores: [],
@@ -47,6 +49,9 @@ function encabezadoDe(d: DecisionCuerpo): string {
   if (d.etiqueta_encabezado.trim()) return d.etiqueta_encabezado.trim();
   if (!d.resultado) return falta("decisión");
   const base = ENCABEZADO_RESULTADO[d.resultado] ?? "";
+  if (d.resultado !== "CONFIRMAR" && (d.alcance || d.frente_a?.length || d.pronunciamientos?.length || d.confirmacion)) {
+    return d.alcance && d.resultado === "REVOCAR" ? `${base} PARCIALMENTE` : base;
+  }
   if (d.resultado === "CONFIRMAR" || !d.sustitutiva) return base;
   let extra = ENCABEZADO_SUSTITUTIVA[d.sustitutiva] ?? "";
   if (d.sustitutiva === "IMPROCEDENTE" && d.causal) extra = `${extra} ${ENCABEZADO_CAUSAL[d.causal] ?? ""}`.trim();
@@ -69,8 +74,15 @@ function hoyISO(): string {
 
 function numeralesDe(d: DecisionCuerpo): NumeralVista[] {
   const por = new Map<string, NumeralVista>();
-  const resultado = d.resultado ?? falta("resultado");
-  por.set("resultado", {
+  const resultado = d.alcance && d.resultado === "REVOCAR" ? "REVOCAR PARCIALMENTE" : (d.resultado ?? falta("resultado"));
+  const sentencia = "la sentencia proferida el veintiocho (28) de septiembre de dos mil veintiséis (2026) por el Juzgado Noveno Penal Municipal con Función de Control de Garantías de Medellín";
+  if (d.alcance) {
+    por.set("resultado", {
+      clave: "resultado",
+      texto: `${resultado} ${d.alcance.numeral ? `el numeral ${d.alcance.numeral} de ` : ""}${sentencia}, exclusivamente en cuanto ${d.alcance.en_cuanto || falta("alcance de la revocación")}, de conformidad con lo expuesto en la parte motiva de este proveído.`,
+      negritas: [resultado],
+    });
+  } else por.set("resultado", {
     clave: "resultado",
     texto: `${resultado} la sentencia proferida el veintiocho (28) de septiembre de dos mil veintiséis (2026) por el Juzgado Noveno Penal Municipal con Función de Control de Garantías de Medellín, que declaró improcedente la acción de tutela, de conformidad con lo expuesto en la parte motiva de este proveído.`,
     negritas: [resultado],
@@ -91,6 +103,11 @@ function numeralesDe(d: DecisionCuerpo): NumeralVista[] {
     ];
     por.set("sustitutiva", { clave: "sustitutiva", texto, negritas: negrita ? [negrita] : [] });
   }
+  (d.pronunciamientos ?? []).forEach((p, i) => {
+    const frente = p.frente_a.length ? ` frente a ${p.frente_a.join(" y ")}` : "";
+    const verbo = { NEGAR: "NEGAR el amparo solicitado por", IMPROCEDENTE: "DECLARAR IMPROCEDENTE la acción de tutela promovida por", AMPARAR: "AMPARAR los derechos fundamentales de" }[p.sentido];
+    por.set(`pronunciamiento:${i}`, { clave: `pronunciamiento:${i}`, texto: `${verbo} MARTA INÉS QUINTERO BEDOYA${frente}, por las razones expuestas en la parte motiva.`, negritas: [verbo.split(" ").slice(0, p.sentido === "IMPROCEDENTE" ? 2 : 1).join(" ")] });
+  });
   d.ordenes.forEach((o, i) => {
     const dest = o.destinatario || falta("destinatario");
     const conducta = (o.conducta || falta("conducta")).replace(/[ .:;,]+$/, "");
@@ -105,6 +122,10 @@ function numeralesDe(d: DecisionCuerpo): NumeralVista[] {
     por.set("compulsa", { clave: "compulsa", texto: `COMPULSAR COPIAS ante la ${organo} para que, de estimarlo pertinente, adelante las actuaciones a que haya lugar respecto de ${d.compulsa.respecto_de || falta("respecto de quién")}.`, negritas: ["COMPULSAR COPIAS"] });
   }
   d.numerales_libres.forEach((t, i) => por.set(`libre:${i}`, { clave: `libre:${i}`, texto: t || falta("texto libre"), negritas: [] }));
+  if (d.confirmacion) {
+    const puntos = d.confirmacion.puntos.length ? `, singularmente en lo relativo a ${d.confirmacion.puntos.join(" y ")}` : "";
+    por.set("confirmacion", { clave: "confirmacion", texto: `CONFIRMAR${d.confirmacion.en_lo_demas ? " en lo demás" : ""} la providencia impugnada${puntos}, de conformidad con lo expuesto en la parte motiva de este proveído.`, negritas: ["CONFIRMAR"] });
+  }
   if (d.numerales.notificar) por.set("notificar", { clave: "notificar", texto: "NOTIFICAR esta providencia a las partes por el medio más expedito, de conformidad con lo dispuesto en el artículo 30 del Decreto 2591 de 1991.", negritas: ["NOTIFICAR"] });
   if (d.numerales.remitir_corte) por.set("remitir", { clave: "remitir", texto: "REMITIR el expediente a la Honorable Corte Constitucional para su eventual revisión.", negritas: ["REMITIR"] });
   const claves = [...new Set([...d.orden_numerales, ...por.keys()])].filter((k) => por.has(k));

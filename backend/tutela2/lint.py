@@ -953,6 +953,7 @@ _FORMULA = {
     "CARENCIA_DANO_CONSUMADO": "declarar la carencia actual de objeto por daño consumado",
     "CARENCIA_SOBREVINIENTE": "declarar la carencia actual de objeto por situación sobreviniente",
 }
+_ALCANCE_PARCIAL = ["parcial", "numeral", "en cuanto", "en parte"]
 _PISTA_NEGACION_PARCIAL = (
     " Si solo niega una pretensión accesoria, nómbrela (por ejemplo, «negar el tratamiento integral») o diga «las demás pretensiones»."
 )
@@ -1130,12 +1131,17 @@ def _resultados_contradictorios(texto: str, decision: Decision) -> list[tuple[st
         ("el resultado", decision.resultado, _FUTURO_RESULTADO, _INFINITIVO_RESULTADO),
         ("la decisión sustitutiva", decision.sustitutiva, _FUTURO_SUSTITUTIVA, _INFINITIVO_SUSTITUTIVA),
     )
+    # Con un alcance parcial o puntos confirmados, REVOCAR también confirma una parte; y la sustitutiva puede ser varias, cada una
+    # frente a sus entidades («negará frente a A y declarará improcedente frente a B»): lo que decidió el juez no es solo `sustitutiva`.
+    confirma_una_parte = decision.alcance_parcial or not decision.confirmacion.vacia
+    sentidos = set(decision.sentidos())
     for nombre, decidido, futuros, infinitivos in familias:
         # MODIFICAR confirma una parte y cambia otra: «en lo demás lo confirmará» o «revocará el numeral…» no contradicen.
         if not decidido or decidido == "MODIFICAR":
             continue
+        permitidos = {decidido} | (sentidos if futuros is _FUTURO_SUSTITUTIVA else set())
         for otro, futuro in futuros.items():
-            if otro == decidido or (otro == "NEGAR" and niega_un_derecho):
+            if otro in permitidos or (otro == "NEGAR" and niega_un_derecho) or (otro == "CONFIRMAR" and confirma_una_parte):
                 continue
             en_futuro = re.finditer(_NO_PRECEDE + futuro, texto)
             en_infinitivo = (
@@ -1170,14 +1176,19 @@ def coherencia_decision(caso: CasoConcretoLLM, decision: Decision) -> list[str]:
                 f"{BLOQUEA}La conclusión no anuncia el resultado decidido ({decision.resultado}); "
                 f"debe contener una expresión como «{raices[0]}…»."
             )
-    if decision.sustitutiva:
-        raices = _SUSTITUTIVA[decision.sustitutiva]
+    for sentido in decision.sentidos():
+        raices = _SUSTITUTIVA[sentido]
         if not any(_contiene_raiz(norm, r) for r in raices):
             esperadas = ", ".join(f"«{e}»" for r in raices for e in _ETIQUETA_RAIZ.get(r, [r.partition("(")[0] + "…"]))
+            que = "la decisión sustitutiva" if sentido == decision.sustitutiva else "el pronunciamiento adicional"
             msgs.append(
-                f"{BLOQUEA}La conclusión no anuncia la decisión sustitutiva ({decision.sustitutiva}); "
-                f"debe contener alguna de estas expresiones: {esperadas}."
+                f"{BLOQUEA}La conclusión no anuncia {que} ({sentido}); debe contener alguna de estas expresiones: {esperadas}."
             )
+    if decision.alcance_parcial and not any(_contiene_raiz(norm, r) for r in _ALCANCE_PARCIAL):
+        msgs.append(
+            f"{BLOQUEA}La conclusión no anuncia que el alcance de la decisión es parcial ({decision.resultado}); debe decir, "
+            "por ejemplo, «revocar parcialmente» o «modificar el numeral…», no la sentencia entera."
+        )
     return msgs
 
 
