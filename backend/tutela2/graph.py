@@ -14,7 +14,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 from pydantic import BaseModel, ValidationError
 
-from tutela2 import agencia, apoderados, citas, contexto_documentos, correcciones, defensas, entidades, eventos, expediente, fallos, formulas, hitos, ingest, lint, marcadores_reparto, prompts, relleno, termino
+from tutela2 import agencia, apoderados, citas, confirmacion_citas, contexto_documentos, correcciones, defensas, entidades, eventos, expediente, fallos, formulas, hitos, ingest, lint, marcadores_reparto, prompts, relleno, termino
 from tutela2.config import Config
 from tutela2.cuentas import cuenta
 from tutela2.jev import JevClient, cliente_jev
@@ -733,6 +733,7 @@ def _registrar_cierre_de_consideraciones(state: Estado, cfg: Config, verificadas
     ok = sum(1 for cv in verificadas if cv.estado == "ok")
     rechazadas = sum(1 for cv in verificadas if cv.estado == "rechazada")
     elegidas = sum(1 for cv in verificadas if cv.pasaje_del_sistema)
+    confirmadas = sum(1 for cv in verificadas if cv.confirmada_por_el_juez)
     sin_relevancia = sum(1 for cv in verificadas if cv.resolucion == "sin_relevancia")
     sin_bloqueo = rechazadas if _minimo_cubierto(cfg, verificadas) else 0
     bajo_la_barra = sum(1 for cv in verificadas if cv.pasaje_del_sistema_a_revisar)
@@ -748,6 +749,10 @@ def _registrar_cierre_de_consideraciones(state: Estado, cfg: Config, verificadas
         *([f"{cuenta(bajo_la_barra, 'pasaje del sistema', 'pasajes del sistema')} bajo el {citas.UMBRAL_CUENTA:.0%} de cercanía"] if bajo_la_barra else []),
     ]
     revisar = f"{len(para_revisar)} para revisar" + (f" ({', '.join(causas)})" if causas else "")
+    de_verificadas = [
+        *([f"{elegidas} con el pasaje elegido por el sistema"] if elegidas else []),
+        *([f"{confirmadas} confirmadas por el juez"] if confirmadas else []),
+    ]
     de_rechazadas = [
         *([f"{sin_relevancia} sin pasaje pertinente en la sentencia"] if sin_relevancia else []),
         *([f"{sin_bloqueo} sin bloquear porque el mínimo ya se cumple"] if sin_bloqueo else []),
@@ -768,7 +773,7 @@ def _registrar_cierre_de_consideraciones(state: Estado, cfg: Config, verificadas
     (log.warning if errores else log.info)(
         "consideraciones: %s; citas: %s, %s, %s%s; cierre: %s",
         cuenta(intentos, "intento"),
-        cuenta(ok, "verificada") + (f" ({elegidas} con el pasaje elegido por el sistema)" if elegidas else ""),
+        cuenta(ok, "verificada") + (f" ({'; '.join(de_verificadas)})" if de_verificadas else ""),
         cuenta(rechazadas, "rechazada") + (f" ({'; '.join(de_rechazadas)})" if de_rechazadas else ""),
         revisar,
         f"; copiados del sistema: {copiados}" if copiados else "",
@@ -796,23 +801,11 @@ def _sin_avance_en_citas(state: Estado, previas: list[CitaVerificada], verificad
     return SIN_AVANCE_EN_CITAS if ganadas <= 0 and _sin_cubrir(verificadas) - _sin_cubrir(previas) else None
 
 
-def nodo_verificar_consideraciones(state: Estado, cfg: Config) -> dict:
-    cons = ConsideracionesLLM.model_validate(state["consideraciones"])
-    ap = AperturaLLM.model_validate(state["apertura"])
-    md = Metadatos.model_validate(state["metadatos"])
-
-    contexto = lint.contexto_de_citas(cons)
-    propuestas = [c if c.regla.strip() else c.model_copy(update={"regla": contexto.get(c.id, "")}) for c in cons.citas]
-    previas = [CitaVerificada.model_validate(c) for c in state.get("citas") or []]
-    verificadas = citas.verificar_citas(propuestas, cfg, citas.cargar_dataset(cfg))
-    citas.reclasificar_copias(verificadas, previas, cfg)
-    por_estado = {e: sum(1 for cv in verificadas if cv.estado == e) for e in ("ok", "alerta", "rechazada")}
-    eventos.emitir(
-        "verificacion",
-        "verifica",
-        f"Informe de citas: {cuenta(por_estado['ok'], 'verificada')}, {por_estado['alerta']} para revisar, {cuenta(por_estado['rechazada'], 'rechazada')}.",
-        por_estado,
-    )
+def _mensajes_de_citas(
+    cfg: Config, verificadas: list[CitaVerificada], cons: ConsideracionesLLM, ap: AperturaLLM
+) -> tuple[list[str], list[str]]:
+    """Lo que las citas verificadas le dicen a quien revisa: un mensaje por cita que no cuenta limpia, el mínimo de citas y, aparte, la
+    jerarquía del despacho. Solo depende de las citas, así que la confirmación del juez recalcula estos mensajes y deja los demás."""
     mensajes: list[str] = []
     minimo = lint.minimo_citas_ok(verificadas, cfg.min_citas_ok, cfg.min_palabras_cita) if cfg.verificar_relatoria else []
     detalle_en_minimo = any(m.startswith("BLOQUEA:") for m in minimo)
@@ -836,13 +829,55 @@ def nodo_verificar_consideraciones(state: Estado, cfg: Config) -> dict:
             mensajes.append(f"ALERTA: La cita {cv.id} ({cv.sentencia_original}) requiere revisión: {_unir_motivos(cv.motivos)}")
         elif cv.pasaje_del_sistema:
             mensajes.append(f"ALERTA: La cita {cv.id} ({cv.sentencia_original}) requiere confirmación: {_unir_motivos(cv.motivos[:1])}")
-
     mensajes += minimo
+    return mensajes, lint.cobertura_citas_consideraciones(cons, verificadas, ap.reparos, termino.hoy().year)
+
+
+MENSAJES_DE_CIERRE_DE_REINTENTOS = ("ALERTA: Se agotó", "ALERTA: El intento ")
+
+
+def cambios_por_confirmacion(valores: dict, cfg: Config, nuevas: list[CitaVerificada]) -> dict:
+    """El estado que cambia cuando el juez confirma (o deja de confirmar) un pasaje «para revisar»: las citas y, de lo que se dijo en
+    ``alertas`` de las consideraciones, solo lo que depende de ellas. Si ya no queda ningún bloqueo, se van también los avisos de que
+    se agotaron los intentos. No llama al modelo ni vuelve a verificar nada."""
+    cons = ConsideracionesLLM.model_validate(valores["consideraciones"])
+    ap = AperturaLLM.model_validate(valores["apertura"])
+    viejas = [CitaVerificada.model_validate(c) for c in valores.get("citas") or []]
+    antes = {m for lista in _mensajes_de_citas(cfg, viejas, cons, ap) for m in lista}
+    por_cita, jerarquia = _mensajes_de_citas(cfg, nuevas, cons, ap)
+    alertas = dict(valores.get("alertas") or {})
+    conservadas = [m for m in alertas.get("consideraciones") or [] if m not in antes]
+    mensajes = _unicos([*conservadas, *por_cita, *jerarquia])
+    if not _bloqueantes(mensajes):
+        mensajes = [m for m in mensajes if not m.startswith(MENSAJES_DE_CIERRE_DE_REINTENTOS)]
+    alertas["consideraciones"] = mensajes
+    return {"citas": [cv.model_dump(mode="json") for cv in nuevas], "alertas": alertas, "errores": _bloqueantes(mensajes)}
+
+
+def nodo_verificar_consideraciones(state: Estado, cfg: Config) -> dict:
+    cons = ConsideracionesLLM.model_validate(state["consideraciones"])
+    ap = AperturaLLM.model_validate(state["apertura"])
+    md = Metadatos.model_validate(state["metadatos"])
+
+    contexto = lint.contexto_de_citas(cons)
+    propuestas = [c if c.regla.strip() else c.model_copy(update={"regla": contexto.get(c.id, "")}) for c in cons.citas]
+    previas = [CitaVerificada.model_validate(c) for c in state.get("citas") or []]
+    verificadas = citas.verificar_citas(propuestas, cfg, citas.cargar_dataset(cfg))
+    citas.reclasificar_copias(verificadas, previas, cfg)
+    confirmacion_citas.aplicar(verificadas, state.get("caso_dir"))
+    por_estado = {e: sum(1 for cv in verificadas if cv.estado == e) for e in ("ok", "alerta", "rechazada")}
+    eventos.emitir(
+        "verificacion",
+        "verifica",
+        f"Informe de citas: {cuenta(por_estado['ok'], 'verificada')}, {por_estado['alerta']} para revisar, {cuenta(por_estado['rechazada'], 'rechazada')}.",
+        por_estado,
+    )
+    mensajes, jerarquia = _mensajes_de_citas(cfg, verificadas, cons, ap)
     bloqueos_de_citas = set(_bloqueantes(mensajes))
     mensajes += lint.marcadores_consideraciones(cons)
     mensajes += lint.guardia_p3(cons, md)
     mensajes += lint.neutralidad_doctrinal(cons)
-    mensajes += lint.cobertura_citas_consideraciones(cons, verificadas, ap.reparos, termino.hoy().year)
+    mensajes += jerarquia
     textos = {"procedibilidad": cons.procedibilidad, **{f"bloque {i}": b.texto for i, b in enumerate(cons.bloques, 1)}}
     for campo, texto in textos.items():
         mensajes += lint.lint_prosa(texto, f"consideraciones, {campo}")
