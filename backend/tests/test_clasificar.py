@@ -905,3 +905,132 @@ def test_radicados_cortos(texto, esperados):
 
 def test_radicado_corto_del_caso():
     assert radicado_corto_del_caso(PREFIJO) == "2027-00001"
+
+
+# --- una contestación cuyo comienzo es el oficio remisorio de la apoderada (#250) ------------------------------------
+
+PIE_DEL_OFICIO = "Atentamente,\nJULIANA APODERADA EJEMPLO\nC.C. 11.111.111 - T.P. 111.111 del C.S. de la J."
+
+
+def oficio_remisorio(saludo: bool = True, remite: str = "adjuntamos respuesta a la Tutela de la referencia") -> str:
+    destinatario = "Doctor\nANDRES JUEZ EJEMPLO\nJUEZ TREINTA Y TRES PENAL MUNICIPAL CON FUNCIÓN DE CONTROL DE GARANTÍAS\n" if saludo else ""
+    return (
+        f"Medellín, 3 de marzo de 2027\n{destinatario}Palacio de Justicia\nMedellín - Antioquia\n"
+        f"RADICADO: {CUI}\nACCIONANTE: MARIA PRUEBA\nACCIONADA: OPERADORA EJEMPLO S.A.S.\n"
+        "VINCULADOS: ENTIDAD UNO, ENTIDAD DOS, ENTIDAD TRES\nASUNTO: Remisión de documentos\n"
+        "NOTIFICACIONES: Calle 10 # 20-30, Medellín; correo notificaciones@operadoraejemplo.example; teléfono 604 000 0000\n"
+        "REFERENCIA INTERNA: gestión jurídica y de servicio al cliente, expediente 2027-A-000123 de la sociedad\nCordial saludo,\n"
+        "JULIANA APODERADA EJEMPLO, mayor de edad, identificada con la cédula de ciudadanía número 11.111.111 y la tarjeta "
+        "profesional número 111.111 del Consejo Superior de la Judicatura, obrando como apoderada especial de OPERADORA "
+        f"EJEMPLO S.A.S., {remite}, junto con los anexos que la acompañan.\n{PIE_DEL_OFICIO}"
+    )
+
+
+CUERPO_DE_LA_RESPUESTA = [
+    "La sociedad accionada atendió cada solicitud dentro del término legal. " + "Detalle de la gestión realizada. " * 60,
+    "Frente a la pretensión de la accionante, la sociedad acreditó la entrega del servicio. " + "Soporte de la gestión. " * 60,
+]
+PAGINAS_DE_PODER = ["PODER ESPECIAL\nConfiero poder especial a la doctora Juliana Apoderada Ejemplo. " + "Facultades del poder. " * 40]
+PAGINAS_DE_CERTIFICADO = [
+    "CERTIFICADO DE EXISTENCIA Y REPRESENTACIÓN LEGAL\nCámara de Comercio de Medellín. " + "Datos de la matrícula. " * 40,
+    "Continuación del certificado. " + "Datos de los representantes. " * 40,
+]
+
+
+def respuesta_con_oficio(nombre: str, saludo: bool = True, remite: str = "adjuntamos respuesta a la Tutela de la referencia") -> Doc:
+    return doc([oficio_remisorio(saludo, remite), *CUERPO_DE_LA_RESPUESTA, *PAGINAS_DE_PODER, *PAGINAS_DE_CERTIFICADO], nombre)
+
+
+def test_el_oficio_sintetico_pone_el_rasgo_pasados_los_700_caracteres():
+    assert oficio_remisorio().lower().index("adjuntamos respuesta") > 700
+    assert oficio_remisorio(saludo=False).lower().index("adjuntamos respuesta") > 700
+
+
+@pytest.mark.parametrize("saludo", [True, False], ids=["con_saludo_al_juez", "sin_saludo_al_juez"])
+@pytest.mark.parametrize("nombre", ["008_008RespuestaOperador.pdf", "008.pdf"], ids=["nombre_dice_respuesta", "nombre_neutro"])
+def test_contestacion_con_oficio_remisorio_no_es_otro(saludo, nombre):
+    r, evidencia = clasificar(respuesta_con_oficio(nombre, saludo))
+    assert r == "contestacion"
+    assert "adjuntamos respuesta a la Tutela" in evidencia and "p. 1" in evidencia
+    assert ("nombre del archivo" in evidencia) is nombre.startswith("008_")
+
+
+@pytest.mark.parametrize(
+    "remite",
+    [
+        "damos respuesta a la acción de tutela de la referencia",
+        "me permito remitir la contestación de la acción de tutela de la referencia",
+        "allego los descargos frente a la tutela de la referencia",
+        "con el fin de dar respuesta a la acción de tutela de la referencia",
+        "rindo informe sobre los hechos de la tutela de la referencia",
+        "para contestar la acción de tutela de la referencia",
+    ],
+)
+def test_oficio_remisorio_con_otras_formulas_de_respuesta(remite):
+    assert rol(oficio_remisorio(remite=remite).replace("Cordial saludo,", "x" * 700 + "\nCordial saludo,"), "008.pdf") == "contestacion"
+
+
+def test_contestacion_cuyo_titulo_esta_en_la_segunda_pagina():
+    oficio = oficio_remisorio(remite="adjuntamos los documentos de la referencia")
+    texto = [oficio, "CONTESTACIÓN A LA ACCIÓN DE TUTELA\nLa sociedad se opone a las pretensiones. " + "Argumento. " * 80, *PAGINAS_DE_PODER]
+    r, evidencia = clasificar(doc(texto, "008.pdf"))
+    assert r == "contestacion" and "p. 2" in evidencia
+
+
+def test_el_nombre_del_archivo_desempata_cuando_el_texto_no_trae_rasgos():
+    texto = oficio_remisorio(remite="adjuntamos los documentos de la referencia")
+    assert rol(texto, "008.pdf") == "otro"
+    r, evidencia = clasificar(doc(texto, "008_008RespuestaOperador.pdf"))
+    assert r == "contestacion"
+    assert "008_008RespuestaOperador.pdf" in evidencia and "no trae rasgos de otro rol" in evidencia
+
+
+@pytest.mark.parametrize("nombre", ["009RespuestaAnexo3.pdf", "010PoderRespuesta.pdf", "011CertificadoRespuesta.pdf"])
+def test_el_nombre_de_un_anexo_de_la_respuesta_no_la_convierte_en_contestacion(nombre):
+    assert rol(oficio_remisorio(remite="adjuntamos los documentos de la referencia"), nombre) == "otro"
+
+
+def test_el_nombre_no_contradice_lo_que_dice_el_texto():
+    assert rol("Señor JUEZ TREINTA Y TRES PENAL MUNICIPAL E.S.D. Ref.: IMPUGNACIÓN del fallo de tutela. Accionante: MARIA PRUEBA. " + "texto " * 20, "008Respuesta.pdf") == "impugnacion"
+    assert rol(FALLO_PAGINA, "008Respuesta.pdf") != "contestacion"
+    assert rol(ESCRITO, "008Respuesta.pdf") == "escrito_tutela"
+    assert rol(CONCEDE, "008Respuesta.pdf") == "auto_concede_impugnacion"
+
+
+def test_un_documento_del_juzgado_no_es_contestacion_aunque_el_nombre_diga_respuesta():
+    oficio_del_juzgado = (
+        "JUZGADO TREINTA Y TRES PENAL MUNICIPAL\nMedellín, 5 de marzo de 2027\n" + "x" * 700 +
+        "\nSe remite la respuesta a la tutela al superior.\nNotifíquese y cúmplase."
+    )
+    assert rol(oficio_del_juzgado, "008Respuesta.pdf") == "otro"
+
+
+@pytest.mark.parametrize(
+    "texto",
+    [
+        "Medellín, 3 de marzo de 2027\nSeñor JUEZ\nRef. Acción de tutela\n" + "x" * 700 + "\nLa entidad no dio respuesta a mi petición y por eso presento esta acción de tutela.",
+        "Medellín, 3 de marzo de 2027\nSeñor JUEZ\nMEMORIAL\n" + "x" * 700 + "\nAdjunto el informe médico de la accionante dentro de la tutela.",
+        "Medellín, 3 de marzo de 2027\nSeñor JUEZ\n" + "x" * 700 + "\nAdjunto la respuesta de la EPS a mi petición, en el marco de la tutela.",
+    ],
+)
+def test_menciones_de_respuesta_o_informe_ajenas_a_una_contestacion_no_la_son(texto):
+    assert rol(texto, "012Memorial.pdf") != "contestacion"
+
+
+@pytest.mark.parametrize("titulo", ["Contestación a su derecho de petición", "RESPUESTA A SU SOLICITUD", "Contestación de la queja radicada"])
+def test_la_respuesta_de_una_entidad_a_una_peticion_o_queja_no_es_la_contestacion_de_la_tutela(titulo):
+    carta = f"Medellín, 3 de marzo de 2027\n{titulo}\nSeñora MARIA PRUEBA\n" + "Le informamos el estado de su trámite. " * 30
+    assert rol(carta, "012CartaEntidad.pdf") == "otro"
+
+
+def test_el_rol_fijado_por_el_usuario_sobrevive_a_una_nueva_lectura():
+    from tutela2.ingest import reaplicar
+    from tutela2.models import Ingesta
+
+    d = respuesta_con_oficio("008_008RespuestaOperador.pdf")
+    d.rol, d.evidencia = clasificar(d)
+    ing = Ingesta(documentos=[d])
+    fijada = reaplicar(ing, {d.doc_id: "memorial"})
+    assert fijada.documentos[0].rol == "memorial" and fijada.documentos[0].rol_origen == "usuario"
+    otra_vez = reaplicar(fijada, {d.doc_id: "memorial"})
+    assert otra_vez.documentos[0].rol == "memorial" and otra_vez.documentos[0].rol_origen == "usuario"
