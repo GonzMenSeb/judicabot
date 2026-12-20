@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import get_args
 
 from . import eventos
-from .clasificar import EVIDENCIA_SIN_ROL, EVIDENCIA_SIN_TEXTO, MAX_EVIDENCIA, texto_cabecera
+from .clasificar import EVIDENCIA_SIN_ROL, EVIDENCIA_SIN_TEXTO, MAX_EVIDENCIA, inadmite, texto_cabecera
 from .config import Config
 from .cuentas import cuenta
 from .jev import ErrorJev, JevClient, RespuestaJev, como_error_jev, llamadas_de_consulta
@@ -29,7 +29,9 @@ DESCRIPCIONES_ROL: dict[str, str] = {
     "acta_reparto_1a": "Acta individual de reparto de la tutela en primera instancia: formato de la Rama Judicial con radicación, clase de proceso y despacho al que se repartió.",
     "acta_reparto_2a": "Acta individual de reparto de la impugnación de una tutela, que asigna el expediente al juzgado que decidirá la segunda instancia.",
     "escrito_tutela": "Escrito con el que el accionante presenta la acción de tutela ante el juez: hechos, pretensiones y solicitud de amparo.",
-    "auto_admisorio": "Auto del juzgado que admite la tutela, avoca su conocimiento y la pone en trámite.",
+    "subsanacion": "Escrito o correo del accionante que responde a un auto inadmisorio: corrige o completa la tutela (firma, identificación, hechos o pretensiones) dentro del plazo que el juzgado le dio; no es la tutela original ni una impugnación.",
+    "auto_admisorio": "Auto del juzgado que admite la tutela, avoca su conocimiento y la pone en trámite; no el que la inadmite.",
+    "auto_inadmisorio": "Auto del juzgado que inadmite la tutela y le da al accionante un plazo para subsanarla (corregirla o completarla) antes de decidir si la admite; no es el auto que la admite.",
     "auto_vinculacion": "Auto del juzgado que ordena vincular al trámite de la tutela a otras entidades o personas.",
     "contestacion": "Respuesta o informe que la accionada o una vinculada presenta al juzgado frente a la tutela: contestación o descargos.",
     "fallo_a_quo": "Sentencia de primera instancia de la tutela, con antecedentes, consideraciones y una parte RESUELVE en la que el juez decide.",
@@ -229,6 +231,8 @@ def aplicar(docs: list[Doc], opiniones: list[OpinionRol], cfg: Config, *, ajenos
             continue
         if cfg.jev.modo == "relleno" and rellenable(doc, op, docs):
             motivo = ajenos.get(doc.doc_id)
+            if motivo is None and op.rol == "auto_admisorio" and inadmite(doc):
+                motivo = "su texto inadmite la tutela; un auto inadmisorio no es el que la admite"
             if motivo is None:
                 doc.rol, doc.rol_origen = op.rol, "jev"
                 doc.evidencia = EVIDENCIA_JEV

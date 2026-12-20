@@ -1601,7 +1601,7 @@ export interface components {
             /** Pagina */
             pagina: number;
             /** Rol */
-            rol: ("acta_reparto_1a" | "acta_reparto_2a" | "escrito_tutela" | "auto_admisorio" | "auto_vinculacion" | "contestacion" | "fallo_a_quo" | "impugnacion" | "auto_concede_impugnacion" | "notificacion" | "correo" | "memorial" | "indice" | "anexo" | "producto_despacho" | "otro") | null;
+            rol: ("acta_reparto_1a" | "acta_reparto_2a" | "escrito_tutela" | "subsanacion" | "auto_admisorio" | "auto_inadmisorio" | "auto_vinculacion" | "contestacion" | "fallo_a_quo" | "impugnacion" | "auto_concede_impugnacion" | "notificacion" | "correo" | "memorial" | "indice" | "anexo" | "producto_despacho" | "otro") | null;
             /** Total Paginas */
             total_paginas: number | null;
         };
@@ -1896,7 +1896,7 @@ export interface components {
              * Rol
              * @enum {string}
              */
-            rol: "acta_reparto_1a" | "acta_reparto_2a" | "escrito_tutela" | "auto_admisorio" | "auto_vinculacion" | "contestacion" | "fallo_a_quo" | "impugnacion" | "auto_concede_impugnacion" | "notificacion" | "correo" | "memorial" | "indice" | "anexo" | "producto_despacho" | "otro";
+            rol: "acta_reparto_1a" | "acta_reparto_2a" | "escrito_tutela" | "subsanacion" | "auto_admisorio" | "auto_inadmisorio" | "auto_vinculacion" | "contestacion" | "fallo_a_quo" | "impugnacion" | "auto_concede_impugnacion" | "notificacion" | "correo" | "memorial" | "indice" | "anexo" | "producto_despacho" | "otro";
             /** Texto */
             texto: string;
             /** Total */

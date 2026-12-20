@@ -1774,7 +1774,9 @@ ETIQUETAS_ROL = {
     "acta_reparto_1a": "Acta de reparto de primera instancia",
     "acta_reparto_2a": "Acta de reparto de la impugnación",
     "escrito_tutela": "Escrito de tutela",
+    "subsanacion": "Subsanación",
     "auto_admisorio": "Auto admisorio",
+    "auto_inadmisorio": "Auto inadmisorio",
     "auto_vinculacion": "Auto de vinculación",
     "contestacion": "Contestación",
     "fallo_a_quo": "Fallo de primera instancia",
@@ -2270,7 +2272,7 @@ def texto_para_llm(
 
 
 ETIQUETA_CERTIFICADO = "· CERTIFICADO DE EXISTENCIA"
-ROLES_ESCRITOS = ("escrito_tutela", "contestacion", "impugnacion", "memorial")
+ROLES_ESCRITOS = ("escrito_tutela", "subsanacion", "contestacion", "impugnacion", "memorial")
 _CLAVES_APODERADOS = re.compile(
     r"apoderad|abogad|poderdante|\bpoder(?:es)?\s+(?:especial|general|amplio)|\b(?:confiero|otorgo|sustituyo|reasumo)\b"
     r"|\bt\.\s?p\.|\btp\b|tarjeta\s+profesional|representante\s+legal|sustitucion\s+de(?:l)?\s+poder"
