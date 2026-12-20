@@ -297,20 +297,21 @@ def _hay_reintento(state: Estado, cfg: Config, nodo: str) -> bool:
 
 SIN_AVANCE_EN_CITAS = "no ganó citas verificadas y las citas sin respaldo cambiaron de sentencia"
 IGUALES_AL_ANTERIOR = "mismos errores que el intento anterior"
+BASTAN_LAS_POR_REVISAR = "los pasajes «para revisar» cubren el mínimo si el juez los confirma"
 
 
 def _cierre_validacion(
     state: Estado, cfg: Config, nodo: str, mensajes: list[str], *, repetido_antes: bool = False, parada: str | None = None
 ) -> dict:
     """``parada`` es el motivo por el que otra llamada no iba a arreglar los bloqueos aunque el texto de los errores cambie (hoy:
-    ``SIN_AVANCE_EN_CITAS``); los errores idénticos al intento anterior se reconocen aquí mismo."""
+    ``SIN_AVANCE_EN_CITAS`` o ``BASTAN_LAS_POR_REVISAR``); los errores idénticos al intento anterior se reconocen aquí mismo."""
     mensajes = _unicos(mensajes)
     bloqueantes = _bloqueantes(mensajes)
     intento = state.get("intentos", {}).get(nodo, 0)
     agotados = bool(bloqueantes) and intento >= cfg.max_intentos
     iguales = repetido_antes or _repite_el_intento_anterior(state, nodo, bloqueantes)
     repetido = bool(bloqueantes) and not agotados and (iguales or parada is not None)
-    razon = IGUALES_AL_ANTERIOR if iguales or parada is None else parada
+    razon = parada if parada == BASTAN_LAS_POR_REVISAR else IGUALES_AL_ANTERIOR if iguales or parada is None else parada
     if bloqueantes:
         log.warning(
             "%s: %s%s",
@@ -320,6 +321,8 @@ def _cierre_validacion(
             if agotados
             else "; no se repite la llamada: son los mismos del intento anterior"
             if repetido and razon == IGUALES_AL_ANTERIOR
+            else f"; no se repite la llamada: {razon}"
+            if repetido and razon == BASTAN_LAS_POR_REVISAR
             else f"; no se repite la llamada: el intento {razon}"
             if repetido
             else "; se repite la llamada",
@@ -333,6 +336,12 @@ def _cierre_validacion(
         mensajes.append(
             f"ALERTA: El intento {intento} de {_ETAPA_EN_FRASE.get(nodo, nodo)} dejó los mismos errores bloqueantes que el anterior; "
             "no se repitió la llamada al modelo porque no iba a cambiar el resultado. Quedaron reglas de calidad sin cumplir: revise manualmente."
+        )
+    elif repetido and razon == BASTAN_LAS_POR_REVISAR:
+        mensajes.append(
+            f"ALERTA: El intento {intento} de {_ETAPA_EN_FRASE.get(nodo, nodo)} quedó por debajo del mínimo de citas verificadas, pero {razon}; "
+            "no se repitió la llamada al modelo porque otra repetición no iba a conseguir lo que una confirmación resuelve. Mientras el "
+            "juez no confirme esos pasajes, quedan el bloqueo y la marca de falta en el documento."
         )
     elif repetido:
         mensajes.append(
@@ -349,6 +358,8 @@ def _cierre_validacion(
             f"{cuenta(len(bloqueantes), 'error bloqueante', 'errores bloqueantes')}, los mismos del intento anterior; "
             "no se repite la llamada y queda para revisión manual."
         )
+    elif repetido and razon == BASTAN_LAS_POR_REVISAR:
+        texto = f"{cuenta(len(bloqueantes), 'error bloqueante', 'errores bloqueantes')}; {razon}: no se repite la llamada y queda para su confirmación."
     elif repetido:
         texto = f"{cuenta(len(bloqueantes), 'error bloqueante', 'errores bloqueantes')}; el intento {razon}: no se repite la llamada y queda para revisión manual."
     else:
@@ -764,10 +775,13 @@ def _registrar_cierre_de_consideraciones(state: Estado, cfg: Config, verificadas
             motivo += "; el mínimo de citas verificadas queda sin cumplir solo por falta de acceso a la relatoría (alerta, sin repetir la llamada)"
     elif "consideraciones" in cierre["sin_reintento"]:
         razon = cierre["sin_reintento"]["consideraciones"]
+        bloqueantes = cuenta(len(errores), "error bloqueante", "errores bloqueantes")
         motivo = (
-            f"{cuenta(len(errores), 'error bloqueante', 'errores bloqueantes')} iguales a los del intento anterior (no se repitió la llamada)"
+            f"{bloqueantes} iguales a los del intento anterior (no se repitió la llamada)"
             if razon == IGUALES_AL_ANTERIOR
-            else f"{cuenta(len(errores), 'error bloqueante', 'errores bloqueantes')} y el último intento {razon} (no se repitió la llamada)"
+            else f"{bloqueantes}; {razon}: {lint.frase_de_confirmaciones(verificadas, cfg.min_citas_ok)} (no se repitió la llamada)"
+            if razon == BASTAN_LAS_POR_REVISAR
+            else f"{bloqueantes} y el último intento {razon} (no se repitió la llamada)"
         )
     else:
         motivo = f"se agotaron los {cfg.max_intentos} intentos con {cuenta(len(errores), 'error bloqueante', 'errores bloqueantes')}"
@@ -791,6 +805,12 @@ def _minimo_cubierto(cfg: Config, verificadas: list[CitaVerificada]) -> bool:
 def _sin_cubrir(verificadas: list[CitaVerificada]) -> set[str]:
     """Las sentencias cuya cita no cuenta por culpa de la cita misma: rechazadas, o con un pasaje del sistema que no llega a la barra."""
     return {cv.sentencia_norm or cv.sentencia_original for cv in verificadas if cv.estado == "rechazada" or cv.pasaje_del_sistema_a_revisar}
+
+
+def _bastan_las_por_revisar(cfg: Config, verificadas: list[CitaVerificada]) -> str | None:
+    """Las verificadas más los pasajes «para revisar» que el juez puede confirmar (sin las rechazadas ni las que no se pudieron verificar por
+    acceso) ya cubren el mínimo: lo que falta lo resuelve una confirmación suya (judicabot#288), no otra llamada pagada que busque otro pasaje."""
+    return BASTAN_LAS_POR_REVISAR if cfg.verificar_relatoria and lint.bastan_las_confirmaciones(verificadas, cfg.min_citas_ok) else None
 
 
 def _sin_avance_en_citas(state: Estado, previas: list[CitaVerificada], verificadas: list[CitaVerificada]) -> str | None:
@@ -901,7 +921,7 @@ def nodo_verificar_consideraciones(state: Estado, cfg: Config) -> dict:
     corpus = relleno.Corpus.de_ingesta(state["ingesta"])
     hallados = relleno.hallar(cons, corpus, "consideraciones")
     otros_bloqueos = [m for m in _bloqueantes(mensajes) if m not in bloqueos_de_citas] + relleno.bloqueos(hallados)
-    parada = None if otros_bloqueos else _sin_avance_en_citas(state, previas, verificadas)
+    parada = None if otros_bloqueos else _bastan_las_por_revisar(cfg, verificadas) or _sin_avance_en_citas(state, previas, verificadas)
     cierre, corregir = _cierre_con_guardias(
         state,
         cfg,

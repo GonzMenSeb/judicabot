@@ -564,6 +564,32 @@ def faltan_citas(citas: Iterable[CitaVerificada], minimo: int) -> int:
     return max(0, minimo - ok - len(sin_acceso))
 
 
+def por_confirmar(citas: Iterable[CitaVerificada]) -> list[CitaVerificada]:
+    """Las citas «para revisar» que el juez puede confirmar con un clic (judicabot#288): el código leyó la sentencia, el pasaje que eligió
+    existe en la decisión de la mayoría y solo su cercanía con la regla quedó bajo la barra (``UMBRAL_CUENTA``). No lo son las rechazadas
+    (ningún pasaje pertinente), las que no se pudieron verificar por falta de acceso ni las que no se pudieron ubicar en la mayoría:
+    ahí no hay un pasaje elegido que confirmar."""
+    return [c for c in citas if c.pasaje_del_sistema_a_revisar]
+
+
+def bastan_las_confirmaciones(citas: Iterable[CitaVerificada], minimo: int) -> bool:
+    """Las verificadas no alcanzan el mínimo, pero con la confirmación del juez de los pasajes que puede confirmar sí: el faltante se
+    resuelve con una lectura suya, no con un modelo que busque otro pasaje. Cuenta como el mínimo (cita distinta, sin las repetidas o
+    contenidas en otra) lo que contaría de estar confirmadas."""
+    citas = list(citas)
+    if minimo < 1 or recuento_de_citas(citas)[0] >= minimo:
+        return False
+    confirmadas = [c.model_copy(update={"estado": "ok"}) if c.pasaje_del_sistema_a_revisar else c for c in citas]
+    return recuento_de_citas(confirmadas)[0] >= minimo
+
+
+def frase_de_confirmaciones(citas: Iterable[CitaVerificada], minimo: int) -> str:
+    """«falta 1 confirmación del juez» / «faltan 2 confirmaciones del juez»: las que faltan para cubrir el mínimo (la misma cuenta de
+    ``faltan`` que devuelve la confirmación de una cita)."""
+    n = max(0, minimo - recuento_de_citas(list(citas))[0])
+    return "falta 1 confirmación del juez" if n == 1 else f"faltan {n} confirmaciones del juez"
+
+
 def contexto_de_citas(cons: ConsideracionesLLM) -> dict[str, str]:
     """Por id de cita, las oraciones de V que la invocan sin el marcador: la regla que la prosa le atribuye."""
     contexto: dict[str, list[str]] = {}
@@ -601,6 +627,19 @@ def minimo_citas_ok(citas: Iterable[CitaVerificada], minimo: int, min_palabras: 
     )
     distintas = (" distinta" if ok == 1 else " distintas") if repetidas else ""
     contenidas = f"; repetidas o contenidas en otra cita verificada: {', '.join(repetidas)}" if repetidas else ""
+    if bastan_las_confirmaciones(citas, minimo):
+        pasajes = por_confirmar(citas)
+        faltan_juez = frase_de_confirmaciones(citas, minimo)
+        return [
+            f"{BLOQUEA}Las consideraciones tienen {ok} {'cita verificada' if ok == 1 else 'citas verificadas'}{distintas}; "
+            f"{'se exige' if minimo == 1 else 'se exigen'} al menos {minimo} (propuestas: {len(citas)}; rechazadas: {rechazadas}; "
+            f"para revisar: {para_revisar}{contenidas}, que no cuentan). {faltan_juez[:1].upper()}{faltan_juez[1:]}: "
+            f"hay {cuenta(len(pasajes), 'pasaje', 'pasajes')} «para revisar» que el sistema eligió en la sentencia y que el juez puede confirmar con "
+            f"un clic en la cita ({', '.join(c.id for c in pasajes)}); el que lea y respalde su regla cuenta como verificado. "
+            "No se repite la redacción: otra llamada al modelo no sustituye esa confirmación. Mientras no se confirmen, el documento "
+            "conserva la marca de falta de citas de jurisprudencia y este bloqueo."
+            + (f" Citas que no cuentan:{detalle}\n" if detalle else "")
+        ]
     faltan = minimo - len(citas)
     propuestas = "No se propuso ninguna cita" if not citas else f"Se {'propuso' if len(citas) == 1 else 'propusieron'} solo {len(citas)}"
     agregar = (

@@ -319,6 +319,7 @@ def test_al_volver_a_verificar_las_citas_la_confirmacion_guardada_se_reaplica_y_
     cfg_caso = api.cfgmod.cargar(caso)
     with api._grafo(caso, cfg_caso) as (g, hilo):
         valores = {**g.get_state(hilo).values, "caso_dir": str(caso), "citas": [], "intentos": {"consideraciones": 1}}
+    caplog.clear()
     with caplog.at_level(logging.INFO, logger="tutela2"):
         cambios = graph.nodo_verificar_consideraciones(valores, cfg_caso)
     por_id = {c["id"]: c for c in cambios["citas"]}
