@@ -426,15 +426,27 @@ def _registrar_salud_de_casos(problema: str | None) -> None:
         log.info("CASOS_DIR vuelve a poder escribirse.")
 
 
+_CABECERAS_DE_PROXY = ("x-forwarded-for", "x-forwarded-host", "x-real-ip", "forwarded")
+
+
+def _es_sonda_local(request: Request) -> bool:
+    """Una petición hecha desde dentro del contenedor (``docker exec``): del bucle local y sin cabeceras de proxy. Por Traefik no lo es."""
+    cliente = request.client.host if request.client else ""
+    return cliente in ("127.0.0.1", "::1") and not any(c in request.headers for c in _CABECERAS_DE_PROXY)
+
+
 @app.get(
     "/healthz",
     response_model=dict[str, str],
     responses={503: {"description": "La carpeta de casos (CASOS_DIR) no se puede escribir; el detalle va en `almacenamiento`."}},
 )
-def healthz() -> Any:
+def healthz(request: Request) -> Any:
     estado = {"status": "ok"}
     if revision := os.environ.get("JUDICABOT_REVISION"):
         estado["revision"] = revision
+    if "trabajos" in request.query_params and _es_sonda_local(request):
+        with _LOCK:
+            estado["trabajos_activos"] = str(sum(1 for j in JOBS.values() if j["estado"] == "corriendo"))
     problema = almacenamiento.problema_carpeta(casos_dir(), solo_si_existe=True)
     _registrar_salud_de_casos(problema)
     if problema:
