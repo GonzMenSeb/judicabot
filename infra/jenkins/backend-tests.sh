@@ -18,6 +18,7 @@ case "$workers" in
     ''|*[!0-9]*) echo "PYTEST_WORKERS must be 'auto' or a number, got '$workers'"; exit 2 ;;
 esac
 
+rm -f test-results.xml test-results-serial.xml
 rc=0
 if [ "$workers" -eq 0 ]; then
     echo "== Backend tests: one serial run"
