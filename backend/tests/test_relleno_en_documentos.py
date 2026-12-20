@@ -146,3 +146,33 @@ def test_un_texto_del_despacho_con_un_marcador_tampoco_pasa_sin_aviso(tmp_path):
     fallo = el_fallo(todo_el_texto(tmp_path))
     assert "{{nombre_del_documento}}" in fallo
     assert any(": posible texto de relleno sin quitar «{{nombre_del_documento}}»" in x for x in _seccion_pendientes_del_informe(tmp_path))
+
+
+def test_la_marca_de_citas_de_jurisprudencia_y_la_de_relleno_conviven_en_el_mismo_docx_y_en_antes_de_firmar(tmp_path):
+    estado = estado_con_marcadores()
+    estado["citas"] = [c for c in estado["citas"] if c["estado"] != "ok"]
+    expediente.generar_final(tmp_path, estado, Config(verificar_relatoria=True, min_citas_ok=2))
+
+    fallo = next((tmp_path / "salidas" / PRINCIPAL).glob("003Fallo*.docx"))
+    marcas = expediente._faltas_en(fallo)
+    assert any(m.startswith("⟦FALTA: citas de jurisprudencia") for m in marcas) and MARCA in marcas
+    pendientes, _ = expediente.pendientes_por_documento(tmp_path)
+    en_antes_de_firmar = pendientes[next(rel for rel in pendientes if "/003Fallo" in rel)]
+    assert MARCA in en_antes_de_firmar and any(m.startswith("⟦FALTA: citas de jurisprudencia") for m in en_antes_de_firmar)
+    vista = (tmp_path / "salidas" / PRINCIPAL / "fallo.vista.json").read_text(encoding="utf-8")
+    assert "citas de jurisprudencia" in vista and "texto de relleno del modelo" in vista
+    pendientes_informe = _seccion_pendientes_del_informe(tmp_path)
+    assert any(x.startswith("003Fallo") and "citas de jurisprudencia" in x for x in pendientes_informe)
+    assert any(x.startswith("Texto de relleno del modelo reemplazado") for x in pendientes_informe)
+
+
+def test_el_pasaje_que_inserta_el_sistema_y_la_regla_de_la_cita_son_texto_legitimo_y_no_se_tocan(tmp_path):
+    estado = construir_estado()
+    estado["citas"][0]["texto_citado"] = "La Corte indicó que el formulario debe diligenciarse en el campo {nombre_del_campo} y el anexo NO_USAR_ESTE_FORMATO."
+    estado["citas"][0]["regla"] = "La regla {{regla}} de la sentencia, en una oración."
+    estado["consideraciones"]["citas"][0]["regla"] = "La regla NO_USAR_ESTO de la sentencia."
+    expediente.generar_final(tmp_path, estado, Config())
+    textos = todo_el_texto(tmp_path)
+    fallo = el_fallo(textos)
+    assert "{nombre_del_campo}" in fallo and "NO_USAR_ESTE_FORMATO" in fallo and MARCA not in fallo
+    assert not [x for x in _seccion_pendientes_del_informe(tmp_path) if "relleno" in x]

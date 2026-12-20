@@ -104,10 +104,13 @@ class Corpus:
         self._plano: str | None = None
 
     @classmethod
-    def de_ingesta(cls, ing: Ingesta | dict | None) -> "Corpus":
+    def de_ingesta(cls, ing: Ingesta | dict | None, tambien: Iterable[str] = ()) -> "Corpus":
+        """El expediente y, además, los textos que el sistema trae de fuera y no son del modelo (``tambien``): los pasajes de las
+        sentencias que inserta en el fallo."""
+        extra = [t for t in tambien if t]
         if ing is None:
-            return cls()
-        return cls(lambda: _textos_del_expediente(ing if isinstance(ing, Ingesta) else Ingesta.model_validate(ing)))
+            return cls(extra)
+        return cls(lambda: [*_textos_del_expediente(ing if isinstance(ing, Ingesta) else Ingesta.model_validate(ing)), *extra])
 
     def contiene(self, marcador: str) -> bool:
         if self._plano is None:

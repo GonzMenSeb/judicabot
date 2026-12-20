@@ -154,12 +154,20 @@ def test_hallar_dice_donde_esta_cada_marcador_y_que_lo_precedia():
     assert "a la luz de los reparos. ARREGLO_PLACEHOLDER_NO_USAR»)." in aviso and aviso.endswith("antes de firmar.")
 
 
-def test_los_identificadores_y_las_citas_propuestas_no_se_revisan():
+def test_los_identificadores_y_las_citas_propuestas_con_su_regla_y_su_pasaje_no_se_revisan():
     cons = ConsideracionesLLM.model_validate(
         {
             "procedibilidad": "Marco doctrinal.",
             "bloques": [{"titulo": "Título", "reparo_ids": ["R_X_Y"], "texto": "Texto [[CITA:c_1_x]].", "banco_id": "BANCO_ID_UNO"}],
-            "citas": [{"id": "c1", "sentencia": "T-200 de 2022", "texto_citado": "pasaje FRAGMENTO_DE_LA_SENTENCIA literal", "reparo_ids": []}],
+            "citas": [
+                {
+                    "id": "c1",
+                    "sentencia": "T-200 de 2022",
+                    "regla": "La regla NO_USAR_ESTO de la sentencia, en una oración {{regla}}.",
+                    "texto_citado": "pasaje FRAGMENTO_DE_LA_SENTENCIA literal",
+                    "reparo_ids": [],
+                }
+            ],
         }
     )
     assert relleno.hallar(cons, None, "consideraciones") == []
