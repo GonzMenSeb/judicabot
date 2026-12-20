@@ -55,7 +55,7 @@ _ETIQUETA = {"accionada": "una de las accionadas", "vinculada": "una de las vinc
 
 
 def _sin_nombres(texto: str, md: Metadatos, contestacion: Contestacion) -> str:
-    nombres = [(md.accionante, "el accionante")]
+    nombres = [(md.accionante, "el accionante"), (md.agente_oficioso, "el accionante")]
     nombres += [(n, "una de las accionadas") for n in md.accionadas]
     nombres += [(n, "una de las vinculadas") for n in md.vinculadas]
     nombres.append((contestacion.entidad, _ETIQUETA[_rol(contestacion.entidad, md)]))

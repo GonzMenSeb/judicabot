@@ -19,7 +19,7 @@ from docx.oxml.ns import qn
 from docx.shared import Cm, Pt
 from pydantic import BaseModel, ValidationError
 
-from tutela2 import fallos, formato_b, formulas, normas, prompts, termino, vista
+from tutela2 import agencia, fallos, formato_b, formulas, normas, prompts, termino, vista
 from tutela2.apoderados import es_particula, plegar, tokens_nombre
 from tutela2.config import Config
 from tutela2.cuentas import cuenta
@@ -1651,7 +1651,9 @@ def _anexo_prompts(d: "_Docx", c: Any, cfg: Config) -> None:
             d.parrafo(linea, alinear="i", tam=8)
 
 
-def _mapa_secciones(gen: str, hay_compulsa: bool, editadas: set[str] | frozenset[str] = frozenset()) -> list[list[str]]:
+def _mapa_secciones(
+    gen: str, hay_compulsa: bool, editadas: set[str] | frozenset[str] = frozenset(), con_agencia: bool = False
+) -> list[list[str]]:
     t = GEN[gen]
 
     def ia(clave: str, seccion: str, observacion: str) -> list[str]:
@@ -1666,6 +1668,18 @@ def _mapa_secciones(gen: str, hay_compulsa: bool, editadas: set[str] | frozenset
             "Datos extraídos de los documentos por código; vinculadas, derechos y género de las etiquetas, "
             "cuando la ingesta no los extrae, los redacta la IA",
         ],
+        *(
+            [
+                [
+                    "Agencia oficiosa (agente y titular)",
+                    "humano",
+                    "Confirmada por el servidor judicial en Documentos: quién actúa como agente oficioso y quién es la titular de los derechos. "
+                    "La IA no la dedujo ni la aplicó; el encabezado, el auto, el oficio y el correo de notificación la reflejan",
+                ]
+            ]
+            if con_agencia
+            else []
+        ),
         [
             "ASUNTO",
             "plantilla + IA",
@@ -1695,8 +1709,8 @@ def _mapa_secciones(gen: str, hay_compulsa: bool, editadas: set[str] | frozenset
             "RESUELVE",
             "humano + plantilla + IA",
             "Sentido, órdenes y numerales decididos por el humano; redacción de plantilla con datos redactados por la "
-            "IA (identificación y tratamiento del accionante, resultado del fallo de primera instancia y, si el "
-            "humano no los fija, derechos invocados)",
+            f"IA (identificación y tratamiento {'de la titular de los derechos' if con_agencia else 'del accionante'}, "
+            "resultado del fallo de primera instancia y, si el humano no los fija, derechos invocados)",
         ]
     )
     return filas
@@ -1767,6 +1781,7 @@ def render_declaracion_ia(estado: dict, cfg: Config | dict, ruta: Path, hoy: dat
             cfg.plantilla_gen,
             bool(c.decision and c.decision.compulsa),
             set(estado.get("ediciones_humanas") or []),
+            agencia.confirmada(c.md),
         ),
         [5.6, 2.0, 8.5],
         cabecera=["Sección", "Origen", "Observación"],
@@ -1783,6 +1798,11 @@ def render_declaracion_ia(estado: dict, cfg: Config | dict, ruta: Path, hoy: dat
                 ["Fecha", _momento_largo(c.decision_raw.get("fecha")) if c.decision_raw.get("fecha") else "no consta"],
                 ["Sentido", decision_encabezado(c.decision)],
                 ["Eje de la decisión", c.decision.eje.strip() or "no consta"],
+                *(
+                    [["Agencia oficiosa", f"{c.md.agente_oficioso} como {agencia.calidad(c.md.agente_oficioso_genero)} de {c.md.accionante}"]]
+                    if agencia.confirmada(c.md)
+                    else []
+                ),
                 [
                     "Borrador previo (sha256)",
                     (c.decision.previo_sha256 or "no consta")

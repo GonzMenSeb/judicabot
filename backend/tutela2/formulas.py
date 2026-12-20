@@ -5,7 +5,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from typing import Literal
 
-from tutela2 import radicado
+from tutela2 import agencia, radicado
 from tutela2.letras import fecha_corta, fecha_larga, numero_a_letras, numero_de_juzgado
 from tutela2.models import Compulsa, Decision, Metadatos, Orden, Plazo, con_texto
 
@@ -161,7 +161,7 @@ def filas_encabezado(md: Metadatos, decision: Decision | None) -> list[tuple[str
     cui = md.cui_2a or md.cui_1a
     filas = [
         ("radicado", "Radicado", radicado.espaciado(cui) if cui else _falta("radicado")),
-        ("accionante", "Accionante", _o(md.accionante, "accionante").upper()),
+        ("accionante", "Accionante", _o(agencia.parte_actora(md), "accionante").upper()),
         (
             "accionada",
             etiqueta_parte("Accionad", md.genero_accionadas, len(md.accionadas)),

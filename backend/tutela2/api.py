@@ -19,6 +19,7 @@ from pydantic import ValidationError
 from tutela2 import config as cfgmod
 from tutela2 import ediciones as ed
 from tutela2 import (
+    agencia,
     agregar,
     almacenamiento,
     citas,
@@ -42,7 +43,7 @@ from tutela2 import (
     vigencia,
 )
 from tutela2.config import Config
-from tutela2.models import DatosAuto, Decision, Ingesta, Rol, normalizar_decision
+from tutela2.models import DatosAuto, Decision, Ingesta, Metadatos, Rol, normalizar_decision
 
 log = logging.getLogger("tutela2")
 
@@ -105,7 +106,8 @@ def _resumen_ingesta(caso_dir: Path, ing: Ingesta) -> dict:
         guardado = e.recuperado
         auto_ilegible = True
     md = expediente.metadatos_con_partes(ing.metadatos, guardado)
-    auto = expediente.auto_efectivo(caso_dir, md, guardado or DatosAuto()).model_dump(mode="json", exclude={"accionada_revisada"})
+    efectivo = expediente.auto_efectivo(caso_dir, md, guardado or DatosAuto())
+    auto = efectivo.model_dump(mode="json", exclude={"accionada_revisada", *expediente.campos_de_agencia_vacios(efectivo)})
     auto["accionada"] = "; ".join(md.accionadas) or None
     return {
         "n_documentos": len(ing.documentos),
@@ -127,13 +129,16 @@ def _resumen_ingesta(caso_dir: Path, ing: Ingesta) -> dict:
 
 def _alertas_de_partes(ing: Ingesta, guardado: DatosAuto | None, md: Metadatos) -> list[str]:
     anterior = expediente.accionada_anterior(guardado)
+    alertas = ing.alertas
+    if agencia.confirmada(md):
+        alertas = [*(a for a in alertas if not agencia.es_alerta_de_deteccion(a)), agencia.alerta_confirmada(md)]
     if not anterior or anterior == ", ".join(md.accionadas):
-        return ing.alertas
+        return alertas
     aviso = (
         f"El auto anterior guardó «{anterior}» separado por comas; no se puede distinguir qué comas son parte de un nombre. "
         "Se conservan los datos de la lectura. Revise el campo Accionada en Documentos y guarde las correcciones; separe varias partes con punto y coma."
     )
-    return [*ing.alertas, aviso]
+    return [*alertas, aviso]
 
 
 def _resumen(valores: dict) -> dict:

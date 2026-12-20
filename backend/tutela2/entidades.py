@@ -112,7 +112,7 @@ def cotejar_accionadas(ing: Ingesta, modelo: MetadatosLLM) -> Cotejo:
         else:
             emparejadas.append(j)
 
-    otras = [n for n in (md.accionante, modelo.accionante, *md.vinculadas, *modelo.vinculadas) if n]
+    otras = [n for n in (md.accionante, md.agente_oficioso, modelo.accionante, *md.vinculadas, *modelo.vinculadas) if n]
     escrito = texto_del_escrito(ing)
     vistas = [leidas[j] for j in emparejadas]
     de_mas: list[tuple[str, str | None]] = []

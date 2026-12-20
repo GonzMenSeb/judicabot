@@ -53,9 +53,15 @@ export interface DatosAuto {
   accionada: string | null;
   firmante: string | null;
   cargo_firmante: string | null;
+  /** Quien actúa como agente oficioso de la titular (que va en `accionante`); null mientras el despacho no lo confirme. */
+  agente_oficioso?: string | null;
+  /** «f» agente oficiosa, «m» agente oficioso. */
+  agente_oficioso_genero?: string | null;
 }
 
 export type ClaveAuto = keyof DatosAuto;
+export const CLAVES_DE_AGENCIA = ["agente_oficioso", "agente_oficioso_genero"] as const;
+export type ClaveDeAgencia = (typeof CLAVES_DE_AGENCIA)[number];
 
 export interface ResumenIngesta {
   n_documentos: number;
@@ -75,6 +81,8 @@ export interface ResumenIngesta {
   sin_leer?: string[];
   auto: DatosAuto;
   auto_ilegible?: boolean;
+  /** Los accionantes que nombra el acta cuando son varios: de ahí se elige a la titular y a quien actúa por ella. */
+  metadatos?: { accionantes?: string[] | null };
 }
 
 export type EstadoApi = "sin_iniciar" | "revision" | "incompleto" | "esperando_decision" | "corriendo" | "terminado" | "error";
@@ -117,7 +125,7 @@ export interface SalidaPrevia {
   archivo: string;
 }
 
-export const CLAVES_AUTO: readonly ClaveAuto[] = ["fecha_reparto", "fecha", "accionante", "accionada", "firmante", "cargo_firmante"];
+export const CLAVES_AUTO: readonly ClaveAuto[] = ["fecha_reparto", "fecha", "accionante", "accionada", "firmante", "cargo_firmante", ...CLAVES_DE_AGENCIA];
 
 export function ingestaDe(estado: EstadoCaso): ResumenIngesta | null {
   const fuente = estado.ingesta ?? estado.resumen;

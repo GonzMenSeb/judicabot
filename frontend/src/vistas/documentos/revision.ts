@@ -1,19 +1,72 @@
 import { avisoAutoLejosDelReparto, avisoPosteriorAHoy, errorAutoAnteriorAlReparto, errorDeFecha, ETIQUETA } from "../../estado/fechas";
-import { CLAVES_AUTO, OBLIGATORIOS } from "./tipos";
-import type { ClaveAuto, DatosAuto, DocResumen, ResumenIngesta, RevisionCuerpo, RolDoc } from "./tipos";
+import { CLAVES_AUTO, CLAVES_DE_AGENCIA, OBLIGATORIOS } from "./tipos";
+import type { ClaveAuto, ClaveDeAgencia, DatosAuto, DocResumen, ResumenIngesta, RevisionCuerpo, RolDoc } from "./tipos";
 
 export type CambiosRoles = Record<string, RolDoc>;
-export type EdicionAuto = Partial<Record<ClaveAuto, string>>;
+/** Lo editado en el formulario; `agencia` (la casilla) y `titular` no son campos del auto: con agencia oficiosa la titular es el `accionante` que se guarda. */
+export type EdicionAuto = Partial<Record<ClaveAuto, string>> & { agencia?: boolean; titular?: string };
+
+export interface VistaAgencia {
+  activa: boolean;
+  agente: string;
+  genero: string;
+  titular: string;
+}
+
+/** La agencia oficiosa tal como la ve el formulario: lo guardado y, encima, lo editado. La titular no se propone: la elige el despacho. */
+export function vistaAgencia(base: DatosAuto, edicion: EdicionAuto): VistaAgencia {
+  const guardada = Boolean(base.agente_oficioso);
+  return {
+    activa: edicion.agencia ?? guardada,
+    agente: edicion.agente_oficioso ?? base.agente_oficioso ?? "",
+    genero: edicion.agente_oficioso_genero ?? base.agente_oficioso_genero ?? "",
+    titular: edicion.titular ?? (guardada ? (base.accionante ?? "") : ""),
+  };
+}
+
+const esDeAgencia = (clave: ClaveAuto): clave is ClaveDeAgencia => (CLAVES_DE_AGENCIA as readonly string[]).includes(clave);
+
+const normal = (texto: string): string =>
+  texto
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+
+const calidad = (genero: string): string => (genero === "f" ? "agente oficiosa" : "agente oficioso");
+
+/** «AGENTE, COMO AGENTE OFICIOSA DE TITULAR» como saldrá en el encabezado del fallo; null mientras falte algo. */
+export function encabezadoDeAgencia(v: VistaAgencia): string | null {
+  const [agente, titular] = [v.agente.trim(), v.titular.trim()];
+  return agente && titular && v.genero ? `${agente}, como ${calidad(v.genero)} de ${titular}`.toUpperCase() : null;
+}
+
+function cambiosDeAgencia(base: DatosAuto, edicion: EdicionAuto): Partial<DatosAuto> {
+  const v = vistaAgencia(base, edicion);
+  const guardada = Boolean(base.agente_oficioso);
+  if (!v.activa) return guardada ? { agente_oficioso: null, agente_oficioso_genero: null } : {};
+  const [agente, titular] = [v.agente.trim(), v.titular.trim()];
+  if (!agente && !guardada) return {};
+  const cambios: Partial<DatosAuto> = {};
+  if (agente !== (base.agente_oficioso ?? "")) cambios.agente_oficioso = agente || null;
+  if (v.genero !== (base.agente_oficioso_genero ?? "")) cambios.agente_oficioso_genero = v.genero || null;
+  // El servidor exige la titular explícita al guardar la agencia: se envía aunque sea el nombre que ya se leyó.
+  if (titular !== (base.accionante ?? "") || Object.keys(cambios).length > 0) cambios.accionante = titular || null;
+  return cambios;
+}
 
 export function cambiosAuto(base: DatosAuto, edicion: EdicionAuto): Partial<DatosAuto> {
   const cambios: Partial<DatosAuto> = {};
+  const enAgencia = vistaAgencia(base, edicion).activa;
   for (const clave of CLAVES_AUTO) {
+    if (esDeAgencia(clave) || (clave === "accionante" && enAgencia)) continue;
     const valor = edicion[clave];
     if (valor === undefined) continue;
     const limpio = valor.trim();
     if (limpio !== (base[clave] ?? "")) cambios[clave] = limpio || null;
   }
-  return cambios;
+  return { ...cambios, ...cambiosDeAgencia(base, edicion) };
 }
 
 export type TextosAuto = Partial<Record<ClaveAuto, string>>;
@@ -39,7 +92,17 @@ export function erroresAuto(base: DatosAuto, edicion: EdicionAuto): TextosAuto {
     const orden = errorAutoAnteriorAlReparto(valorAuto(base, edicion, "fecha"), valorAuto(base, edicion, "fecha_reparto"));
     if (orden) errores.fecha = orden;
   }
-  return errores;
+  return { ...errores, ...erroresDeAgencia(base, edicion) };
+}
+
+/** Con la casilla marcada hacen falta el agente, su calidad y la titular, y no pueden ser la misma persona; el servidor aplica lo mismo. */
+function erroresDeAgencia(base: DatosAuto, edicion: EdicionAuto): TextosAuto {
+  const v = vistaAgencia(base, edicion);
+  if (!v.activa) return {};
+  if (!v.agente.trim()) return { agente_oficioso: "Elija quién actúa como agente oficioso, o desmarque «Agencia oficiosa»." };
+  if (!v.titular.trim()) return { accionante: "Elija la titular de los derechos: es a quien se ampara." };
+  if (normal(v.agente) === normal(v.titular)) return { agente_oficioso: "El agente oficioso y la titular de los derechos deben ser personas distintas." };
+  return v.genero ? {} : { agente_oficioso_genero: "Indique si es agente oficiosa o agente oficioso." };
 }
 
 /** Lo que vale pero conviene revisar: un reparto posterior a hoy, un auto muy posterior al reparto, o un accionante o accionada vaciados (se repone el nombre leído). No impide guardar. */

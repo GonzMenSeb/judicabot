@@ -300,7 +300,7 @@ def guardia_p3(consideraciones: ConsideracionesLLM, metadatos: Metadatos) -> lis
     campos = [consideraciones.procedibilidad, *(b.titulo for b in bloques), *(b.texto for b in bloques)]
     texto = "\n".join(campos)
     norm = f" {normalizar_texto(texto, False)} "
-    partes = [("al accionante", metadatos.accionante)]
+    partes = [("al accionante", metadatos.accionante), ("al agente oficioso", metadatos.agente_oficioso)]
     partes += [("a una accionada", n) for n in metadatos.accionadas]
     partes += [("a una vinculada", n) for n in metadatos.vinculadas]
     msgs: list[str] = []

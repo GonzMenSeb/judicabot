@@ -1,14 +1,16 @@
-import { CLAVES_AUTO } from "./tipos";
+import { CLAVES_AUTO, CLAVES_DE_AGENCIA } from "./tipos";
 import { Aviso } from "../../ui";
-import type { ClaveAuto, DatosAuto } from "./tipos";
+import type { ClaveAuto, ClaveDeAgencia, DatosAuto } from "./tipos";
 import type { TerminoRespuesta } from "../../api/contrato";
 import { FECHA_MAX, FECHA_MIN } from "../../estado/fechas";
+import { FormAgencia } from "./FormAgencia";
 import { FormTermino } from "./FormTermino";
 import type { CampoTermino } from "./FormTermino";
+import { vistaAgencia } from "./revision";
 import type { EdicionAuto, TextosAuto } from "./revision";
 import type { EdicionTermino } from "./termino";
 
-const CAMPOS: Record<ClaveAuto, { etiqueta: string; tipo: "date" | "text" }> = {
+const CAMPOS: Record<Exclude<ClaveAuto, ClaveDeAgencia>, { etiqueta: string; tipo: "date" | "text" }> = {
   fecha: { etiqueta: "Fecha del auto", tipo: "date" },
   fecha_reparto: { etiqueta: "Fecha de reparto", tipo: "date" },
   accionante: { etiqueta: "Accionante", tipo: "text" },
@@ -17,7 +19,7 @@ const CAMPOS: Record<ClaveAuto, { etiqueta: string; tipo: "date" | "text" }> = {
   cargo_firmante: { etiqueta: "Cargo del firmante", tipo: "text" },
 };
 
-const ORDEN: readonly ClaveAuto[] = ["fecha", ...CLAVES_AUTO.filter((c) => c !== "fecha")];
+const ORDEN = ["fecha", ...CLAVES_AUTO.filter((c) => c !== "fecha" && !(CLAVES_DE_AGENCIA as readonly string[]).includes(c))] as readonly Exclude<ClaveAuto, ClaveDeAgencia>[];
 
 export interface PropsFormAuto {
   base: DatosAuto;
@@ -25,6 +27,10 @@ export interface PropsFormAuto {
   editable: boolean;
   autoIlegible: boolean;
   onCambio: (clave: ClaveAuto, valor: string) => void;
+  /** Los accionantes que nombra el acta cuando son varios: las opciones de la agencia oficiosa. */
+  accionantes?: readonly string[];
+  onAgencia?: (activa: boolean) => void;
+  onTitular?: (valor: string) => void;
   /** Lo que impide guardar cada campo (el texto del servidor para las fechas). */
   errores?: TextosAuto;
   /** Lo que conviene revisar de un campo sin impedir guardar. */
@@ -50,6 +56,9 @@ export function FormAuto({
   editable,
   autoIlegible,
   onCambio,
+  accionantes = [],
+  onAgencia = () => {},
+  onTitular = () => {},
   errores = {},
   avisos = {},
   termino = null,
@@ -76,7 +85,7 @@ export function FormAuto({
         <p class="sub">Se leyeron del expediente. Los nombres de las partes se usan en todos los documentos.</p>
       )}
       <div class="docs-rejilla">
-        {ORDEN.map((clave) => {
+        {ORDEN.filter((clave) => !(clave === "accionante" && vistaAgencia(base, edicion).activa)).map((clave) => {
           const { etiqueta, tipo } = CAMPOS[clave];
           const error = errores[clave];
           const aviso = error ? undefined : avisos[clave];
@@ -104,6 +113,16 @@ export function FormAuto({
           );
         })}
       </div>
+      <FormAgencia
+        base={base}
+        edicion={edicion}
+        editable={editable}
+        accionantes={accionantes}
+        errores={errores}
+        onAgencia={onAgencia}
+        onCambio={onCambio}
+        onTitular={onTitular}
+      />
       {termino && (
         <FormTermino
           respuesta={termino}

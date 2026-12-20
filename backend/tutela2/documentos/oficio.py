@@ -6,7 +6,7 @@ from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.shared import Pt
 
-from tutela2 import formato_b
+from tutela2 import agencia, formato_b
 from tutela2.config import Config
 from tutela2.documentos.auto import _o, corridas
 from tutela2.letras import fecha_larga
@@ -66,7 +66,7 @@ def render_oficio(md: Metadatos, fecha: str | None, cfg: Config, ruta: Path) -> 
     formato_b.espaciado(logo, antes=38)
     formato_b.logo(logo)
 
-    accionante = _o(md.accionante, "accionante")
+    accionante = _o(agencia.parte_actora(md), "accionante")
     accionadas = _o(", ".join(md.accionadas), "accionado")
     _par(doc, [(d.nombre_corto, True, True)], alin=C, antes=0,
          izq=SANGRIA_TITULO, der=SANGRIA_TITULO)
