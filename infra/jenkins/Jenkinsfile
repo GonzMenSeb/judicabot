@@ -17,6 +17,7 @@ pipeline {
     environment {
         IMAGE       = "${env.REGISTRY}/judicabot/judicabot"
         VPS_APP_DIR = '/opt/judicabot'
+        PUBLIC_URL  = "${env.PUBLIC_URL ?: 'https://judicabot.web.vespiridion.org'}"
     }
 
     options {
@@ -179,7 +180,10 @@ pipeline {
 
                         sh '''
                             ssh -o StrictHostKeyChecking=no $VPS_HOST \
-                              "cd $VPS_APP_DIR && docker compose pull && docker compose up -d"
+                              "cd $VPS_APP_DIR && docker compose pull"
+                            ssh -o StrictHostKeyChecking=no $VPS_HOST 'bash -s' < infra/jenkins/wait-for-idle.sh
+                            ssh -o StrictHostKeyChecking=no $VPS_HOST \
+                              "cd $VPS_APP_DIR && docker compose up -d"
                         '''
                     }
                 }
@@ -211,6 +215,32 @@ pipeline {
                     }
 
                     if (healthy) {
+                        def running
+                        sshagent(credentials: ['vps-ssh-key']) {
+                            running = sh(returnStdout: true, script: '''
+                                ssh -o StrictHostKeyChecking=no $VPS_HOST \
+                                  "docker inspect --format '{{index .Config.Labels \\"org.opencontainers.image.revision\\"}}' judicabot"
+                            ''').trim()
+                        }
+                        if (running != env.GIT_SHA) {
+                            error "judicabot is healthy but runs revision '${running}', not ${env.GIT_SHA}: the new image is not what is serving. No rollback: the running container is not the one just deployed."
+                        }
+                        if (env.PUBLIC_URL == 'off') {
+                            echo 'PUBLIC_URL is off: the public /healthz check was skipped.'
+                        } else {
+                            def reachable = sh(returnStatus: true, script: '''
+                                for i in $(seq 1 20); do
+                                    body=$(curl -fsS --max-time 5 "$PUBLIC_URL/healthz" 2>/dev/null || true)
+                                    echo "$body" | grep -Fq "$GIT_SHA" && exit 0
+                                    sleep 3
+                                done
+                                echo "$PUBLIC_URL/healthz never reported revision $GIT_SHA (last: $body)"
+                                exit 1
+                            ''') == 0
+                            if (!reachable) {
+                                error "judicabot is healthy on the host but ${env.PUBLIC_URL}/healthz does not report ${env.GIT_SHA}: check Traefik and the DNS. No rollback: the same image would sit behind the same route."
+                            }
+                        }
                         echo "Live: ${env.GIT_SHA}"
                         return
                     }
@@ -226,7 +256,21 @@ pipeline {
                                && cd $VPS_APP_DIR && docker compose up -d"
                         '''
                     }
-                    error "Health check failed after deploying ${env.GIT_SHA}. Rolled back to ${env.PREV_SHA}."
+                    def retagged = 1
+                    withCredentials([usernamePassword(
+                        credentialsId: 'zot-registry-creds',
+                        usernameVariable: 'REG_USER',
+                        passwordVariable: 'REG_PASS'
+                    )]) {
+                        retagged = sh(returnStatus: true, script: '''
+                            echo "$REG_PASS" | docker login $REGISTRY -u "$REG_USER" --password-stdin \
+                              && docker buildx imagetools create -t $IMAGE:latest $IMAGE:$PREV_SHA
+                        ''')
+                    }
+                    if (retagged != 0) {
+                        echo "WARNING: could not re-tag ${env.IMAGE}:latest to ${env.PREV_SHA} in the registry: the next 'docker compose pull' would bring back the broken image."
+                    }
+                    error "Health check failed after deploying ${env.GIT_SHA}. Rolled back to ${env.PREV_SHA}${retagged == 0 ? ' (registry latest restored too).' : ' on the host only: registry latest still points at the broken image.'}"
                 }
             }
         }
