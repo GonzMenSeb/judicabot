@@ -602,6 +602,7 @@ def estado_caso(caso_id: str) -> dict[str, Any]:
     # El job se consulta antes que el hilo: si termina entre las dos lecturas, lo peor es un «corriendo» de más
     # que el siguiente sondeo corrige; al revés se leería un checkpoint intermedio con el job ya terminado.
     job = _trabajo_activo(caso_id)
+    preferencias_efectivas()
     resultado = _estado_api(caso_dir)
     if (caso_dir / "hilo.sqlite").exists() and (caso_dir / "caso.json").exists():
         try:

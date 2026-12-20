@@ -169,6 +169,82 @@ describe("Documentos", () => {
     await waitFor(() => expect(cuerpoDe(llamadas)).toEqual([{ cmd: "iniciar" }]));
   });
 
+  describe("aviso anticipado del tope de salida", () => {
+    const riesgo = (extra: Partial<NonNullable<ResumenIngesta["riesgo_salida"]>> = {}): NonNullable<ResumenIngesta["riesgo_salida"]> => ({
+      nivel: "alto",
+      modelo: "claude-haiku-5-5",
+      esfuerzo: "xhigh",
+      alternativa: "high",
+      documentos: 25,
+      caracteres: 310000,
+      max_tokens: 64000,
+      ajustable: true,
+      mensaje: "Este expediente es grande (25 documentos). Con Haiku 5.5 y esfuerzo xhigh, la apertura puede agotar el tope de salida (64.000 tokens).",
+      ...extra,
+    });
+
+    it("lo muestra en la barra de Iniciar redacción sin impedir iniciar", async () => {
+      const llamadas = base(estadoRevision(ingesta(DOCS, { riesgo_salida: riesgo() })), { "POST /api/casos/c1/run": () => ok({ job_id: "j1" }) });
+      render(<Documentos caso="c1" />);
+      const barra = (await screen.findByRole("button", { name: "Iniciar redacción" })).closest(".docs-accion") as HTMLElement;
+      expect(within(barra).getByText(/Este expediente es grande \(25 documentos\)\. Con Haiku 5\.5 y esfuerzo xhigh/)).toBeTruthy();
+      expect(barra.querySelector(".docs-accion-riesgo")?.getAttribute("data-nivel")).toBe("alto");
+      expect(within(barra).getByRole("button", { name: "Usar esfuerzo high" })).toBeTruthy();
+      const iniciar = within(barra).getByRole<HTMLButtonElement>("button", { name: "Iniciar redacción" });
+      expect(iniciar.disabled).toBe(false);
+      fireEvent.click(iniciar);
+      await waitFor(() => expect(cuerpoDe(llamadas)).toEqual([{ cmd: "iniciar" }]));
+    });
+
+    it("con un clic guarda el esfuerzo más bajo, vuelve a leer el caso y deja de avisar de lo que ya no aplica", async () => {
+      let guardado: unknown = null;
+      const llamadas = base(estadoRevision(ingesta(DOCS, { riesgo_salida: riesgo() })), {
+        "GET /api/casos/c1/estado": () => ok(estadoRevision(ingesta(DOCS, { riesgo_salida: guardado ? null : riesgo() }))),
+        "PUT /api/ia": (cuerpo) => {
+          guardado = cuerpo;
+          return ok({});
+        },
+      });
+      render(<Documentos caso="c1" />);
+      fireEvent.click(await screen.findByRole("button", { name: "Usar esfuerzo high" }));
+      await waitFor(() => expect(screen.queryByText(/Este expediente es grande/)).toBeNull());
+      expect(guardado).toEqual({ effort: "high" });
+      expect(llamadas.filter((l) => l.metodo === "GET" && l.ruta === "/api/casos/c1/estado")).toHaveLength(2);
+      expect(llamadas.some((l) => l.ruta === "/api/estado-servidor" && l.metodo === "GET")).toBe(true);
+      expect(toasts.value.map((t) => t.texto)).toContain("Esfuerzo de razonamiento: high. Rige para todos los casos; puede cambiarlo en Inteligencia artificial.");
+    });
+
+    it("si no se pudo guardar el esfuerzo lo dice junto a los botones y no pierde el aviso", async () => {
+      base(estadoRevision(ingesta(DOCS, { riesgo_salida: riesgo({ nivel: "poco_margen", esfuerzo: "high", alternativa: "medium", mensaje: "Con Haiku 5.5 y esfuerzo high, la apertura deja poco margen." }) })), {
+        "PUT /api/ia": () => fallo(500, "No se pudo guardar."),
+      });
+      render(<Documentos caso="c1" />);
+      fireEvent.click(await screen.findByRole("button", { name: "Usar esfuerzo medium" }));
+      expect(await screen.findByText("No se pudo guardar.")).toBeTruthy();
+      expect(screen.getByText(/deja poco margen/)).toBeTruthy();
+      expect(document.querySelector(".docs-accion-riesgo")?.getAttribute("data-nivel")).toBe("poco_margen");
+    });
+
+    it("no ofrece el botón cuando el config.json del caso fija el esfuerzo, pero sí avisa", async () => {
+      base(estadoRevision(ingesta(DOCS, { riesgo_salida: riesgo({ ajustable: false, mensaje: "Este expediente es grande (25 documentos). Con Haiku 5.5 y esfuerzo xhigh. El esfuerzo de la apertura lo fija el config.json de este caso." }) })));
+      render(<Documentos caso="c1" />);
+      expect(await screen.findByText(/lo fija el config\.json de este caso/)).toBeTruthy();
+      expect(screen.queryByRole("button", { name: /Usar esfuerzo/ })).toBeNull();
+    });
+
+    it("no muestra nada sin aviso del servidor ni cuando faltan piezas y no se puede iniciar", async () => {
+      base(estadoRevision(ingesta(DOCS, { riesgo_salida: null })));
+      render(<Documentos caso="c1" />);
+      await screen.findByRole("button", { name: "Iniciar redacción" });
+      expect(document.querySelector(".docs-accion-riesgo")).toBeNull();
+      cleanup();
+      base(estadoRevision(ingesta(DOCS, { faltantes: ["fallo_a_quo"], riesgo_salida: riesgo() })));
+      render(<Documentos caso="c1" />);
+      await screen.findByRole("button", { name: "Iniciar redacción" });
+      expect(document.querySelector(".docs-accion-riesgo")).toBeNull();
+    });
+  });
+
   it("avisa que el auto está dañado, no permite iniciar y guarda todos los datos solo al confirmar la recuperación", async () => {
     const res = ingesta(DOCS, { auto_ilegible: true });
     const llamadas = base(estadoRevision(res), {

@@ -21,6 +21,30 @@ let preferencias: PreferenciasIa = {
   effort: "high",
   max_tokens: 64000,
   max_retries: 1,
+  guia_esfuerzo: {
+    "claude-haiku-5-5": {
+      recomendado: "high",
+      riesgos: {
+        xhigh: {
+          nivel: "alto",
+          alternativa: "high",
+          aviso:
+            "Con Haiku 5.5 y esfuerzo xhigh, la redacción de un expediente grande puede agotar el tope de salida: la respuesta se corta después de varios minutos y esa llamada se cobra completa. Para este modelo se recomienda high.",
+        },
+        max: {
+          nivel: "alto",
+          alternativa: "high",
+          aviso:
+            "Con Haiku 5.5 y esfuerzo max, la redacción de un expediente grande puede agotar el tope de salida: la respuesta se corta después de varios minutos y esa llamada se cobra completa. Para este modelo se recomienda high.",
+        },
+        high: {
+          nivel: "poco_margen",
+          alternativa: "medium",
+          aviso: "Con Haiku 5.5 y esfuerzo high, la redacción de un expediente grande deja poco margen bajo el tope de salida y puede cortarse. Con medium el modelo razona menos y deja más margen.",
+        },
+      },
+    },
+  },
   origen: {
     proveedor: { fuente: "defecto", variable: null },
     modelo: { fuente: "defecto", variable: null },

@@ -1732,6 +1732,13 @@ export interface components {
             gemini: components["schemas"]["IAGemini"];
             /** Gemini Key */
             gemini_key: boolean;
+            /**
+             * Guia Esfuerzo
+             * @description Por modelo, el esfuerzo recomendado y las combinaciones de esfuerzo que pueden agotar el tope de salida. Un modelo que no figura no tiene nada medido.
+             */
+            guia_esfuerzo: {
+                [key: string]: components["schemas"]["IAGuiaModelo"];
+            };
             jev: components["schemas"]["IAJev"];
             /** Jev Key */
             jev_key: boolean;
@@ -1777,6 +1784,21 @@ export interface components {
              */
             razonamiento: "low" | "medium" | "high" | "xhigh";
         };
+        /** IAGuiaModelo */
+        IAGuiaModelo: {
+            /**
+             * Recomendado
+             * @enum {string}
+             */
+            recomendado: "low" | "medium" | "high" | "xhigh" | "max";
+            /**
+             * Riesgos
+             * @description Solo los esfuerzos con riesgo conocido, por nombre del esfuerzo.
+             */
+            riesgos: {
+                [key: string]: components["schemas"]["IARiesgoEsfuerzo"];
+            };
+        };
         /** IAJev */
         IAJev: {
             /**
@@ -1796,6 +1818,23 @@ export interface components {
             fuente: "guardado" | "entorno" | "defecto";
             /** Variable */
             variable: string | null;
+        };
+        /** IARiesgoEsfuerzo */
+        IARiesgoEsfuerzo: {
+            /**
+             * Alternativa
+             * @description El esfuerzo que se ofrece en su lugar.
+             * @enum {string}
+             */
+            alternativa: "low" | "medium" | "high" | "xhigh" | "max";
+            /** Aviso */
+            aviso: string;
+            /**
+             * Nivel
+             * @description `alto`: con este esfuerzo la redacción de un expediente grande agotó el tope de salida; `poco_margen`: terminó, cerca del tope.
+             * @enum {string}
+             */
+            nivel: "alto" | "poco_margen";
         };
         /**
          * InsumosAgregados
