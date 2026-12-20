@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Callable
 
+from .menciones_radicado import menciones
 from .models import Doc, Rol
 
 
@@ -91,6 +92,14 @@ class _Vista:
     @cached_property
     def autoria(self) -> str | None:
         return _autoria(self)
+
+    @cached_property
+    def tutela_ya_radicada(self) -> str | None:
+        return _tutela_ya_radicada(self)
+
+    @cached_property
+    def respuesta(self) -> _Respuesta | None:
+        return _respuesta_a_tutela_radicada(self)
 
 
 def _vista(doc: Doc) -> _Vista:
@@ -273,6 +282,8 @@ def _clasificar_correo(v: _Vista, c: _Correo) -> tuple[Rol, str]:
         return "correo", c.cita
     if evidencia := _interpone(v, asunto, c.asunto_ini, cuerpo_ini, cuerpo_ini + 900):
         return "impugnacion", evidencia
+    if evidencia := _subsana(v, asunto, c.asunto_ini, cuerpo_ini, cuerpo_ini + 900):
+        return "subsanacion", evidencia
     if re.search(r"contest|respuesta|descargos|informe", asunto):
         return "contestacion", c.cita
     return "correo", c.cita
@@ -432,6 +443,15 @@ def _concede(v: _Vista) -> re.Match | None:
     )
 
 
+_INADMITE = r"\bse\s+inadmite\b|\binadmitase\b|\binadmite\b|\binadmitir\b"
+
+
+def inadmite(doc: Doc) -> bool:
+    """El texto es de un juzgado (no de una parte) y inadmite la tutela, sea cual sea su extensión: no puede ser el auto admisorio."""
+    v = _vista(doc)
+    return v.autoria != "parte" and v.buscar(_INADMITE) is not None
+
+
 def _auto_inicial(v: _Vista) -> tuple[Rol, str] | None:
     if (
         _paginas_auto(v) > MAX_PAGINAS_AUTO
@@ -439,9 +459,9 @@ def _auto_inicial(v: _Vista) -> tuple[Rol, str] | None:
         or not v.buscar(r"juzgado|despacho")
     ):
         return None
-    if m := v.buscar(
-        r"\bse\s+inadmite\b|\binadmitase\b|\binadmite\b|\binadmitir\b|\brechaza\b"
-    ):
+    if m := v.buscar(_INADMITE):
+        return "auto_inadmisorio", v.cita(m)
+    if m := v.buscar(r"\brechaza\b"):
         return "otro", v.cita(m)
     if m := v.buscar(
         r"\bse\s+admite\b|\badmitase\b|\badmite\b|\badmitir\b|\bavocase\b|\bse\s+avoca\b|\bavoca\b|\bavocar\b|\bse\s+asume\b|\basume\s+(?:el\s+)?conocimiento|\basumir\s+el\s+conocimiento|dispone\s+(?:la\s+)?tramitaci"
@@ -517,15 +537,157 @@ def _titulo_de_otra_pieza(v: _Vista) -> re.Match | None:
     return None
 
 
+# «REFERENCIA: ACCIÓN DE TUTELA (RAD. No 2026-00495) ACCIONANTE: …» es el renglón con que una entidad identifica la tutela que
+# contesta: el radicado lo asigna el juzgado al recibirla, de modo que el escrito que la presenta todavía no lo tiene. Un radicado
+# corto junto al título de la tutela descarta el escrito salvo que el documento diga presentar la tutela él mismo («presento acción
+# de tutela», «(REPARTO)», el juramento de no haber presentado otra): una tutela real puede nombrar el radicado de otro trámite
+# («Radicado 2027-00001» de la petición, de un proceso) en su referencia. Es contestación si además se pronuncia como parte
+# accionada o vinculada.
+_TITULO_DE_TUTELA = r"accion\s+de\s+tutela|accion\s+constitucional\s+de\s+tutela|amparo\s+constitucional"
+_ANTES_DEL_TITULO, _DESPUES_DEL_TITULO = 200, 400
+# Los verbos en primera persona («presento», «solicito», «subsano») solo se distinguen de la tercera («presentó», «solicitó», «subsanó»)
+# por la tilde: estos patrones se buscan en el texto original, con tildes.
+_LA_TUTELA = r"(?:(?:la|una|esta)\s+)?(?:presente\s+)?(?:acci[oó]n\s+(?:constitucional\s+)?de\s+)?tutela\b"
+_PRESENTA_LA_TUTELA = re.compile(
+    r"\b(?:presento|presentamos|interpongo|interponemos|instauro|instauramos|promuevo|promovemos|formulo|incoo|impetro|ejerzo)"
+    rf"\s+{_LA_TUTELA}"
+    r"|\b(?:me\s+permito|nos\s+permitimos|vengo\s+a|acudo\s+a|procedo\s+a)\s+(?:\w+\s+){0,2}?"
+    rf"(?:presentar|interponer|instaurar|promover|formular|incoar|impetrar|ejercer)\s+{_LA_TUTELA}",
+    re.I,
+)
+_JURA_SU_TUTELA = re.compile(
+    r"\b(?:manifiesto|declaro|juro|afirmo)\s+(?:\w+\s+){0,2}?bajo\s+(?:la\s+gravedad\s+de(?:l)?\s+)?juramento"
+    r"|\bbajo\s+(?:la\s+gravedad\s+de(?:l)?\s+)?juramento\s+(?:\w+\s+){0,3}?(?:manifiesto|declaro|afirmo|juro)\b"
+    r"|\bno\s+he\s+(?:presentado|interpuesto|instaurado|promovido)\s+(?:otra|ninguna)\b",
+    re.I,
+)
+_AL_JUEZ_DE_REPARTO = re.compile(r"(?:juez|jueza|juzgado|magistrad\w+)[^\n]{0,80}?\breparto\b")
+_EN_NOMBRE_PROPIO = re.compile(r"\ben\s+nombre\s+propio\b")
+_FRENTE_A_LOS_HECHOS = re.compile(
+    r"(?:frente|respecto|referente|en\s+cuanto|con\s+relacion)\s+a\s+(?:los|cada\s+uno\s+de\s+los)\s+hechos"
+    r"|respuesta\s+a\s+los\s+hechos|pronunciamiento\s+(?:frente|respecto|sobre)\s+(?:a\s+)?(?:los\s+)?hechos"
+)
+_PARTE_ACCIONADA = re.compile(
+    r"\b(?:en\s+(?:mi\s+|su\s+|nuestra\s+)?(?:calidad|condicion)\s+de|obrando\s+como|actuando\s+como|como)\s+"
+    r"(?:la\s+|el\s+)?(?:entidad\s+|ente\s+|parte\s+)?(?:accionad[oa]s?|vinculad[oa]s?)\b"
+    r"|\b(?:en\s+(?:mi\s+|su\s+|nuestra\s+)?(?:calidad|condicion)\s+de|obrando\s+como|actuando\s+como)\s+"
+    r"(?:(?!accionante)[^.]){0,200}?\b(?:accionad[oa]s?|vinculad[oa]s?)\b"
+)
+_PIDE_NEGAR = re.compile(
+    r"\b(?:solicito|solicitamos|pido|pedimos|ruego)\b[^.]{0,240}?"
+    r"(?:improcedenc\w+|improcedent\w+|desvincul\w+|desestim\w+"
+    r"|\bnieg\w+\s+(?:el\s+)?(?:amparo|tutela|acci[oó]n|pretensi[oó]n\w*)|\bnegar\s+(?:el\s+)?(?:amparo|tutela|acci[oó]n|pretensi[oó]n\w*)"
+    r"|abstenga\s+de\s+(?:tutelar|ampar\w+))",
+    re.I,
+)
+_RESPUESTAS_EN_EL_TEXTO: tuple[tuple[str, Callable[[_Vista], re.Match | None]], ...] = (
+    ("se pronuncia frente a los hechos de la tutela", lambda v: _FRENTE_A_LOS_HECHOS.search(v.f, 0, 12000)),
+    ("se presenta como parte accionada o vinculada", lambda v: _PARTE_ACCIONADA.search(v.f, 0, 3000)),
+    ("pide negar el amparo, declararlo improcedente o desvincularse", lambda v: _PIDE_NEGAR.search(v.original)),
+)
+_NO_ES_RESPUESTA_EL_NOMBRE = re.compile(r"inadmi|subsan")
+
+
+@dataclass(frozen=True)
+class _Respuesta:
+    referencia: str
+    rasgo: str
+    detalle: str
+
+    @property
+    def evidencia(self) -> str:
+        return f"Responde a una tutela ya radicada: la referencia dice «{self.referencia}» y el documento {self.rasgo} ({self.detalle})."
+
+
+def _radicado_de_la_tutela(v: _Vista) -> tuple[int, int] | None:
+    """El lugar (inicio, fin) de la referencia que une el título «Acción de tutela» con un radicado corto, en el encabezado."""
+    cortos = [m for m in menciones(v.original[:ENCABEZADO]) if m.forma == "corto"]
+    for titulo in re.compile(_TITULO_DE_TUTELA).finditer(v.f, 0, ENCABEZADO):
+        for m in cortos:
+            if titulo.start() - _ANTES_DEL_TITULO <= m.inicio and m.fin <= titulo.end() + _DESPUES_DEL_TITULO:
+                fin = max(titulo.end(), m.fin)
+                return v.g.rfind("\n", 0, min(titulo.start(), m.inicio)) + 1, fin + (v.original[fin : fin + 1] in (")", "]"))
+    return None
+
+
+def _presenta_su_tutela(v: _Vista) -> bool:
+    return bool(
+        _PRESENTA_LA_TUTELA.search(v.original, 0, 3 * ENCABEZADO)
+        or _AL_JUEZ_DE_REPARTO.search(v.g, 0, ENCABEZADO)
+        or _JURA_SU_TUTELA.search(v.original, 0, 12000)
+        or _EN_NOMBRE_PROPIO.search(v.f, 0, 3 * ENCABEZADO)
+    )
+
+
+def _tutela_ya_radicada(v: _Vista) -> str | None:
+    """La referencia que el documento cita («REFERENCIA: ACCIÓN DE TUTELA (RAD. No 2026-00495)») si trata de una tutela que ya
+    tiene radicado, no es una pieza del juzgado y no dice presentar la tutela él mismo."""
+    if v.autoria == "juzgado" or (lugar := _radicado_de_la_tutela(v)) is None or _presenta_su_tutela(v):
+        return None
+    return v.cita_rango(*lugar)
+
+
+def _respuesta_a_tutela_radicada(v: _Vista) -> _Respuesta | None:
+    if (referencia := v.tutela_ya_radicada) is None:
+        return None
+    if pista := _oficio_de_contestacion(v):
+        rasgo, pagina, m = pista
+        return _Respuesta(referencia, f"trae un rasgo de contestación: {rasgo[:1].lower() + rasgo[1:]}", f"p. {pagina}: «{v.cita_rango(m.start(), m.end() + 40)[:100]}»")
+    for rasgo, buscar in _RESPUESTAS_EN_EL_TEXTO:
+        if m := buscar(v):
+            return _Respuesta(referencia, rasgo, f"p. {_pagina_de(v, m.start())}: «{v.cita_rango(m.start(), m.end() + 40)[:100]}»")
+    if _nombre_dice_contestacion(v.nombre) and not _NO_ES_RESPUESTA_EL_NOMBRE.search(plano(v.nombre)):
+        return _Respuesta(referencia, "se llama como una respuesta o una contestación", f"archivo {v.nombre}")
+    return None
+
+
+# El accionante que responde a un auto inadmisorio lo dice en su título («Subsanación», «Asunto: Subsanación de la tutela») o
+# con un verbo en primera persona que nombra la inadmisión; quien contesta la tutela no subsana el escrito de otro.
+_INADMISION = re.compile(r"inadmit\w*|inadmisori\w+|inadmision")
+_TITULOS_DE_SUBSANACION = (
+    _REFERENCIA + _PALABRAS_DE_TITULO + r"subsanaci",
+    r"(?m)^[ \t]*(?:(?:escrito|memorial)\s+(?:de\s+)?)?(?:subsanaci|correccion\s+de\s+la\s+(?:accion|tutela))",
+)
+_SUBSANA = re.compile(
+    r"\b(?:subsano|subsanamos|(?:me\s+permito|nos\s+permitimos|vengo\s+a|procedo\s+a|procedemos\s+a)\s+(?:\w+\s+){0,2}?subsanar)\b"
+    r"|\b(?:cumplimiento|atenci[oó]n|respuesta)\s+(?:al|del|a\s+lo\s+(?:ordenado|dispuesto)\s+en\s+el)\s+auto\b[^.]{0,200}?\binadmit\w+",
+    re.I,
+)
+_ADJUNTA_SUBSANACION = re.compile(r"\b(?:adjunto|anexo|allego|allegamos|remito)\s+(?:\w+\s+){0,3}?subsanaci\w+", re.I)
+
+
+def _subsana(v: _Vista, asunto: str, asunto_ini: int, ini: int, fin: int) -> str | None:
+    """Evidencia de que un correo de quien no es el juzgado subsana la tutela tras un auto inadmisorio; None si no."""
+    if re.search(r"contest|descargos|informe", asunto):
+        return None
+    if m := re.search(r"subsan|inadmi", asunto):
+        return v.cita_rango(max(0, asunto_ini + m.start() - 20), asunto_ini + m.end() + 60)
+    if (m := _ADJUNTA_SUBSANACION.search(v.original, ini, fin)) or (
+        (m := _SUBSANA.search(v.original, ini, fin)) and _INADMISION.search(v.f, ini, ini + 3000)
+    ):
+        return v.cita_rango(m.start(), m.end() + 40)
+    return None
+
+
+def _subsanacion(v: _Vista) -> re.Match | None:
+    if v.autoria == "juzgado" or _titulo_de_otra_pieza(v):
+        return None
+    for patron in _TITULOS_DE_SUBSANACION:
+        if m := re.compile(patron).search(v.g, 0, 700):
+            return m
+    if m := _ADJUNTA_SUBSANACION.search(v.original, 0, ENCABEZADO):
+        return m
+    if (m := _SUBSANA.search(v.original, 0, ENCABEZADO)) and _INADMISION.search(v.f, 0, 3 * ENCABEZADO):
+        return m
+    return None
+
+
 def _escrito_tutela(v: _Vista) -> re.Match | None:
     return _escrito(v)[0]
 
 
 def _escrito(v: _Vista) -> tuple[re.Match | None, str | None]:
-    titulo = v.buscar(
-        r"accion\s+de\s+tutela|accion\s+constitucional\s+de\s+tutela|amparo\s+constitucional",
-        ENCABEZADO,
-    )
+    titulo = v.buscar(_TITULO_DE_TUTELA, ENCABEZADO)
     if not titulo:
         return None, None
     if not (
@@ -540,6 +702,9 @@ def _escrito(v: _Vista) -> tuple[re.Match | None, str | None]:
         return None, f"su encabezado es el de otra pieza («{v.cita_rango(otra.start(), otra.end() + 20)}»)"
     if radicado := _RADICADO.search(v.original[:ENCABEZADO]):
         return None, f"ya trae un radicado ({' '.join(radicado.group().split())}), que un escrito de tutela todavía no tiene"
+    if referencia := v.tutela_ya_radicada:
+        quien = f" y {v.respuesta.rasgo}" if v.respuesta else ""
+        return None, f"su referencia cita el radicado de una tutela ya en trámite («{referencia}»), que un escrito de tutela todavía no tiene, y no dice presentarla{quien}"
     return titulo, None
 
 
@@ -583,7 +748,8 @@ _PISTAS_NOMBRE: tuple[tuple[str, Rol], ...] = (
     (r"escritotutela|demandatutela", "escrito_tutela"),
     (r"concede", "auto_concede_impugnacion"),
     (r"impugn|apelaci", "impugnacion"),
-    (r"inadmi", "otro"),
+    (r"subsan", "subsanacion"),
+    (r"inadmi", "auto_inadmisorio"),
     (r"admi|avoca", "auto_admisorio"),
     (r"vincula", "auto_vinculacion"),
     (r"fallo|sentencia", "fallo_a_quo"),
@@ -719,8 +885,12 @@ def clasificar(doc: Doc) -> tuple[Rol, str]:
             if pista and pista[0] in ("auto_admisorio", "auto_vinculacion"):
                 return pista[0], r[1]
         return r
+    if (m := _subsanacion(v)) is not None:
+        return "subsanacion", v.cita(m)
     if (m := _escrito_tutela(v)) is not None:
         return "escrito_tutela", v.cita(m)
+    if (r := v.respuesta) is not None:
+        return "contestacion", r.evidencia
     if (
         m := v.buscar(r"contestaci\w+|\brespuesta\b|descargos|rinde\s+informe", 700)
     ) is not None and v.autoria == "parte":

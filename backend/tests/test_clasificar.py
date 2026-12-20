@@ -122,7 +122,7 @@ def test_autos_iniciales():
         rol(
             "Constancia: la tutela fue recibida. JUZGADO TREINTA Y CUATRO PENAL MUNICIPAL Medellín. SE INADMITE la acción de tutela; subsane en tres días."
         )
-        == "otro"
+        == "auto_inadmisorio"
     )
     asume_tras_inadmision = "Constancia: luego de inadmitirse la acción de tutela, fue subsanada. JUZGADO TREINTA Y CUATRO PENAL MUNICIPAL Medellín. SE ADMITE la acción de tutela."
     assert rol(asume_tras_inadmision) == "auto_admisorio"
