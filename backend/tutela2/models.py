@@ -127,6 +127,9 @@ class Metadatos(_SinControl):
     juzgado_a_quo_letras: Optional[str] = None
     juzgado_a_quo_plural: bool = False
     juzgado_a_quo_derivado: bool = False
+    accionantes: list[str] = []
+    agente_oficioso: Optional[str] = None
+    agente_oficioso_genero: Optional[Literal["f", "m"]] = None
 
     @field_validator("*", mode="before")
     @classmethod
@@ -134,6 +137,11 @@ class Metadatos(_SinControl):
         if v == "" and cls.model_fields[info.field_name].default is None:
             return None
         return v
+
+    def para_el_modelo(self) -> dict[str, Any]:
+        """Los metadatos como los recibe el modelo: la agencia oficiosa solo viaja cuando el despacho la confirmó."""
+        fuera = {"accionantes", *(() if self.agente_oficioso else ("agente_oficioso", "agente_oficioso_genero"))}
+        return self.model_dump(mode="json", exclude=fuera)
 
 
 class Ingesta(BaseModel):
@@ -588,8 +596,10 @@ class DatosAuto(_SinControl):
     firmante: Optional[str] = None
     cargo_firmante: Optional[str] = None
     accionada_revisada: bool = False
+    agente_oficioso: Optional[str] = None
+    agente_oficioso_genero: Optional[Literal["f", "m"]] = None
 
-    @field_validator("accionante", "accionada", "firmante", "cargo_firmante", mode="before")
+    @field_validator("accionante", "accionada", "firmante", "cargo_firmante", "agente_oficioso", "agente_oficioso_genero", mode="before")
     @classmethod
     def _texto_sin_espacios(cls, v: Any) -> Any:
         return (v.strip() or None) if isinstance(v, str) else v

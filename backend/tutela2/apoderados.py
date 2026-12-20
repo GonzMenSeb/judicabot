@@ -1160,7 +1160,7 @@ def _cargo_cerca(hoja: _Hoja, ini: int, fin: int) -> tuple[str, int, int] | None
 
 
 def _partes_de(md: Metadatos) -> list[_Parte]:
-    crudas: list[tuple[str | None, RolParte]] = [(md.accionante, "accionante")]
+    crudas: list[tuple[str | None, RolParte]] = [(md.accionante, "accionante"), (md.agente_oficioso, "accionante")]
     crudas += [(n, "accionada") for n in md.accionadas]
     crudas += [(n, "vinculada") for n in md.vinculadas]
     partes: dict[str, _Parte] = {}

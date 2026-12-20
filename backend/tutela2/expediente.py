@@ -13,7 +13,7 @@ from docx.opc.constants import RELATIONSHIP_TYPE as RT
 from docx.oxml.ns import qn
 from pydantic import ValidationError
 
-from tutela2 import almacenamiento, citas, fechas, radicado, relleno, render, salidas, termino, vista
+from tutela2 import agencia, almacenamiento, citas, fechas, radicado, relleno, render, salidas, termino, vista
 from tutela2.config import Config
 from tutela2.documentos import auto as doc_auto
 from tutela2.documentos import correos, formato, oficio
@@ -35,6 +35,7 @@ def numerados(nombres: list[str | None]) -> list[str]:
 
 _FECHAS_DEL_AUTO = ("fecha", "fecha_reparto")
 CAMPOS_AUTO = DatosAuto.model_fields.keys() - {"accionada_revisada"}
+CAMPOS_DE_AGENCIA = frozenset({"agente_oficioso", "agente_oficioso_genero"})
 
 
 class AutoInvalido(ValueError):
@@ -84,6 +85,22 @@ def leer_auto(caso_dir: Path) -> DatosAuto | None:
         raise AutoIlegible(recuperado) from e
 
 
+def campos_de_agencia_vacios(auto: DatosAuto) -> set[str]:
+    """Los campos de la agencia oficiosa que no se escriben ni se muestran mientras no haya agencia: los casos de antes quedan como estaban."""
+    return set() if auto.agente_oficioso else set(CAMPOS_DE_AGENCIA)
+
+
+def _errores_de_agencia(auto: DatosAuto) -> list[dict[str, str]]:
+    errores = []
+    if not auto.accionante:
+        errores.append({"campo": "auto.accionante", "mensaje": "Con agencia oficiosa, indique la titular de los derechos: es a quien se ampara."})
+    elif agencia.misma_persona(auto.agente_oficioso, auto.accionante):
+        errores.append({"campo": "auto.agente_oficioso", "mensaje": "El agente oficioso y la titular de los derechos deben ser personas distintas."})
+    if auto.agente_oficioso_genero is None:
+        errores.append({"campo": "auto.agente_oficioso_genero", "mensaje": "Indique si es agente oficiosa o agente oficioso."})
+    return errores
+
+
 def auto_con_cambios(caso_dir: Path, md: Metadatos, cambios: dict) -> DatosAuto:
     """Lo guardado más `cambios`, o AutoInvalido (sin tocar nada) si una fecha no cumple la política.
 
@@ -93,7 +110,7 @@ def auto_con_cambios(caso_dir: Path, md: Metadatos, cambios: dict) -> DatosAuto:
     try:
         guardado = leer_auto(caso_dir) or DatosAuto()
     except AutoIlegible:
-        if not CAMPOS_AUTO <= cambios.keys():
+        if not CAMPOS_AUTO - CAMPOS_DE_AGENCIA <= cambios.keys():
             raise
         guardado = DatosAuto()
     pedido = {**guardado.model_dump(), **{k: v for k, v in cambios.items() if k in CAMPOS_AUTO}}
@@ -102,6 +119,10 @@ def auto_con_cambios(caso_dir: Path, md: Metadatos, cambios: dict) -> DatosAuto:
         pedido["accionada_revisada"] = isinstance(valor, str) and "," in valor and ";" not in valor
     try:
         nuevo = DatosAuto.model_validate(pedido)
+        if not nuevo.agente_oficioso:
+            nuevo = nuevo.model_copy(update={"agente_oficioso_genero": None})
+        elif errores := _errores_de_agencia(nuevo):
+            raise AutoInvalido(errores)
     except ValidationError as e:
         errores = [
             {"campo": f"auto.{x['loc'][0]}", "mensaje": x["msg"]}
@@ -137,7 +158,11 @@ def metadatos_con_partes(md: Metadatos, guardado: DatosAuto | None) -> Metadatos
         return md
     accionante = (guardado.accionante or "").strip()
     accionadas = accionadas_corregidas(guardado)
-    return md.model_copy(update={"accionante": accionante or md.accionante, "accionadas": accionadas or md.accionadas})
+    cambios = {"accionante": accionante or md.accionante, "accionadas": accionadas or md.accionadas}
+    agente = (guardado.agente_oficioso or "").strip()
+    if agente and accionante and not agencia.misma_persona(agente, accionante):
+        cambios |= {"agente_oficioso": agente, "agente_oficioso_genero": guardado.agente_oficioso_genero}
+    return md.model_copy(update=cambios)
 
 
 def auto_efectivo(caso_dir: Path, md: Metadatos, guardado: DatosAuto | None = None) -> DatosAuto:
@@ -146,7 +171,7 @@ def auto_efectivo(caso_dir: Path, md: Metadatos, guardado: DatosAuto | None = No
     base = doc_auto.auto_por_defecto(metadatos_con_partes(md, guardado))
     if guardado is None:
         return base
-    cambios = guardado.model_dump(exclude={"accionante", "accionada", "accionada_revisada"}, exclude_none=True)
+    cambios = guardado.model_dump(exclude={"accionante", "accionada", "accionada_revisada", *CAMPOS_DE_AGENCIA}, exclude_none=True)
     efectivo = base.model_copy(update=cambios)
     if guardado.fecha is None and guardado.fecha_reparto:
         reparto = _a_fecha(guardado.fecha_reparto)
@@ -190,7 +215,7 @@ def generar_previos(caso_dir: Path, ing: Ingesta, cfg: Config, auto: DatosAuto, 
             shutil.copyfile(origen, temporal / nombres[0])
         doc_auto.render_auto(ing.metadatos, auto, cfg, temporal / nombres[-1])
         if guardar_auto is not None:
-            excluir = set() if guardar_auto.accionada_revisada else {"accionada_revisada"}
+            excluir = (set() if guardar_auto.accionada_revisada else {"accionada_revisada"}) | campos_de_agencia_vacios(guardar_auto)
             almacenamiento.escribir_atomico(caso_dir / "auto.json", guardar_auto.model_dump_json(indent=2, exclude=excluir))
     except Exception:
         shutil.rmtree(temporal, ignore_errors=True)
@@ -272,6 +297,8 @@ def _pendientes_fijos(decision: Decision, ing: Ingesta, hay_acta: bool, fecha_fa
         pendientes.append("Formato de calidad: se generó sin puntajes ni motivación; los completa quien evalúa.")
     pendientes += decision.advertencias()
     pendientes += [m for _, m in decision.advertencias_de_fechas(ing.metadatos, hoy)]
+    if agencia.confirmada(ing.metadatos):
+        pendientes.append(agencia.pendiente_de_firma(ing.metadatos))
     if not hay_acta or "acta_reparto_2a" in ing.esperados_faltantes:
         pendientes.append(
             "Acta de reparto de segunda instancia: no se encontró; el expediente se generó sin ella "

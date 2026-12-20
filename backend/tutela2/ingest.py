@@ -37,7 +37,7 @@ from .clasificar import (
     texto_cabecera,
 )
 from .clasificar import plano as _plano
-from . import almacenamiento, contexto_documentos, eventos, recursos
+from . import agencia, almacenamiento, contexto_documentos, eventos, recursos
 from .config import VARIABLE_CACHE, Config
 from .contexto_documentos import AVISO_REVISAR
 from .cuentas import cuenta
@@ -1291,13 +1291,27 @@ def _unicos(valores: list[str]) -> list[str]:
     return list(dict.fromkeys(valores))
 
 
-def _un_accionante(acc: list[str], d: Doc, alertas: list[str] | None) -> str | None:
+def _un_accionante(acc: list[str], d: Doc, alertas: list[str] | None) -> tuple[str | None, list[str]]:
+    """El primer accionante y, si son varios, todos: el despacho decide en Documentos si uno actúa como agente oficioso de otro."""
     unicos = _unicos(acc)
-    if len(unicos) > 1 and alertas is not None:
-        alertas.append(
-            f"{d.doc_id} {d.nombre}: hay varios accionantes ({'; '.join(unicos)}), posible agencia oficiosa; se usó el primero ({unicos[0]}), ajustar a mano si corresponde."
-        )
-    return unicos[0] if unicos else None
+    varios = unicos if len(unicos) > 1 else []
+    if varios and alertas is not None:
+        alertas.append(agencia.alerta_de_varios_accionantes(f"{d.doc_id} {d.nombre}", varios))
+    return (unicos[0] if unicos else None), varios
+
+
+_AGENTE_OFICIOSO = re.compile(
+    r"\b(?:como|en\s+(?:mi\s+)?(?:calidad|condicion)\s+de|obrando\s+como|actuando\s+como)\s+agente\s+oficios[oa]s?\b"
+    r"|\bagente\s+oficios[oa]\s+de\s+(?:mi|su|la\s+senora|el\s+senor)\b"
+)
+
+
+def _escrito_con_agencia(utiles: list[Doc]) -> Doc | None:
+    """El escrito de tutela en que quien lo presenta dice actuar como agente oficioso (no la mención general de la figura)."""
+    for d in utiles:
+        if d.rol == "escrito_tutela" and not d.ruido and _AGENTE_OFICIOSO.search(_plano(" ".join(d.texto().split()))):
+            return d
+    return None
 
 
 def _primera_pagina(d: Doc) -> str:
@@ -1327,11 +1341,12 @@ def _partes_acta(utiles: list[Doc], alertas: list[str] | None = None) -> tuple[D
 
 def _extraer_partes(
     utiles: list[Doc], alertas: list[str] | None = None
-) -> tuple[str | None, list[str]]:
+) -> tuple[str | None, list[str], list[str]]:
     acta = _partes_acta(utiles, alertas)
     if acta is not None:
         d, acc, dem = acta
-        return _un_accionante(acc, d, alertas), _unicos(dem)
+        accionante, varios = _un_accionante(acc, d, alertas)
+        return accionante, _unicos(dem), varios
     for d in (d for d in utiles if d.rol in ("fallo_a_quo", "auto_admisorio")):
         acc, dem = _partes_etiquetas(_primera_pagina(d))
         if acc or dem:
@@ -1343,10 +1358,11 @@ def _extraer_partes(
                     f"{d.doc_id} {d.nombre}: no hay acta de reparto legible; se leyeron sus etiquetas ({'; '.join(leidos)}). "
                     "Verifique que los nombres estén completos y corríjalos en Documentos si hace falta."
                 )
-            return _un_accionante([n for n in acc if not _nombre_dudoso(n)], d, alertas), _unicos([n for n in dem if not _nombre_dudoso(n)])
+            accionante, varios = _un_accionante([n for n in acc if not _nombre_dudoso(n)], d, alertas)
+            return accionante, _unicos([n for n in dem if not _nombre_dudoso(n)]), varios
     if alertas is not None and utiles and acta is None:
         alertas.append("No se pudieron leer los nombres del accionante ni de la accionada; revíselos en el expediente y complételos en Documentos.")
-    return None, []
+    return None, [], []
 
 
 _AMPLIACION = re.compile(r"ampliaci|adicion|complement")
@@ -1904,7 +1920,9 @@ def _derivar(
                     f"{d.doc_id} {d.nombre}: el fallo de 1.ª instancia parece de un Juzgado Penal del Circuito o de la impugnación (segunda instancia); revisar."
                 )
 
-    accionante, accionadas = _extraer_partes(utiles, derivadas)
+    accionante, accionadas, accionantes = _extraer_partes(utiles, derivadas)
+    if not accionantes and (con_agencia := _escrito_con_agencia(utiles)) is not None:
+        derivadas.append(agencia.alerta_del_escrito(f"{con_agencia.doc_id} {con_agencia.nombre}"))
     legibles = [d for d in utiles if not d.ruido]
     cui_1a_ = prefijo + "00" if prefijo else None
     metadatos = Metadatos(
@@ -1912,6 +1930,7 @@ def _derivar(
         cui_2a=prefijo + "01" if prefijo else None,
         accionante=accionante,
         accionadas=accionadas,
+        accionantes=accionantes,
         fechas=_extraer_fechas(legibles),
         **_juzgado_a_quo(legibles, cui_1a_, derivadas),
     )

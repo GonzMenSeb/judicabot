@@ -8,7 +8,7 @@ from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_COLOR_INDEX
 from docx.shared import Pt
 
-from tutela2 import fechas, formato_b
+from tutela2 import agencia, fechas, formato_b
 from tutela2.festivos import siguiente_habil
 from tutela2.config import Config
 from tutela2.letras import MESES, _a_fecha, fecha_larga, numero_de_juzgado
@@ -59,6 +59,8 @@ def auto_por_defecto(md: Metadatos) -> DatosAuto:
         fecha_reparto=reparto.isoformat() if reparto else None,
         accionante=md.accionante,
         accionada=", ".join(md.accionadas) or None,
+        agente_oficioso=md.agente_oficioso,
+        agente_oficioso_genero=md.agente_oficioso_genero,
     )
 
 
@@ -119,7 +121,7 @@ def render_auto(md: Metadatos, datos: DatosAuto, cfg: Config, ruta: Path) -> Pat
     origen = nombre_juzgado(juz, "digitos") if juz else _o(md.juzgado_a_quo, "juzgado de origen")
 
     _par(doc, f"Radicado: {_o(md.cui_2a, 'radicado')}")
-    _par(doc, f"Accionante: {_o(datos.accionante, 'accionante')}", antes=12)
+    _par(doc, f"Accionante: {_o(agencia.con_agente(datos.accionante, datos.agente_oficioso, datos.agente_oficioso_genero), 'accionante')}", antes=12)
     _par(doc, f"Accionada: {_o(datos.accionada, 'accionada')}", antes=12)
     constancia = _par(doc, antes=51.4)
     corridas(constancia, "CONSTANCIA", FUENTE, TAM, negrita=True)

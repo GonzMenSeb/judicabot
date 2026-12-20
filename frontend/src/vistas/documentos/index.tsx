@@ -282,7 +282,8 @@ function VistaDocumentos({ caso }: { caso: string }) {
         const campos = error instanceof ErrorApi && error.estado === 422 ? erroresDeRevision(error.detalle) : {};
         if (Object.keys(campos).length) {
           setErroresServidor(campos);
-          setAviso({ tipo: "error", texto: "No se guardó ningún cambio: corrija las fechas marcadas del auto." });
+          const soloAgencia = Object.keys(campos).every((clave) => clave === "accionante" || clave.startsWith("agente_oficioso"));
+          setAviso({ tipo: "error", texto: `No se guardó ningún cambio: corrija ${soloAgencia ? "la agencia oficiosa marcada en los datos del auto" : "las fechas marcadas del auto"}.` });
         } else {
           avisarError(error, "No se pudo guardar la revisión.");
         }
@@ -511,6 +512,16 @@ function VistaDocumentos({ caso }: { caso: string }) {
     setAviso(null);
     setErroresServidor({});
     setEdicion((previo) => ({ ...previo, [clave]: valor }));
+  };
+  const cambiarAgencia = (activa: boolean) => {
+    setAviso(null);
+    setErroresServidor({});
+    setEdicion((previo) => ({ ...previo, agencia: activa }));
+  };
+  const cambiarTitular = (valor: string) => {
+    setAviso(null);
+    setErroresServidor({});
+    setEdicion((previo) => ({ ...previo, titular: valor }));
   };
   const cambiarTermino = (campo: CampoTermino, valor: string) => {
     setAviso(null);
@@ -813,6 +824,9 @@ function VistaDocumentos({ caso }: { caso: string }) {
         editable={editable}
         autoIlegible={autoIlegible}
         onCambio={cambiarAuto}
+        accionantes={ingesta.metadatos?.accionantes ?? []}
+        onAgencia={cambiarAgencia}
+        onTitular={cambiarTitular}
         errores={erroresDelAuto}
         avisos={avisosDelAuto}
         avisoTermino={avisoTermino}

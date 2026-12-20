@@ -6,7 +6,7 @@ from pathlib import Path
 from docx import Document
 from docx.enum.text import WD_COLOR_INDEX
 
-from tutela2 import formato_b, formulas, radicado
+from tutela2 import agencia, formato_b, formulas, radicado
 from tutela2.config import Config
 from tutela2.models import Decision, Doc, Ingesta, Metadatos
 from tutela2.render import docx_determinista
@@ -210,7 +210,7 @@ def render_notificacion(md: Metadatos, ing: Ingesta, cfg: Config, adjunto: str |
     formato_b.bordes_tabla(tabla)
     valores = (
         radicado.con_guion(cui) if cui else _falta("radicado"),
-        _mayus(md.accionante, "accionante"),
+        _mayus(agencia.parte_actora(md), "accionante"),
         _accionadas(md),
     )
     for celda, valor in zip(tabla.rows[0].cells, valores):

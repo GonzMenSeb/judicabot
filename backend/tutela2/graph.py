@@ -14,7 +14,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 from pydantic import BaseModel, ValidationError
 
-from tutela2 import apoderados, citas, contexto_documentos, correcciones, defensas, entidades, eventos, expediente, fallos, formulas, ingest, lint, prompts, relleno, termino
+from tutela2 import agencia, apoderados, citas, contexto_documentos, correcciones, defensas, entidades, eventos, expediente, fallos, formulas, ingest, lint, prompts, relleno, termino
 from tutela2.config import Config
 from tutela2.cuentas import cuenta
 from tutela2.jev import JevClient, cliente_jev
@@ -89,7 +89,7 @@ _ETIQUETA_EXTENSION = {
     "antecedentes": "antecedentes (hechos y contestaciones sumados)",
     "consideraciones": "consideraciones (solo tu parte; el sistema antepone otras piezas)",
 }
-_SECCIONES_INSTRUCCION = ("EXTENSION", "LIMITES", "LISTAS", "ERRORES", "INSTRUCCION")
+_SECCIONES_INSTRUCCION = ("AGENCIA OFICIOSA", "EXTENSION", "LIMITES", "LISTAS", "ERRORES", "INSTRUCCION")
 
 
 def _extension(cfg: Config, campos: tuple[str, ...]) -> str:
@@ -395,13 +395,18 @@ def nodo_apertura(state: Estado, cfg: Config, cliente: LLMClient) -> dict:
         [
             seccion("DOCUMENTOS", plan.texto),
             *([seccion(contexto_documentos.TITULO_OMISIONES, plan.omitidos)] if plan.omitidos else []),
-            seccion("METADATOS", _json(ing.metadatos.model_dump(mode="json"))),
+            seccion("METADATOS", _json(ing.metadatos.para_el_modelo())),
+            *([seccion("AGENCIA OFICIOSA", agencia.instrucciones_para_el_modelo(ing.metadatos, "apertura"))] if agencia.confirmada(ing.metadatos) else []),
             seccion("EXTENSION", _extension(cfg, ("antecedentes", "sentencia_impugnada", "impugnacion"))),
             *_correcciones(state, "apertura", "rehacer_apertura", "apertura"),
         ]
     )
     ap, llamada, intentos = _llamar(cliente, cfg, state, "apertura", user, AperturaLLM, lectura_parcial=bool(plan.recortes))
-    metadatos = _fusionar_metadatos(ing.metadatos, ap.metadatos)
+    fusionados = _fusionar_metadatos(ing.metadatos, ap.metadatos)
+    metadatos, alertas_de_agencia = agencia.identificacion_de_la_titular(fusionados, ing)
+    if fusionados.accionante_identificacion and not metadatos.accionante_identificacion:
+        # El render y la vista del RESUELVE rellenan lo que falta con la lectura cruda del modelo: la descartada tampoco puede volver por ahí.
+        ap.metadatos.accionante_identificacion = ""
     cotejo = _cotejar_accionadas(ing, ap.metadatos)
     if cotejo is not None and cotejo.ampliada:
         metadatos = metadatos.model_copy(update={"accionadas": cotejo.lista})
@@ -413,7 +418,7 @@ def nodo_apertura(state: Estado, cfg: Config, cliente: LLMClient) -> dict:
         "bitacora": [llamada],
         "alertas": {
             **(state.get("alertas") or {}),
-            "ingesta": list(ing.alertas),
+            "ingesta": [*ing.alertas, *alertas_de_agencia],
             "lectura_apertura": [r.aviso() for r in plan.recortes],
         },
     }
@@ -450,6 +455,8 @@ def _verificar_metadatos(ap: AperturaLLM, ing: Ingesta) -> list[str]:
     codigo = ing.metadatos.model_dump()
     for campo in _CAMPOS_COMPARABLES:
         a, b = codigo.get(campo), modelo.get(campo)
+        if campo == "accionante" and ing.metadatos.agente_oficioso and b and agencia.misma_persona(b, ing.metadatos.agente_oficioso):
+            continue
         if campo != "accionadas" and a and b and _clave_comparable(a) != _clave_comparable(b):
             mensajes.append(
                 f"{lint.ALERTA}En metadatos, campo {campo}, la ingesta extrajo {a!r} y el modelo leyó {b!r}; "
@@ -905,7 +912,8 @@ def nodo_caso_concreto(state: Estado, cfg: Config, cliente: LLMClient) -> dict:
             seccion("DECISION", _json(decision.model_dump(mode="json", exclude=excluidos))),
             seccion("ORDENES", _ordenes_renderizadas(decision, md) or "Ninguna"),
             seccion("REPAROS", _json(_reparos_con_disposicion(ap, decision))),
-            seccion("METADATOS", _json(md.model_dump(mode="json"))),
+            seccion("METADATOS", _json(md.para_el_modelo())),
+            *([seccion("AGENCIA OFICIOSA", agencia.instrucciones_para_el_modelo(md, "caso_concreto"))] if agencia.confirmada(md) else []),
             seccion("ANTECEDENTES", ap.antecedentes_hechos + "\n\n" + contestaciones),
             seccion("CRONOLOGIA", cronologia),
             seccion("DOCUMENTOS", plan.texto),
