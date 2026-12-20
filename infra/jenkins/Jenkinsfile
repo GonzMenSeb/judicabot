@@ -7,6 +7,11 @@ pipeline {
             defaultValue: false,
             description: 'Build and deploy even when no image-bearing path changed.'
         )
+        string(
+            name: 'PYTEST_WORKERS',
+            defaultValue: 'auto',
+            description: "Backend test workers: 'auto' (min of CPUs and 4), a number, or 0 for one serial run (the fallback if parallel tests misbehave)."
+        )
     }
 
     environment {
@@ -101,16 +106,17 @@ pipeline {
                 }
             }
             steps {
-                sh '''
-                    mkdir -p "$HOME"
-                    export PATH="$HOME/.local/bin:$PATH"
-                    for tool in soffice pdftotext tesseract; do
-                        command -v "$tool" >/dev/null || { echo "$tool is missing from the Test image: its tests would be skipped"; exit 1; }
-                    done
-                    pip install --quiet --user uv
-                    cd backend
-                    uv run --extra ocr pytest --junitxml=test-results.xml
-                '''
+                withEnv(["PYTEST_WORKERS=${params.PYTEST_WORKERS ?: 'auto'}"]) {
+                    sh '''
+                        mkdir -p "$HOME"
+                        export PATH="$HOME/.local/bin:$PATH"
+                        for tool in soffice pdftotext tesseract; do
+                            command -v "$tool" >/dev/null || { echo "$tool is missing from the Test image: its tests would be skipped"; exit 1; }
+                        done
+                        pip install --quiet --user uv==0.9.25
+                        bash infra/jenkins/backend-tests.sh
+                    '''
+                }
             }
         }
 
@@ -222,7 +228,7 @@ pipeline {
 
     post {
         always {
-            junit allowEmptyResults: true, testResults: '**/test-results.xml'
+            junit allowEmptyResults: true, testResults: '**/test-results*.xml'
             sh 'docker logout $REGISTRY || true'
         }
     }

@@ -197,6 +197,7 @@ def _tras_consideraciones(recorrido: Recorrido) -> Punto:
     )
 
 
+@pytest.mark.serie
 def test_el_recorrido_grabado_cubre_cada_nodo_en_el_hueco_entre_el_resultado_y_el_checkpoint(recorrido):
     en_el_hueco = {nombre for p in recorrido.puntos for nombre in _tareas_sin_cerrar(p.carpeta)}
     assert TODOS_LOS_NODOS <= en_el_hueco, TODOS_LOS_NODOS - en_el_hueco

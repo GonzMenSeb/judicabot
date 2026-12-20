@@ -4,6 +4,7 @@ import ipaddress
 import os
 import socket
 from pathlib import Path
+from unittest import mock
 
 import pytest
 import rendimiento
@@ -25,6 +26,20 @@ def sin_cache_heredada():
     """
     with pytest.MonkeyPatch.context() as mp:
         mp.delenv(VARIABLE_CACHE, raising=False)
+        yield
+
+
+@pytest.fixture(autouse=True)
+def entorno_restaurado():
+    """Cada prueba termina con el ``os.environ`` con el que empezó.
+
+    La app vuelca en el entorno del proceso las preferencias guardadas (``TUTELA2_*``, claves) y algunas pruebas la ejercitan sin
+    ``monkeypatch``: lo que dejaban quedaba como entorno de la prueba siguiente del mismo proceso (``TUTELA2_JEV_MODO=apagado``
+    rompía la lectura con Jev de otro archivo). En serie eso pasaba por el orden alfabético; con ``pytest -n`` cada trabajador
+    trae otro orden y la prueba que fallaba cambiaba de una corrida a otra.
+
+    Es autouse y no pide ``monkeypatch``: se deshace después de que cada prueba haya deshecho lo suyo."""
+    with mock.patch.dict(os.environ):
         yield
 
 
