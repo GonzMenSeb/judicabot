@@ -14,6 +14,9 @@ Dos decisiones deterministas que no dependen de que el modelo acierte:
 * ``nombrar_contestaciones``: cada contestación abre nombrando a su entidad. Si el modelo escribe «La sociedad, por medio de su
   representante legal…», el párrafo no dice de quién es.
 
+* ``misma_lectura``: la misma comparación de nombres para los demás campos de los metadatos (el juzgado, el accionante, las vinculadas…), de modo
+  que la alerta de «la ingesta extrajo X y el modelo leyó Y» solo avise cuando las dos lecturas difieren en el contenido (#294).
+
 Los nombres se comparan por sus palabras propias, sin tildes, mayúsculas, puntuación ni forma societaria (S.A.S., S.A., LTDA…):
 dos nombres son la misma entidad solo si esas palabras son exactamente las mismas. Una sigla o un nombre abreviado que no
 coincide no se empareja: se prefiere no reconocerla a confundir dos entidades.
@@ -57,6 +60,43 @@ def _nucleo(nombre: str) -> list[str]:
 def misma_entidad(a: str, b: str) -> bool:
     nucleo = _nucleo(a)
     return bool(nucleo) and nucleo == _nucleo(b)
+
+
+def _singular(palabra: str) -> str:
+    """El singular de una palabra sin tildes ni mayúsculas, solo para compararla: «funciones» y «función» dan la misma, «municipales» y
+    «municipal», «juzgados» y «juzgado». Una palabra de menos de cinco letras («dos», «tres», «seis») y un número no se tocan; un plural
+    irregular que no se reconoce queda como está, y dos lecturas que difieren por él siguen avisando."""
+    if len(palabra) < 5 or palabra.isdigit():
+        return palabra
+    if palabra.endswith("ones"):
+        return palabra[:-2]
+    if palabra.endswith("ces"):
+        return palabra[:-3] + "z"
+    if palabra.endswith("es") and palabra[-3] in "lrnd":
+        return palabra[:-2]
+    if palabra.endswith("s") and palabra[-2] in "aeiou":
+        return palabra[:-1]
+    return palabra
+
+
+def _clave_de_lectura(valor: str, numero: bool) -> tuple[str, ...]:
+    nucleo = _nucleo(valor)
+    if not nucleo:
+        return ("=" + " ".join(apoderados.plegar(valor).split()),)
+    return tuple(sorted({_singular(t) for t in nucleo})) if numero else tuple(nucleo)
+
+
+def misma_lectura(a: str | list[str], b: str | list[str], *, numero: bool = False) -> bool:
+    """Las dos lecturas de un campo de los metadatos (la de la ingesta y la del modelo) dicen lo mismo: se comparan como los nombres de las
+    entidades (``misma_entidad``: sin tildes, mayúsculas, puntuación, partículas ni forma societaria, y una lista sin importar el orden) y,
+    con ``numero``, también sin el número gramatical de sus palabras («Función» y «Funciones»). Ese último paso es solo para el nombre de un
+    juzgado: en el de una persona o de una entidad una «s» de más cambia el nombre («Marcos» y «Marco»).
+
+    No empareja un nombre que sobra o falta, otro número de juzgado, otra ciudad ni otra especialidad; tampoco aplica la lista de topónimos
+    de ``cotejar_accionadas``: «… de Medellín» y «… de Medellín Antioquia» son dos lecturas distintas."""
+    return sorted(_clave_de_lectura(v, numero) for v in (a if isinstance(a, list) else [a])) == sorted(
+        _clave_de_lectura(v, numero) for v in (b if isinstance(b, list) else [b])
+    )
 
 
 def _secuencia(texto: str) -> list[str]:
