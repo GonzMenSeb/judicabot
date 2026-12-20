@@ -342,7 +342,7 @@ def test_fuente_en_la_prosa_del_modelo_de_i_a_v_y_nula_en_el_resto(tmp_path, tip
     assert all(b["fuente"] is None for b in sin_fuente if b["tipo"] in ("titulo", "tabla", "cita_bloque", "lista", "firma"))
     assert bloque_con(v, "Procede el Despacho a resolver")["fuente"] is None
     citados = [b for b in bloques(v) if b["tipo"] == "cita_bloque"]
-    assert len(citados) == (2 if tipo == "borrador" else 3) and all(b["fuente"] is None for b in citados)
+    assert len(citados) == 2 and all(b["fuente"] is None for b in citados)
     pies = bloques(v, pie=True)
     assert pies and all(b["fuente"] is None for b in pies)
     if tipo == "fallo":

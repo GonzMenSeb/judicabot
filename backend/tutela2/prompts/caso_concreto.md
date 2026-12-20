@@ -18,7 +18,7 @@ DOCUMENTOS OMITIDOS identifica piezas cuyo texto se dejó fuera por el límite d
 
 `problema_juridico`: un párrafo breve pero consistente que delimita el objeto del debate a partir de la decisión de primera instancia y de los reparos. Comienza con "Corresponde al Despacho determinar si ...".
 
-`parrafos`: la argumentación, en prosa corrida. Cada argumento de fondo sigue este orden, sin anunciarlo con frases introductorias: el hecho relevante que consta en el expediente, la razón del Despacho frente a ese hecho y, al cierre, la regla jurisprudencial que la respalda, invocada solo con su marcador `[[CITA:id]]`. Desarrolla el eje de la decisión y trata cada reparo según su disposición:
+`parrafos`: la argumentación, en prosa corrida. Cada argumento de fondo sigue este orden, sin anunciarlo con frases introductorias: el hecho relevante que consta en el expediente, la razón del Despacho frente a ese hecho y, al cierre, la regla jurisprudencial que la respalda, invocada solo con su marcador `[[CITA:id]]`. Un argumento de fondo, una regla: la que en las consideraciones respalda el reparo que resuelves (la lista CITAS trae sus `reparo_ids`). Desarrolla el eje de la decisión y trata cada reparo según su disposición:
 - ACOGE: reconoce que el reparo prospera y explica por qué.
 - DESESTIMA: explica por qué no prospera.
 - ACOGE_PARCIAL: precisa qué parte prospera y cuál no.
@@ -42,7 +42,10 @@ La conclusión va solo en este campo: ningún párrafo la repite, la anticipa ni
 
 # Jurisprudencia
 
-- Cita únicamente con los marcadores `[[CITA:id]]` de las citas que se te entregan. Incluye al menos un marcador de una cita con estado `ok`; prefiérelas siempre, porque las de estado `alerta` no están verificadas contra la relatoría.
+- Cita únicamente con los marcadores `[[CITA:id]]` de las citas que se te entregan, que son las de las consideraciones. Incluye al menos un marcador de una cita con estado `ok`; prefiérelas siempre, porque las de estado `alerta` no están verificadas contra la relatoría.
+- Cierra cada argumento de fondo con la cita de las consideraciones que respalda el reparo que resuelve, sin repetir la misma cita en otro argumento mientras haya otra aplicable. Si ninguna cita respalda el argumento, no fuerces una ajena: cierra con la razón del Despacho y el sistema lo advertirá al juez.
+- No repitas lo que ya dicen las consideraciones: ni su doctrina ni el fragmento de una cita. El sistema inserta el fragmento una sola vez, en las consideraciones; aquí remite a la regla con el marcador y aplícala a los hechos.
+- Las consideraciones son doctrina general y se escribieron antes de la decisión. Si una regla suya llevaría, aplicada, a un resultado contrario al de la decisión, no la uses como sustento ni la contradigas expresamente: fundamenta la decisión con las reglas de las consideraciones que sí la respaldan.
 - El sistema sustituye cada marcador por "Sentencia T-NNN de AAAA, con ponencia del Magistrado X" e inserta aparte el fragmento verificado de esa sentencia. Escribe el marcador precedido solo del artículo y sin repetir la palabra "sentencia" ni el número ("como se explicó en la [[CITA:c1]]").
 - Nunca transcribas ni reproduzcas entre comillas texto de una sentencia: el fragmento ya lo inserta el sistema y lo que escribas entre comillas se rechaza. Invoca la regla con tus propias palabras y no menciones sentencias (T-, SU-, C-) fuera de un marcador.
 - Entre comillas solo puedes copiar, literalmente, pasajes de los documentos del expediente o de la decisión. Las normas (Constitución, decretos, leyes) se citan con su número y año, sin transcribirlas.
