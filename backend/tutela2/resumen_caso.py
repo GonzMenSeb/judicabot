@@ -72,7 +72,7 @@ from pathlib import Path
 from time import sleep, time_ns
 from typing import Any, Callable, Iterator
 
-from tutela2 import resumen_segunda, salidas
+from tutela2 import marcadores_reparto, resumen_segunda, salidas
 from tutela2 import termino as plazos
 
 log = logging.getLogger("tutela2.resumen_caso")
@@ -243,7 +243,8 @@ def _escribir(caso_dir: Path, documento: dict[str, Any]) -> None:
 
 def _completo(caso_dir: Path, datos: dict[str, Any]) -> dict[str, Any]:
     plazo = plazos.plazo(datos.get("termino"), datos.get("estado"), plazos.hoy()) or {"vence": None, "dias_restantes": None}
-    return {"id": caso_dir.name, **datos, **plazo, "job_activo": None}
+    partes = marcadores_reparto.limpiar_metadatos({c: datos.get(c) for c in ("accionante", "accionadas")})
+    return {"id": caso_dir.name, **datos, **partes, "accionante": partes["accionante"] or None, **plazo, "job_activo": None}
 
 
 _VUELOS: dict[str, list[Any]] = {}

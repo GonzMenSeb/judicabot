@@ -33,7 +33,7 @@ from .clasificar import (
     texto_cabecera,
 )
 from .clasificar import plano as _plano
-from . import agencia, almacenamiento, contexto_documentos, eventos, radicado_ajeno, recursos
+from . import agencia, almacenamiento, contexto_documentos, eventos, marcadores_reparto, radicado_ajeno, recursos
 from .config import VARIABLE_CACHE, Config
 from .contexto_documentos import AVISO_REVISAR
 from .cuentas import cuenta
@@ -1140,7 +1140,7 @@ _FIN_PARTES = re.compile(r"^\s*(?:GENERADO\b|SERVIDOR JUDICIAL\b|OBSERVACIONES?\
 _CELDA = re.compile(r"\S.*?(?=[ \t]{2,}|$)")
 _ID = re.compile(r"(?<![\w.])[A-Z]{0,3}(?:\d{1,3}(?:\.\d{3})+|\d{5,})(?: ?- ?\d)?(?!\w)")
 _TIPO_ID = re.compile(
-    r"^(?:C[ÉE]DULA\s+DE\s+(?:CIUDADAN[ÍI]A|EXTRANJER[ÍI]A)|NIT|SIN\s+DOCUMENTO|PASAPORTE|TARJETA\s+DE\s+IDENTIDAD|REGISTRO\s+CIVIL|PERMISO\s+\w+(?:\s+\w+){0,3}?)\s+"
+    r"^(?:C[ÉE]DULA\s+DE\s+(?:CIUDADAN[ÍI]A|EXTRANJER[ÍI]A)|NIT|SIN\s+DOCUMENTO(?:\s*[-–—](?:\s*MIGRA\b)?)?|PASAPORTE|TARJETA\s+DE\s+IDENTIDAD|REGISTRO\s+CIVIL|PERMISO\s+\w+(?:\s+\w+){0,3}?)\s+"
 )
 _ETIQUETA_PARTE = re.compile(
     r"^[ \t]*(?:(Accionantes?|Accionad[oa]s?|Demandad[oa]s?|Vinculad[oa]s?)(?:[ \t]*:[ \t]*|[ \t]{2,})"
@@ -1228,6 +1228,7 @@ def _partes_tabla(texto: str, avisos: list[str] | None = None) -> tuple[list[str
         elif resto:
             antiguo = re.fullmatch(r"[ \t]+(.+?)[ \t]{2,}ANTE\s*", resto[0], re.I) if len(resto) == 1 else None
             nombre = f"{nombre} {antiguo[1].strip()}" if antiguo and m[1].upper().endswith("/CAUS") else None
+        nombre = marcadores_reparto.limpiar_nombre(nombre) if nombre else nombre
         if not nombre or _nombre_dudoso(nombre):
             if avisos is not None:
                 avisos.append(f"No se pudo leer completo el nombre {rol} en el acta; verifíquelo en el original y corríjalo en Documentos.")
@@ -1276,7 +1277,9 @@ def _partes_etiquetas(texto: str) -> tuple[list[str], list[str]]:
             if not sig.strip() or not sig[0].isspace() or _ETIQUETA_PARTE.match(sig):
                 break
             valor.append(sig)
-        nombre = " ".join(" ".join(valor).split())
+        nombre = marcadores_reparto.limpiar_nombre(" ".join(" ".join(valor).split()))
+        if not nombre:
+            continue
         if etiqueta.startswith(("accionante", "demandante")):
             accionantes.append(nombre)
         elif not etiqueta.startswith("vinculad"):
