@@ -18,7 +18,7 @@ from pydantic import (
 )
 from pydantic_core import PydanticCustomError
 
-from tutela2 import fechas
+from tutela2 import fechas, marcadores_reparto
 
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff￾￿]")
 
@@ -138,6 +138,15 @@ class Metadatos(_SinControl):
         if v == "" and cls.model_fields[info.field_name].default is None:
             return None
         return v
+
+    @field_validator(*marcadores_reparto.CAMPOS_DE_UN_NOMBRE, *marcadores_reparto.CAMPOS_DE_VARIOS_NOMBRES, mode="before")
+    @classmethod
+    def _sin_marcadores_de_reparto(cls, v: Any, info: ValidationInfo) -> Any:
+        """Los marcadores del sistema de reparto (#266) no son parte del nombre: los casos ya leídos se limpian al abrirlos, sin reescribir caso.json."""
+        limpio = marcadores_reparto.limpiar_campo(v)
+        if limpio == "" and cls.model_fields[info.field_name].default is None:
+            return None
+        return limpio
 
     def para_el_modelo(self) -> dict[str, Any]:
         """Los metadatos como los recibe el modelo: la agencia oficiosa solo viaja cuando el despacho la confirmó."""
@@ -285,6 +294,12 @@ class MetadatosLLM(BaseModel):
         if info.field_name in ("impugnante_rol", "genero_accionadas", "genero_vinculadas") and isinstance(v, str):
             return v.strip().lower()
         return v
+
+    @field_validator("accionante", "accionadas", "vinculadas", mode="before")
+    @classmethod
+    def _sin_marcadores_de_reparto(cls, v: Any) -> Any:
+        """Si el modelo copia el nombre del acta con los marcadores del sistema de reparto (#266), no llegan a los metadatos."""
+        return marcadores_reparto.limpiar_campo(v)
 
 
 class AperturaLLM(_SinControl):
@@ -604,6 +619,16 @@ class DatosAuto(_SinControl):
     @classmethod
     def _texto_sin_espacios(cls, v: Any) -> Any:
         return (v.strip() or None) if isinstance(v, str) else v
+
+    @field_validator("accionante", "agente_oficioso", mode="after")
+    @classmethod
+    def _nombre_sin_marcadores_de_reparto(cls, v: Optional[str]) -> Optional[str]:
+        return (marcadores_reparto.limpiar_nombre(v) or None) if v else v
+
+    @field_validator("accionada", mode="after")
+    @classmethod
+    def _accionadas_sin_marcadores_de_reparto(cls, v: Optional[str]) -> Optional[str]:
+        return (marcadores_reparto.limpiar_lista_con_punto_y_coma(v) or None) if v else v
 
     @field_validator("fecha", "fecha_reparto", mode="before")
     @classmethod
