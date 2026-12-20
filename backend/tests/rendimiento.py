@@ -12,6 +12,11 @@ que la máquina donde se calibraron los topes) falla pruebas que en un equipo r�
   en todas las repeticiones; una pausa del planificador o del disco, solo en una.
 
 ``escalar(base)`` ensancha un tope (presupuesto, plazo de espera, margen de una prueba de temporizador) y es lo que llaman las pruebas.
+
+Lo que cuesta CPU (una ruta, una expresión regular) se cronometra con ``time.process_time()``, no con el reloj: con la máquina
+saturada el reloj de una petición del TestClient pasa de ~2 ms a 30-45 ms (el cruce de hilos espera turno) mientras que la CPU
+pasa de ~2 a ~3,5 ms, y la calibración, que dura menos que un turno del planificador, no lo nota. El reloj se deja para lo que
+mide un plazo de verdad (temporizadores, esperas), siempre con márgenes de ``escalar``.
 """
 
 from __future__ import annotations

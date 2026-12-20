@@ -3005,7 +3005,7 @@ def _una_vez(funcion, *args) -> float:
 
         anterior = signal.signal(signal.SIGALRM, _cortar)
         signal.setitimer(signal.ITIMER_REAL, corte)
-    inicio = time.perf_counter()
+    inicio = time.process_time()
     try:
         funcion(*args)
     except _Colgada:
@@ -3014,13 +3014,13 @@ def _una_vez(funcion, *args) -> float:
         if con_alarma:
             signal.setitimer(signal.ITIMER_REAL, 0)
             signal.signal(signal.SIGALRM, anterior)
-    return time.perf_counter() - inicio
+    return time.process_time() - inicio
 
 
 def _segundos(funcion, *args, preparar=lambda: None) -> float:
-    """Lo que tarda `funcion(*args)`: el menor de hasta 3 intentos, que para en cuanto uno cabe en el límite (una pausa del
-    planificador alarga un intento, el retroceso lo alarga todos). Si un intento pasa de 10 veces el límite (retroceso
-    catastrófico), lo corta y la prueba falla. `preparar` deja cada intento en frío (cachés)."""
+    """La CPU que gasta `funcion(*args)`: el menor de hasta 3 intentos, que para en cuanto uno cabe en el límite (una pausa del
+    planificador alarga un intento, el retroceso lo alarga todos; con la máquina cargada, la CPU casi no cambia). Si un intento
+    pasa de 10 veces el límite en reloj (retroceso catastrófico), lo corta y la prueba falla. `preparar` deja cada intento en frío (cachés)."""
     def intento() -> float:
         preparar()
         return _una_vez(funcion, *args)
