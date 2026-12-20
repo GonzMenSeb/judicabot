@@ -311,6 +311,12 @@ export interface CitaVista {
   url?: string | null;
   /** La relatoría no respondió: la referencia de esta cita lleva `⟦FALTA: …⟧` en el documento. */
   sin_relatoria?: boolean;
+  /** El sistema propuso este pasaje «para revisar»: el juez puede confirmarlo para que cuente. */
+  confirmable?: boolean;
+  /** El juez confirmó este pasaje: cuenta como verificada y sigue marcada. */
+  confirmada?: boolean;
+  /** Huella del pasaje; la confirmación la devuelve para no confirmar uno que cambió. */
+  pasaje_sha256?: string;
 }
 
 export interface Vista {

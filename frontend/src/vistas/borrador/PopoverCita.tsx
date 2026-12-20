@@ -4,6 +4,7 @@ import type { CitaVista } from "../../api/contrato";
 import { porcentaje } from "../../estado";
 import { Chip } from "../../ui";
 import type { TonoChip } from "../../ui";
+import { ConfirmarCita } from "./ConfirmarCita";
 import { ETIQUETA_ESTADO_CITA, mayuscula } from "./datos";
 import "./documento.css";
 import { usePosicionPopover } from "./posicion";
@@ -15,6 +16,9 @@ export interface PropsPopoverCita {
   contenedor: HTMLElement;
   titulo: Ref<HTMLHeadingElement>;
   onCerrar: () => void;
+  /** El caso y cómo volver a leerlo: con ellos el detalle ofrece confirmar el pasaje que el sistema propuso «para revisar». */
+  caso?: string;
+  alCambiar?: () => Promise<void>;
 }
 
 const TONO: Record<CitaVista["estado"], { chip: TonoChip; color: string; trazo: string }> = {
@@ -31,7 +35,7 @@ function Icono({ trazo, tamano }: { trazo: string; tamano: number }) {
   );
 }
 
-export function PopoverCita({ cita, motivos, ancla, contenedor, titulo, onCerrar }: PropsPopoverCita) {
+export function PopoverCita({ cita, motivos, ancla, contenedor, titulo, onCerrar, caso, alCambiar }: PropsPopoverCita) {
   const caja = useRef<HTMLElement>(null);
   const nombre = cita.fuente ? mayuscula(cita.fuente) : cita.id;
   const tono = TONO[cita.estado];
@@ -57,7 +61,7 @@ export function PopoverCita({ cita, motivos, ancla, contenedor, titulo, onCerrar
         <div>
           <Chip tono={tono.chip}>
             <Icono trazo={tono.trazo} tamano={13} />
-            {ETIQUETA_ESTADO_CITA[cita.estado]}
+            {cita.confirmada ? "Confirmada por el juez" : ETIQUETA_ESTADO_CITA[cita.estado]}
           </Chip>
           <h3 id="bor-detalle-titulo" ref={titulo} tabIndex={-1}>
             {nombre}
@@ -96,6 +100,7 @@ export function PopoverCita({ cita, motivos, ancla, contenedor, titulo, onCerrar
             </a>
           </div>
         )}
+        {(cita.confirmable || cita.confirmada) && caso && alCambiar && <ConfirmarCita caso={caso} cita={cita} alCambiar={alCambiar} />}
       </div>
     </section>
   );

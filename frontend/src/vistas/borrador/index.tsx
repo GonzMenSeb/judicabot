@@ -50,7 +50,6 @@ import { Documento } from "./Documento";
 import { Indice } from "./Indice";
 import { PanelRevision } from "./PanelRevision";
 import type { PropsPopoverApoderado } from "./PopoverApoderado";
-import { PopoverCita } from "./PopoverCita";
 import type { EstadoCaso, PedidoAjuste, PedidoVisor, Pestana, Seleccion } from "./tipos";
 import { useApoderados } from "./useApoderados";
 import { useEspia } from "./useEspia";
@@ -69,8 +68,8 @@ const MARCAS_TEXTO = "[data-cita],[data-apoderado]";
 const mismaSeleccion = (a: Seleccion | null, b: Seleccion): boolean => a !== null && a.tipo === b.tipo && a.id === b.id;
 
 /** Un componente que viaja en su propio chunk: se descarga la primera vez que se pide y, si falla, el próximo intento lo vuelve a pedir. */
-function perezoso<P>(importar: () => Promise<ComponentType<P>>): () => Promise<ComponentType<P>> {
-  let pendiente: Promise<ComponentType<P>> | null = null;
+function perezoso<T>(importar: () => Promise<T>): () => Promise<T> {
+  let pendiente: Promise<T> | null = null;
   return () =>
     (pendiente ??= importar().catch((e: unknown) => {
       pendiente = null;
@@ -78,8 +77,9 @@ function perezoso<P>(importar: () => Promise<ComponentType<P>>): () => Promise<C
     }));
 }
 
-// El visor de evidencia (con su hoja de estilos), el detalle de un abogado y los diálogos de corregir viajan aparte:
-// solo se descargan al abrirlos (el detalle, en cuanto el texto tiene nombres marcados).
+// El visor de evidencia (con su hoja de estilos), el detalle de una cita o de un abogado y los diálogos de corregir viajan aparte:
+// solo se descargan al abrirlos (los detalles, en cuanto el texto tiene marcas).
+const cargarDetalleCita = perezoso(() => import("./detalleCita"));
 const cargarDetalleApoderado = perezoso(() => import("./PopoverApoderado").then((m) => m.PopoverApoderado));
 const cargarVisor = perezoso(() => import("./VisorEvidencia").then((m) => m.default));
 const cargarAjuste = perezoso(() => import("./DialogoAjuste").then((m) => m.default));
@@ -137,6 +137,7 @@ export default function Borrador({ caso }: PropsVista) {
   const [DialogoAjuste, setDialogoAjuste] = useState<ComponentType<PropsDialogoAjuste> | null>(null);
   const [DialogoCorrecciones, setDialogoCorrecciones] = useState<ComponentType<PropsDialogoCorrecciones> | null>(null);
   const [DialogoConflictos, setDialogoConflictos] = useState<ComponentType<PropsDialogoConflictos> | null>(null);
+  const [detalleCita, setDetalleCita] = useState<typeof import("./detalleCita") | null>(null);
   const [PopoverApoderado, setPopoverApoderado] = useState<ComponentType<PropsPopoverApoderado> | null>(null);
   const [ediciones, setEdiciones] = useState<EdicionesRespuesta | null>(null);
   const [editando, setEditando] = useState(false);
@@ -515,7 +516,20 @@ export default function Borrador({ caso }: PropsVista) {
     if (abridor?.isConnected) abridor.focus({ preventScroll: true });
   }, [visor]);
 
-  // Con nombres marcados el detalle se descarga de antemano; si falla, se vuelve a intentar al pulsar un nombre.
+  // Con marcas en el texto los detalles se descargan de antemano; si falla, se vuelve a intentar al pulsar una marca.
+  const citaElegida = seleccionada?.tipo === "cita";
+  const conCitas = citasPorId.size > 0;
+  useEffect(() => {
+    if ((!conCitas && !citaElegida) || detalleCita) return;
+    cargarDetalleCita().then(
+      setDetalleCita,
+      () => {
+        if (!citaElegida) return;
+        setSeleccionada((actual) => (actual?.tipo === "cita" ? null : actual));
+        mostrarToast("No se pudo abrir el detalle de la cita. Revise la conexión y vuelva a intentarlo.", { tipo: "error" });
+      },
+    );
+  }, [conCitas, citaElegida, detalleCita]);
   const apoderadoElegido = seleccionada?.tipo === "apoderado";
   useEffect(() => {
     if ((!conMarcas && !apoderadoElegido) || PopoverApoderado) return;
@@ -531,7 +545,7 @@ export default function Borrador({ caso }: PropsVista) {
 
   // El título se enfoca al abrir el detalle, no cada vez que el sondeo de /apoderados trae un objeto nuevo.
   const claveSeleccion = seleccionada ? `${seleccionada.tipo}:${seleccionada.id}` : null;
-  const hayDetalle = cita !== null || (abogado !== null && PopoverApoderado !== null);
+  const hayDetalle = (cita !== null && detalleCita !== null) || (abogado !== null && PopoverApoderado !== null);
   useEffect(() => {
     if (hayDetalle && ancla) tituloDetalle.current?.focus({ preventScroll: true });
   }, [claveSeleccion, hayDetalle, ancla]);
@@ -868,14 +882,16 @@ export default function Borrador({ caso }: PropsVista) {
             alApoderado={alApoderado}
             edicion={ediciones && editable ? { caso, activa: modoEdicion, piezas: ediciones.piezas, conflictos: conflictos.map((c) => c.pieza), recargar, alSucio: setSucio } : undefined}
           />
-          {cita && ancla && columna.current && (
-            <PopoverCita
+          {cita && ancla && columna.current && detalleCita && (
+            <detalleCita.PopoverCita
               cita={cita}
               motivos={motivos}
               ancla={ancla}
               contenedor={columna.current}
               titulo={tituloDetalle}
               onCerrar={() => cerrarDetalle(true)}
+              caso={caso}
+              alCambiar={recargar}
             />
           )}
           {abogado && ancla && columna.current && PopoverApoderado && (
@@ -915,6 +931,7 @@ export default function Borrador({ caso }: PropsVista) {
           pestana={pestana}
           alPestana={setPestana}
           apoderados={apoderados}
+          confirmar={detalleCita ? (c) => <detalleCita.ConfirmarCita caso={caso} cita={c} alCambiar={recargar} /> : undefined}
         />
       </div>
       <div class="bor-velo" hidden={!panelAbierto} onClick={() => cerrarPanel(true)} />

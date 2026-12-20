@@ -414,6 +414,14 @@ describe("construirRevision", () => {
     expect(items.find((i) => i.clave === claveDe("c3"))?.linea).toBe("No aparece en el dataset de la Corte Constitucional.");
   });
 
+  it("la cita que el juez confirmó cuenta como comprobada pero su línea dice quién la confirmó", () => {
+    const citas: CitaVista[] = [
+      { id: "z8", texto: "t", fuente: "sentencia T-1 de 2020", cobertura: 0.6, estado: "verificada", detalle: "Confirmada por el juez: lo aceptó.", confirmada: true },
+    ];
+    const [item] = construirRevision(citas, null, [], {});
+    expect(item).toMatchObject({ nivel: "ok", linea: "Confirmada por el juez · pasaje que eligió el sistema" });
+  });
+
   it("cita sin motivos usa la etiqueta del estado y sin fuente usa el id", () => {
     const citas: CitaVista[] = [{ id: "z9", texto: "t", fuente: "", cobertura: null, estado: "revisar", detalle: null }];
     const [item] = construirRevision(citas, null, [], {});

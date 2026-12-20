@@ -1,0 +1,4 @@
+.bor-confirmar { display: grid; gap: 0.6rem; margin-top: 0.75rem; padding-top: 0.75rem; border-top: 1px solid var(--linea); }
+.bor-confirmar p { margin: 0; font-size: 0.86rem; line-height: 1.45; color: var(--tinta); }
+.bor-confirmar .btn { width: 100%; padding: 0.5rem 0.9rem; font-size: 0.9rem; }
+.bor-confirmar .bor-confirmar-error { color: #8a2018; }
