@@ -1,14 +1,18 @@
 import type {
+  Alcance,
   Causal,
   DecisionCuerpo,
   DerechoForm,
   DisposicionDerecho,
   DisposicionReparo,
+  EntidadSel,
   Formulario,
   Hallazgo,
   OrdenForm,
   PayloadDecision,
+  PronunciamientoForm,
   Resultado,
+  Sentido,
   SustitutivaApi,
   SustitutivaForm,
   Unidad,
@@ -33,6 +37,17 @@ export const CARENCIAS: readonly (readonly [SustitutivaApi, string])[] = [
   ["CARENCIA_HECHO_SUPERADO", "Hecho superado"],
   ["CARENCIA_DANO_CONSUMADO", "Daño consumado"],
   ["CARENCIA_SOBREVINIENTE", "Situación sobreviniente"],
+];
+
+export const ALCANCES: readonly (readonly [Alcance, string])[] = [
+  ["TOTAL", "Toda la sentencia"],
+  ["PARCIAL", "Solo un numeral o aspecto"],
+];
+
+export const SENTIDOS: readonly (readonly [Sentido, string])[] = [
+  ["NEGAR", "Negar el amparo"],
+  ["AMPARAR", "Amparar"],
+  ["IMPROCEDENTE", "Declarar improcedente"],
 ];
 
 export const CAUSALES: readonly (readonly [Causal, string])[] = [
@@ -70,6 +85,7 @@ export const MSG = {
   eje: "Falta el eje: 2 a 5 líneas con el porqué de la decisión.",
   sinOrdenes: "Si se ampara, hay que indicar al menos una orden.",
   derechosAmparar: "Al amparar, deje al menos un derecho en «Ampara» (si no hay ninguno, agréguelo en «Otro derecho»).",
+  alcance: "Con un alcance parcial, complete «en cuanto…» con lo que se revoca o modifica de la sentencia.",
   ordenIncompleta: "Cada orden necesita destinatario y conducta.",
   plazo: "El plazo de cada orden debe ser mayor que cero.",
   plazoEntero: "El plazo de cada orden debe ser un número entero.",
@@ -115,6 +131,53 @@ export function esPlaceholderDecididoPor(nombre: string): boolean {
 export function limpiarTexto(texto: string): string {
   return texto.replace(/\u258E/g, " ").replace(/\s+/g, " ").trim();
 }
+
+export const admiteAmpliado = (f: Formulario): boolean => f.resultado === "REVOCAR" || f.resultado === "MODIFICAR";
+
+export interface ParteDelCaso {
+  nombre: string;
+  rol: "Accionada" | "Vinculada";
+}
+
+/** Las partes del caso que ofrece «Frente a»: accionadas y vinculadas, sin repetir. */
+export function partesDelCaso(payload: PayloadDecision | null): ParteDelCaso[] {
+  const vistas = new Set<string>();
+  const partes: ParteDelCaso[] = [];
+  for (const [lista, rol] of [[payload?.accionadas, "Accionada"], [payload?.vinculadas, "Vinculada"]] as const) {
+    for (const nombre of lista ?? []) {
+      const limpio = limpiarTexto(nombre);
+      if (!limpio || vistas.has(limpio.toLowerCase())) continue;
+      vistas.add(limpio.toLowerCase());
+      partes.push({ nombre: limpio, rol });
+    }
+  }
+  return partes;
+}
+
+/** Marca o desmarca una entidad (por su nombre en el caso). */
+export const alternarEntidad = (lista: EntidadSel[], nombre: string): EntidadSel[] =>
+  lista.some((e) => e.nombre === nombre) ? lista.filter((e) => e.nombre !== nombre) : [...lista, { nombre, texto: "" }];
+
+export function agregarEntidad(lista: EntidadSel[], nombre: string): EntidadSel[] {
+  const limpio = limpiarTexto(nombre);
+  return !limpio || lista.some((e) => e.nombre.toLowerCase() === limpio.toLowerCase()) ? lista : [...lista, { nombre: limpio, texto: "" }];
+}
+
+export const corregirEntidad = (lista: EntidadSel[], nombre: string, texto: string): EntidadSel[] =>
+  lista.map((e) => (e.nombre === nombre ? { ...e, texto } : e));
+
+/** Cómo viaja la entidad: lo que el juez corrigió o, si no, el nombre del caso (el servidor le antepone «el» o «la»). */
+const entidadEnviada = (e: EntidadSel): string => limpiarTexto(e.texto) || e.nombre;
+
+export function agregarPronunciamiento(f: Formulario): Formulario {
+  const nuevo: PronunciamientoForm = { id: f.siguienteId, sentido: "NEGAR", frente: [] };
+  return { ...f, pronunciamientos: [...f.pronunciamientos, nuevo], siguienteId: f.siguienteId + 1 };
+}
+
+export const editarPronunciamiento = (f: Formulario, id: number, parche: Partial<PronunciamientoForm>): Formulario => ({
+  ...f,
+  pronunciamientos: f.pronunciamientos.map((p) => (p.id === id ? { ...p, ...parche } : p)),
+});
 
 const ORDINALES = ["PRIMERO", "SEGUNDO", "TERCERO", "CUARTO", "QUINTO", "SEXTO", "SÉPTIMO", "OCTAVO", "NOVENO"];
 const DECENAS = ["", "DÉCIMO", "VIGÉSIMO", "TRIGÉSIMO"];
@@ -191,6 +254,13 @@ export function formularioInicial(payload: PayloadDecision | null, juez: string)
     organo: "",
     respectoDe: "",
     hechosRef: "",
+    alcance: "TOTAL",
+    numeral: "",
+    enCuanto: "",
+    frente: [],
+    pronunciamientos: [],
+    confirmaResto: false,
+    puntos: "",
     notificar: true,
     remitir: true,
     generarFormato: true,
@@ -213,6 +283,14 @@ const esApi = (s: SustitutivaForm): s is SustitutivaApi => s !== "" && s !== "CA
 const ordenEnBlanco = (o: OrdenForm) => !o.destinatario.trim() && !o.conducta.trim();
 
 export const admiteOrdenes = (f: Formulario): boolean => sustitutivaEfectiva(f) !== "";
+
+const sentidosAdicionales = (f: Formulario): Sentido[] => (admiteAmpliado(f) ? f.pronunciamientos.map((p) => p.sentido) : []);
+
+/** Los derechos se piden al amparar o negar, también en un pronunciamiento adicional. */
+export function usaDerechos(f: Formulario): boolean {
+  const s = sustitutivaEfectiva(f);
+  return s === "AMPARAR" || s === "NEGAR" || sentidosAdicionales(f).some((x) => x === "AMPARAR" || x === "NEGAR");
+}
 
 /** Al negar, los derechos pasan a «Niega»; al volver a amparar sin ninguno en «Ampara», regresan a «Ampara» (un amparo parcial armado
  *  se conserva). Los «Sin pronunciamiento» no se tocan. */
@@ -253,11 +331,13 @@ export function clavesVigentes(f: Formulario): string[] {
   const k = ["resultado"];
   if (f.resultado && f.resultado !== "CONFIRMAR") k.push("sustitutiva");
   if (sustitutivaEfectiva(f) === "AMPARAR" && f.derechos.some((d) => d.disposicion === "NIEGA")) k.push("negacion");
+  if (admiteAmpliado(f)) f.pronunciamientos.forEach((p) => k.push(`pronunciamiento#${p.id}`));
   if (admiteOrdenes(f)) f.ordenes.forEach((o) => k.push(`orden#${o.id}`));
   if (lineas(f.prevenir).length) k.push("prevenir");
   if (lineas(f.desvincular).length) k.push("desvincular");
   if (f.compulsa) k.push("compulsa");
   f.libres.forEach((l) => k.push(`libre#${l.id}`));
+  if (admiteAmpliado(f) && (f.confirmaResto || lineas(f.puntos).length)) k.push("confirmacion");
   if (f.notificar) k.push("notificar");
   if (f.remitir) k.push("remitir");
   return k;
@@ -277,12 +357,13 @@ export function aClaveApi(f: Formulario, interna: string): string {
   const [tipo = "", id = ""] = interna.split("#");
   if (tipo === "orden") return `orden:${indiceDe(f.ordenes, id)}`;
   if (tipo === "libre") return `libre:${indiceDe(f.libres, id)}`;
+  if (tipo === "pronunciamiento") return `pronunciamiento:${indiceDe(f.pronunciamientos, id)}`;
   return interna;
 }
 
 export function aClaveInterna(f: Formulario, api: string): string | null {
   const [tipo = "", i = ""] = api.split(":");
-  const lista = tipo === "orden" ? f.ordenes : tipo === "libre" ? f.libres : null;
+  const lista = tipo === "orden" ? f.ordenes : tipo === "libre" ? f.libres : tipo === "pronunciamiento" ? f.pronunciamientos : null;
   if (!lista) return api;
   const item = lista[Number(i)];
   return item ? `${tipo}#${item.id}` : null;
@@ -308,17 +389,25 @@ export function plazoEnviado(o: OrdenForm, mismo: boolean): number {
 
 export function aDecision(f: Formulario): DecisionCuerpo {
   const sustitutiva = sustitutivaEfectiva(f);
-  const aplicanDerechos = sustitutiva === "AMPARAR" || sustitutiva === "NEGAR";
   const respecto = f.respectoDe.trim();
   const organo = f.organo.trim();
+  const ampliado = admiteAmpliado(f);
+  const frente = ampliado ? f.frente.map(entidadEnviada) : [];
+  const puntos = ampliado ? lineas(f.puntos).map(limpiarTexto) : [];
   return {
     accion: "decidir",
     resultado: f.resultado || null,
+    ...(ampliado && f.alcance === "PARCIAL" ? { alcance: { tipo: "PARCIAL" as const, numeral: limpiarTexto(f.numeral), en_cuanto: limpiarTexto(f.enCuanto) } } : {}),
     sustitutiva: esApi(sustitutiva) ? sustitutiva : null,
     causal: sustitutiva === "IMPROCEDENTE" && f.causal ? f.causal : null,
+    ...(frente.length ? { frente_a: frente } : {}),
+    ...(ampliado && f.pronunciamientos.length
+      ? { pronunciamientos: f.pronunciamientos.map((p) => ({ sentido: p.sentido, frente_a: p.frente.map(entidadEnviada) })) }
+      : {}),
+    ...(ampliado && (f.confirmaResto || puntos.length) ? { confirmacion: { en_lo_demas: f.confirmaResto, puntos } } : {}),
     eje: limpiarTexto(f.eje),
     por_reparo: f.reparos.map((r) => ({ reparo_id: r.id, disposicion: r.disposicion, nota: limpiarTexto(r.nota) })),
-    derechos: aplicanDerechos ? f.derechos.filter((d) => d.nombre.trim()).map((d) => ({ derecho: d.nombre.trim(), disposicion: d.disposicion })) : [],
+    derechos: usaDerechos(f) ? f.derechos.filter((d) => d.nombre.trim()).map((d) => ({ derecho: d.nombre.trim(), disposicion: d.disposicion })) : [],
     ordenes: admiteOrdenes(f)
       ? f.ordenes.map((o) => ({
           mismo_termino: o.mismo,
@@ -351,8 +440,10 @@ export function validar(d: DecisionCuerpo): Hallazgo[] {
   if (!d.resultado) e.push({ campo: "resultado", mensaje: MSG.resultado });
   if (!d.sustitutiva && d.resultado !== "CONFIRMAR") e.push({ campo: "sustitutiva", mensaje: MSG.sustitutiva });
   if (!d.eje) e.push({ campo: "eje", mensaje: MSG.eje });
-  if (d.sustitutiva === "AMPARAR" && !d.ordenes.length) e.push({ campo: "ordenes", mensaje: MSG.sinOrdenes });
-  if (d.sustitutiva === "AMPARAR" && !d.derechos.some((x) => x.disposicion === "AMPARA")) e.push({ campo: "derechos", mensaje: MSG.derechosAmparar });
+  if (d.alcance && !d.alcance.en_cuanto) e.push({ campo: "alcance.en_cuanto", mensaje: MSG.alcance });
+  const ampara = d.sustitutiva === "AMPARAR" || Boolean(d.pronunciamientos?.some((p) => p.sentido === "AMPARAR"));
+  if (ampara && !d.ordenes.length) e.push({ campo: "ordenes", mensaje: MSG.sinOrdenes });
+  if (ampara && !d.derechos.some((x) => x.disposicion === "AMPARA")) e.push({ campo: "derechos", mensaje: MSG.derechosAmparar });
   const terminos = conTerminoPrevio(d.ordenes, d.orden_numerales);
   d.ordenes.forEach((o, i) => {
     if (!o.destinatario) e.push({ campo: `ordenes.${i}.destinatario`, mensaje: MSG.ordenIncompleta });
@@ -422,6 +513,7 @@ export function resumenCorto(h: Hallazgo): string {
   if (campo === "resultado") return "el resultado";
   if (campo === "sustitutiva") return mensaje === MSG.carencia ? "el tipo de carencia" : "la decisión sustitutiva";
   if (campo === "eje") return "el porqué";
+  if (campo === "alcance.en_cuanto") return "en cuanto a qué se revoca o modifica";
   if (campo === "ordenes") return "al menos una orden";
   if (campo === "derechos") return "al menos un derecho en «Ampara»";
   if (/^ordenes\.\d+\.(destinatario|conducta)$/.test(campo)) return "destinatario y conducta en cada orden";
@@ -457,6 +549,7 @@ export function idDeCampo(f: Formulario, campo: string): string | null {
     fecha_fallo: "dec-fecha-fallo",
     fecha_oficio: "dec-fecha-oficio",
     etiqueta_encabezado: "dec-etiqueta",
+    "alcance.en_cuanto": "dec-alcance-cuanto",
     ordenes: "dec-agregar-orden",
     "compulsa.respecto_de": "dec-compulsa-respecto",
     compulsa: "dec-compulsa-respecto",
@@ -475,7 +568,30 @@ export function sanear(crudo: unknown, payload: PayloadDecision | null, reinicia
     (r) => (!reiniciarReparos ? f.reparos.find((x) => x.id === r.id) : undefined) ?? { id: r.id, disposicion: disposicionDeReparo(f.resultado), nota: "" },
   );
   const causal = CAUSALES.some(([c]) => c === f.causal) ? f.causal : "";
-  return { ...f, causal, reparos, ...reconciliarDerechos(f, payload) };
+  const inicial = formularioInicial(null, "");
+  const ampliado = {
+    alcance: f.alcance === "PARCIAL" ? f.alcance : inicial.alcance,
+    numeral: typeof f.numeral === "string" ? f.numeral : inicial.numeral,
+    enCuanto: typeof f.enCuanto === "string" ? f.enCuanto : inicial.enCuanto,
+    frente: entidadesGuardadas(f.frente),
+    pronunciamientos: pronunciamientosGuardados(f.pronunciamientos),
+    confirmaResto: f.confirmaResto === true,
+    puntos: typeof f.puntos === "string" ? f.puntos : inicial.puntos,
+  };
+  return { ...f, ...ampliado, causal, reparos, ...reconciliarDerechos(f, payload) };
+}
+
+/** Un borrador guardado antes de existir estos campos no los trae; uno dañado no hace perder el resto del formulario. */
+function entidadesGuardadas(crudo: unknown): EntidadSel[] {
+  if (!Array.isArray(crudo)) return [];
+  return crudo.filter((e): e is EntidadSel => typeof e?.nombre === "string" && typeof e?.texto === "string");
+}
+
+function pronunciamientosGuardados(crudo: unknown): PronunciamientoForm[] {
+  if (!Array.isArray(crudo)) return [];
+  return crudo
+    .filter((p) => typeof p?.id === "number" && SENTIDOS.some(([s]) => s === p.sentido))
+    .map((p) => ({ id: p.id, sentido: p.sentido, frente: entidadesGuardadas(p.frente) }));
 }
 
 const normal = (s: string) => s.trim().replace(/\s+/g, " ").toLowerCase();

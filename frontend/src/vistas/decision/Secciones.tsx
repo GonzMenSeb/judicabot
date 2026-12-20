@@ -1,4 +1,3 @@
-import type { ComponentChildren } from "preact";
 import { useState } from "preact/hooks";
 import { FECHA_MAX, FECHA_MIN } from "../../estado/fechas";
 import { Boton, Chip } from "../../ui";
@@ -11,6 +10,8 @@ import {
   CARENCIAS,
   CAUSALES,
   fechaLarga,
+  admiteAmpliado,
+  usaDerechos,
   DISPOSICIONES_DERECHO,
   DISPOSICIONES_REPARO,
   elegirResultado,
@@ -22,87 +23,17 @@ import {
   UNIDADES,
   VERBOS,
 } from "./formulario";
+import { atributos, Campo, Casilla, Seccion } from "./campos";
+import type { Cambiar, PropsSeccion } from "./campos";
+import { Alcance, FrenteA, OtrosPronunciamientos } from "./Pronunciamientos";
+import type { ParteDelCaso } from "./formulario";
 import type { Causal, Formulario, OrdenForm, PayloadDecision, SustitutivaForm } from "./tipos";
 
-export type Cambiar = (fn: (f: Formulario) => Formulario) => void;
-
-export interface PropsSeccion {
-  f: Formulario;
-  cambiar: Cambiar;
-  err: (campo: string) => string | undefined;
-}
-
-function atributos(id: string, error?: string, ayuda?: boolean) {
-  const descripcion = [ayuda ? `${id}-ayuda` : "", error ? `${id}-error` : ""].filter(Boolean).join(" ");
-  return { id, "aria-invalid": error ? ("true" as const) : undefined, "aria-describedby": descripcion || undefined };
-}
-
-interface PropsCampo {
-  id: string;
-  etiqueta: string;
-  ayuda?: string;
-  error?: string | undefined;
-  class?: string;
-  children: ComponentChildren;
-}
-
-function Campo({ id, etiqueta, ayuda, error, class: clase, children }: PropsCampo) {
-  return (
-    <div class={`campo${clase ? ` ${clase}` : ""}`}>
-      <label for={id}>{etiqueta}</label>
-      {children}
-      {ayuda && <small id={`${id}-ayuda`}>{ayuda}</small>}
-      {error && (
-        <small class="dec-error" id={`${id}-error`}>
-          {error}
-        </small>
-      )}
-    </div>
-  );
-}
-
-interface PropsCasilla {
-  id: string;
-  checked: boolean;
-  onChange: (v: boolean) => void;
-  children: ComponentChildren;
-  disabled?: boolean;
-  nota?: string;
-  error?: string | undefined;
-}
-
-function Casilla({ id, checked, onChange, children, disabled, nota, error }: PropsCasilla) {
-  const descripcion = [nota ? `${id}-nota` : "", error ? `${id}-error` : ""].filter(Boolean).join(" ");
-  return (
-    <div class="dec-casilla">
-      <label class="dec-interr" for={id}>
-        <input id={id} type="checkbox" checked={checked} disabled={disabled} aria-invalid={error ? "true" : undefined} aria-describedby={descripcion || undefined} onChange={(e) => onChange(e.currentTarget.checked)} />
-        <span>{children}</span>
-      </label>
-      {nota && <small id={`${id}-nota`}>{nota}</small>}
-      {error && (
-        <small class="dec-error" id={`${id}-error`}>
-          {error}
-        </small>
-      )}
-    </div>
-  );
-}
-
-function Seccion({ titulo, sub, id, children, oculta }: { titulo: string; sub?: string; id: string; children: ComponentChildren; oculta?: boolean }) {
-  if (oculta) return null;
-  return (
-    <section class="dec-sec" aria-labelledby={`${id}-t`}>
-      <h2 id={`${id}-t`}>{titulo}</h2>
-      {sub && <p class="sub">{sub}</p>}
-      {children}
-    </section>
-  );
-}
+export type { Cambiar, PropsSeccion };
 
 const OPCIONES_CAUSAL: readonly (readonly [Causal | "", string])[] = [["", "Sin causal"], ...CAUSALES];
 
-export function QueDecide({ f, cambiar, err }: PropsSeccion) {
+export function QueDecide({ f, cambiar, err, partes }: PropsSeccion & { partes: ParteDelCaso[] }) {
   const noConfirma = f.resultado !== "" && f.resultado !== "CONFIRMAR";
   const enCarencia = f.sustitutiva === "CARENCIA" || f.sustitutiva.startsWith("CARENCIA_");
   const errResultado = err("resultado");
@@ -124,6 +55,7 @@ export function QueDecide({ f, cambiar, err }: PropsSeccion) {
           {errResultado}
         </small>
       )}
+      {admiteAmpliado(f) && <Alcance f={f} cambiar={cambiar} err={err} />}
       {noConfirma && (
         <div class="dec-hijo">
           <p class="dec-etiqueta" id="dec-sust-t">
@@ -174,6 +106,8 @@ export function QueDecide({ f, cambiar, err }: PropsSeccion) {
               </div>
             </div>
           )}
+          {f.sustitutiva !== "" && <FrenteA f={f} cambiar={cambiar} err={err} partes={partes} />}
+          {f.sustitutiva !== "" && <OtrosPronunciamientos f={f} cambiar={cambiar} err={err} partes={partes} />}
         </div>
       )}
       <Campo
@@ -222,7 +156,6 @@ export function Reparos({ f, cambiar, payload }: PropsSeccion & { payload: Paylo
 
 export function Derechos({ f, cambiar, err }: PropsSeccion) {
   const [nuevo, setNuevo] = useState("");
-  const sust = sustitutivaEfectiva(f);
   const agregar = () => {
     cambiar((x) => agregarDerecho(x, nuevo));
     setNuevo("");
@@ -232,7 +165,7 @@ export function Derechos({ f, cambiar, err }: PropsSeccion) {
       id="dec-derechos"
       titulo="Derechos invocados"
       sub="Se piden solo al amparar o negar. Para un amparo parcial elija «Amparar» y marque «Niega» en los derechos que no se amparan: saldrán en un numeral de negación."
-      oculta={sust !== "AMPARAR" && sust !== "NEGAR"}
+      oculta={!usaDerechos(f)}
     >
       {f.derechos.length === 0 && <p class="dec-vacio">No se recibieron derechos extraídos.</p>}
       {f.derechos.map((d, i) => (

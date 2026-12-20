@@ -7,7 +7,7 @@ from typing import Literal
 
 from tutela2 import radicado
 from tutela2.letras import fecha_corta, fecha_larga, numero_a_letras, numero_de_juzgado
-from tutela2.models import Compulsa, Decision, Metadatos, Orden, Plazo
+from tutela2.models import Compulsa, Decision, Metadatos, Orden, Plazo, con_texto
 
 SUBTITULO_COMPETENCIA = "Competencia"
 COMPETENCIA_1 = (
@@ -146,6 +146,9 @@ def encabezado_decision(decision: Decision | None) -> str:
     if not decision.resultado:
         return _falta("decisión")
     base = _RESULTADO_ENCABEZADO[decision.resultado]
+    if decision.usa_resuelve_ampliado():
+        # Con alcance parcial o varios pronunciamientos el encabezado resume el resultado frente al a quo, sin encadenar «Y NIEGA».
+        return f"{base} PARCIALMENTE" if decision.alcance_parcial and decision.resultado == "REVOCAR" else base
     if decision.resultado == "CONFIRMAR" or not decision.sustitutiva:
         return base
     extra = _SUSTITUTIVA_ENCABEZADO[decision.sustitutiva]
@@ -212,6 +215,19 @@ def con_articulo_definido(texto: str) -> str:
     if m := _ARTICULO_INICIAL.match(texto):
         return m.group(1).lower() + texto[len(m.group(1)) :]
     return f"{'la' if genero(texto) == 'f' else 'el'} {texto}"
+
+
+# Siglas y nombres de entidades que llevan «la»: el género de una entidad no se deduce de su primera palabra.
+_ENTIDADES_FEMENINAS = frozenset("eps ips arl adres dian ugpp uariv afp ese fuente".split())
+
+
+def articulo_entidad(texto: str) -> str:
+    """Antepone «el» o «la» al nombre de una entidad; respeta el artículo que ya traiga (así el juez corrige un género errado)."""
+    texto = texto.strip()
+    if m := _ARTICULO_INICIAL.match(texto):
+        return m.group(1).lower() + texto[len(m.group(1)) :]
+    primera = _sin_tildes(texto.split()[0]) if texto else ""
+    return f"{'la' if primera in _ENTIDADES_FEMENINAS or genero(texto) == 'f' else 'el'} {texto}"
 
 
 def contraer(prep: Literal["a", "de"], texto: str) -> str:
@@ -299,7 +315,28 @@ def _persona(md: Metadatos) -> tuple[str, str, str]:
     return trat, nombre, ident
 
 
+_NUMERAL_PREFIJO = re.compile(r"^(?:el\s+|los\s+)?numeral(?:es)?\s+", re.IGNORECASE)
+_VARIOS_NUMERALES = re.compile(r"\s(?:y|e|al|a)\s|[,;–-]", re.IGNORECASE)
+
+
+def _numeral_de_la_sentencia(texto: str) -> str:
+    """«primero» → «el numeral primero»; «primero y tercero» → «los numerales primero y tercero»."""
+    texto = _NUMERAL_PREFIJO.sub("", texto.strip()).strip()
+    return f"los numerales {texto}" if _VARIOS_NUMERALES.search(texto) else f"el numeral {texto}"
+
+
+def _resultado_parcial(d: Decision, md: Metadatos) -> Numeral:
+    verbo = "REVOCAR PARCIALMENTE" if d.resultado == "REVOCAR" else d.resultado or _falta("resultado")
+    sentencia = f"la sentencia proferida el {fecha_corta(md.fechas.fallo_a_quo)} por el {juzgado(md, 'cuerpo_numero')}"
+    objeto = f"{_numeral_de_la_sentencia(d.alcance.numeral)} de {sentencia}" if d.alcance.numeral.strip() else sentencia
+    en_cuanto = _sin_punto(d.alcance.en_cuanto) or _falta("alcance de la revocación")
+    texto = f"{verbo} {objeto}, exclusivamente en cuanto {en_cuanto}, de conformidad con lo expuesto en la parte motiva de este proveído."
+    return Numeral("resultado", texto, [verbo])
+
+
 def _resultado(d: Decision, md: Metadatos) -> Numeral:
+    if d.alcance_parcial:
+        return _resultado_parcial(d, md)
     verbo = d.resultado or _falta("resultado")
     a_quo = _sin_punto(md.resultado_a_quo) if md.resultado_a_quo else _falta("resultado del fallo de primera instancia")
     texto = (
@@ -309,13 +346,21 @@ def _resultado(d: Decision, md: Metadatos) -> Numeral:
     return Numeral("resultado", texto, [verbo])
 
 
-def _texto_negar(trat: str, nombre: str, derechos: list[str]) -> str:
+def _frente_a(entidades: list[str]) -> str:
+    """« frente a la Fuente Beta S.A. y el Operador Alfa S.A.» (solo la primera entidad contrae la preposición); vacío sin entidades."""
+    nombres = [articulo_entidad(e) for e in entidades if e.strip()]
+    if not nombres:
+        return ""
+    return " frente " + _lista_y([contraer("a", nombres[0]), *nombres[1:]])
+
+
+def _texto_negar(trat: str, nombre: str, derechos: list[str], frente: str = "") -> str:
     """El numeral que niega el amparo. Sin derechos con pronunciamiento es una negación general, sin «respecto de…»."""
     if not derechos:
-        return f"NEGAR el amparo solicitado por {trat}{nombre}, {_MOTIVO}"
+        return f"NEGAR el amparo solicitado por {trat}{nombre}{frente}, {_MOTIVO}"
     objeto = "del derecho fundamental" if len(derechos) == 1 else "de los derechos fundamentales"
     lista = _lista_y([con_articulo(x) for x in derechos])
-    return f"NEGAR el amparo solicitado por {trat}{nombre} respecto {objeto} {lista}, {_MOTIVO}"
+    return f"NEGAR el amparo solicitado por {trat}{nombre} respecto {objeto} {lista}{frente}, {_MOTIVO}"
 
 
 def _negacion_parcial(d: Decision, md: Metadatos) -> Numeral | None:
@@ -327,27 +372,49 @@ def _negacion_parcial(d: Decision, md: Metadatos) -> Numeral | None:
     return Numeral("negacion", _texto_negar(trat, nombre, negados), ["NEGAR"])
 
 
-def _sustitutiva(d: Decision, md: Metadatos) -> Numeral:
+def _pronunciar(
+    d: Decision, md: Metadatos, s: str | None, entidades: list[str], causal: str | None, clave: str, estricto: bool = False
+) -> Numeral:
+    """El numeral de una decisión sustitutiva. `estricto`: al negar solo cuentan los derechos marcados «Niega» (la compatibilidad
+    que niega los «Ampara» sin ninguno «Niega» es de la sustitutiva única, no de un pronunciamiento junto a otro que ampara)."""
     trat, nombre, ident = _persona(md)
-    s = d.sustitutiva
+    frente = _frente_a(entidades)
     if s == "AMPARAR":
         derechos = _derechos(d, md, "AMPARA")
         objeto = "el derecho fundamental" if len(derechos) == 1 else "los derechos fundamentales"
         lista = _lista_y([con_articulo(x) for x in derechos]) if derechos else _falta("derechos")
-        texto = f"AMPARAR {objeto} {lista} {contraer('de', trat + nombre)}{ident}"
+        texto = f"AMPARAR {objeto} {lista} {contraer('de', trat + nombre)}{ident}{',' if frente else ''}{frente}"
         texto = texto if texto.endswith(".") else texto + "."
-        return Numeral("sustitutiva", texto, ["AMPARAR", nombre])
+        return Numeral(clave, texto, ["AMPARAR", nombre])
     if s == "NEGAR":
-        return Numeral("sustitutiva", _texto_negar(trat, nombre, _derechos(d, md, "NIEGA")), ["NEGAR"])
+        negados = _con(d, "NIEGA") if estricto else _derechos(d, md, "NIEGA")
+        return Numeral(clave, _texto_negar(trat, nombre, negados, frente), ["NEGAR"])
     if s == "IMPROCEDENTE":
-        motivo = CAUSALES[d.causal][0] if d.causal in CAUSALES else _MOTIVO
-        texto = f"DECLARAR IMPROCEDENTE la acción de tutela promovida por {trat}{nombre}, {motivo}"
-        return Numeral("sustitutiva", texto, ["DECLARAR IMPROCEDENTE"])
+        motivo = CAUSALES[causal][0] if causal in CAUSALES else _MOTIVO
+        texto = f"DECLARAR IMPROCEDENTE la acción de tutela promovida por {trat}{nombre}{frente}, {motivo}"
+        return Numeral(clave, texto, ["DECLARAR IMPROCEDENTE"])
     if s in _CARENCIA:
         cabeza = f"DECLARAR LA CARENCIA ACTUAL DE OBJETO POR {_CARENCIA[s]}"
-        texto = f"{cabeza} en la acción de tutela promovida por {trat}{nombre}, {_MOTIVO}"
-        return Numeral("sustitutiva", texto, [cabeza])
-    return Numeral("sustitutiva", _falta("decisión sustitutiva"))
+        texto = f"{cabeza} en la acción de tutela promovida por {trat}{nombre}{frente}, {_MOTIVO}"
+        return Numeral(clave, texto, [cabeza])
+    return Numeral(clave, _falta("decisión sustitutiva"))
+
+
+def _sustitutiva(d: Decision, md: Metadatos) -> Numeral:
+    junto_a_un_amparo = any(p.sentido == "AMPARAR" for p in d.pronunciamientos)
+    return _pronunciar(d, md, d.sustitutiva, d.frente_a, d.causal, "sustitutiva", estricto=junto_a_un_amparo)
+
+
+def _confirmacion(d: Decision) -> Numeral | None:
+    """«CONFIRMAR en lo demás…» y/o «…singularmente en lo relativo a…» los puntos del a quo que el Despacho confirma."""
+    puntos = con_texto(d.confirmacion.puntos)
+    if d.confirmacion.vacia or not (puntos or d.confirmacion.en_lo_demas):
+        return None
+    verbo = "CONFIRMAR en lo demás" if d.confirmacion.en_lo_demas else "CONFIRMAR"
+    texto = f"{verbo} la providencia impugnada"
+    if puntos:
+        texto += f", singularmente en lo relativo {_lista_y([con_articulo(p) for p in puntos])}"
+    return Numeral("confirmacion", texto + ", de conformidad con lo expuesto en la parte motiva de este proveído.", [verbo])
 
 
 def _orden(i: int, o: Orden) -> Numeral:
@@ -387,6 +454,8 @@ def _estandar(d: Decision, md: Metadatos) -> dict[str, Numeral]:
         por_clave["sustitutiva"] = _sustitutiva(d, md)
         if (negacion := _negacion_parcial(d, md)) is not None:
             por_clave["negacion"] = negacion
+        for i, p in enumerate(d.pronunciamientos):
+            por_clave[f"pronunciamiento:{i}"] = _pronunciar(d, md, p.sentido, p.frente_a, None, f"pronunciamiento:{i}", estricto=True)
     for i, o in enumerate(d.ordenes):
         por_clave[f"orden:{i}"] = _orden(i, o)
     if d.prevenir:
@@ -411,6 +480,8 @@ def _estandar(d: Decision, md: Metadatos) -> dict[str, Numeral]:
         por_clave["compulsa"] = Numeral("compulsa", texto, ["COMPULSAR COPIAS"])
     for i, t in enumerate(d.numerales_libres):
         por_clave[f"libre:{i}"] = _libre(i, t)
+    if d.resultado != "CONFIRMAR" and (confirmacion := _confirmacion(d)) is not None:
+        por_clave["confirmacion"] = confirmacion
     if d.numerales.notificar:
         texto = (
             "NOTIFICAR esta providencia a las partes por el medio más expedito, de conformidad con lo "

@@ -12,6 +12,9 @@ export type SustitutivaForm = SustitutivaApi | "CARENCIA" | "";
 export type DisposicionReparo = "ACOGE" | "DESESTIMA" | "ACOGE_PARCIAL" | "REFORMULA" | "ABSORBIDO";
 export type DisposicionDerecho = "AMPARA" | "NIEGA" | "SIN_PRONUNCIAMIENTO";
 export type Causal = "COSA_JUZGADA" | "SUBSIDIARIEDAD";
+export type Alcance = "TOTAL" | "PARCIAL";
+/** Lo que decide un pronunciamiento adicional (la interfaz no ofrece la carencia actual de objeto). */
+export type Sentido = "NEGAR" | "AMPARAR" | "IMPROCEDENTE";
 export type Verbo = "ORDENAR" | "PREVENIR" | "ADVERTIR";
 export type Unidad = "horas_habiles" | "dias_habiles" | "horas" | "dias";
 
@@ -30,6 +33,9 @@ export interface PayloadDecision {
   impugnantes?: string[];
   derechos_invocados?: string[];
   pruebas_nuevas_2a?: string[];
+  /** Las partes del caso, de las que salen las entidades de «Frente a». Los casos anteriores pueden no traerlas. */
+  accionadas?: string[];
+  vinculadas?: string[];
   fecha_hoy?: string;
   errores?: string[];
 }
@@ -82,6 +88,18 @@ export interface ReparoForm {
   tocada?: boolean;
 }
 
+/** Una entidad marcada en «Frente a»: `nombre` es como consta en el caso; `texto`, si el juez lo corrigió, como se escribe en el RESUELVE. */
+export interface EntidadSel {
+  nombre: string;
+  texto: string;
+}
+
+export interface PronunciamientoForm {
+  id: number;
+  sentido: Sentido;
+  frente: EntidadSel[];
+}
+
 export interface Formulario {
   resultado: Resultado | "";
   sustitutiva: SustitutivaForm;
@@ -99,6 +117,16 @@ export interface Formulario {
   organo: string;
   respectoDe: string;
   hechosRef: string;
+  /** Con revocar o modificar: toda la sentencia o solo un numeral o aspecto («en cuanto…»). */
+  alcance: Alcance;
+  numeral: string;
+  enCuanto: string;
+  /** Entidades a las que alcanza la decisión sustitutiva; vacío = sin «frente a». */
+  frente: EntidadSel[];
+  pronunciamientos: PronunciamientoForm[];
+  /** «CONFIRMAR en lo demás» y los puntos del a quo que se confirman (uno por línea). */
+  confirmaResto: boolean;
+  puntos: string;
   notificar: boolean;
   remitir: boolean;
   generarFormato: boolean;
@@ -124,8 +152,12 @@ export interface OrdenCuerpo {
 export interface DecisionCuerpo {
   accion: "decidir";
   resultado: Resultado | null;
+  alcance?: { tipo: "PARCIAL"; numeral: string; en_cuanto: string };
   sustitutiva: SustitutivaApi | null;
   causal: Causal | null;
+  frente_a?: string[];
+  pronunciamientos?: { sentido: Sentido; frente_a: string[] }[];
+  confirmacion?: { en_lo_demas: boolean; puntos: string[] };
   eje: string;
   por_reparo: { reparo_id: string; disposicion: DisposicionReparo; nota: string }[];
   derechos: { derecho: string; disposicion: DisposicionDerecho }[];

@@ -567,7 +567,7 @@ class DatosAuto(_SinControl):
         return v
 
 
-CLAVES_NUMERAL = ("resultado", "sustitutiva", "negacion", "prevenir", "desvincular", "compulsa", "notificar", "remitir")
+CLAVES_NUMERAL = ("resultado", "sustitutiva", "negacion", "prevenir", "desvincular", "compulsa", "confirmacion", "notificar", "remitir")
 
 
 class NumeralesEstandar(BaseModel):
@@ -599,12 +599,35 @@ MSG_DERECHOS_NEGAR_AMPARA = (
     "Con «Negar el amparo» no aparecen en el RESUELVE los derechos en «Ampara»: {lista}. "
     "Para amparar unos derechos y negar otros, elija «Amparar» y marque «Niega» en los que se niegan."
 )
+MSG_ALCANCE_SIN_CUANTO = "Con un alcance parcial, complete «en cuanto…» con lo que se revoca o modifica de la sentencia."
+MSG_CONFIRMAR_CON_AMPLIADO = (
+    "Con «Confirmar» se confirma toda la sentencia: no admite alcance parcial, «frente a», otros pronunciamientos ni puntos "
+    "confirmados. Elija «Revocar» o «Modificar», o quite esos campos."
+)
+MSG_PRONUNCIAMIENTO_SIN_SENTIDO = "El pronunciamiento {n} no indica qué se decide (AMPARAR, NEGAR, ...)."
+MSG_PUNTO_VACIO = "Hay un punto a confirmar vacío."
+MSG_EN_LO_DEMAS_TOTAL = (
+    "Con «Revocar» toda la sentencia no queda nada que confirmar: elija «Solo un numeral o aspecto» en el alcance "
+    "o quite la confirmación."
+)
+MSG_SIN_FRENTE_A = (
+    "Hay varios pronunciamientos y {lista} no indica{n} frente a quién se decide: sin entidad, el numeral abarca a todas "
+    "las partes. Indique a quién alcanza cada uno."
+)
+MSG_ENTIDAD_REPETIDA = "{entidad} aparece en más de un pronunciamiento."
 
 
 def colapsar_texto(v: Any) -> Any:
     if not isinstance(v, str):
         return v
     return _ESPACIOS.sub(" ", limpiar_control(v).replace(_BLOQUE_CITADO, " ")).strip()
+
+
+def _colapsar_en_listas(items: list[Any], clave: str) -> list[Any]:
+    return [
+        {**x, clave: [colapsar_texto(t) for t in x[clave]]} if isinstance(x, dict) and isinstance(x.get(clave), list) else x
+        for x in items
+    ]
 
 
 def _colapsar_en(items: Any, clave: str) -> Any:
@@ -625,6 +648,14 @@ def normalizar_decision(d: Any) -> Any:
     for campo, clave in (("por_reparo", "nota"), ("ordenes", "conducta")):
         if campo in salida:
             salida[campo] = _colapsar_en(salida[campo], clave)
+    if isinstance(salida.get("alcance"), dict):
+        salida["alcance"] = {k: colapsar_texto(v) if k in ("numeral", "en_cuanto") else v for k, v in salida["alcance"].items()}
+    if isinstance(salida.get("confirmacion"), dict) and isinstance(salida["confirmacion"].get("puntos"), list):
+        salida["confirmacion"] = {**salida["confirmacion"], "puntos": [colapsar_texto(t) for t in salida["confirmacion"]["puntos"]]}
+    if isinstance(salida.get("frente_a"), list):
+        salida["frente_a"] = [colapsar_texto(t) for t in salida["frente_a"]]
+    if isinstance(salida.get("pronunciamientos"), list):
+        salida["pronunciamientos"] = _colapsar_en_listas(salida["pronunciamientos"], "frente_a")
     return salida
 
 
@@ -645,6 +676,43 @@ SustitutivaDecision = Literal[
 ]
 
 
+class Alcance(BaseModel):
+    """Qué parte de la sentencia de primera instancia revoca o modifica el Despacho; sin parcial, toda ella."""
+
+    tipo: Literal["TOTAL", "PARCIAL"] = "TOTAL"
+    numeral: str = ""
+    en_cuanto: str = ""
+
+
+class Pronunciamiento(BaseModel):
+    """Otro pronunciamiento de la decisión, dirigido a las entidades de ``frente_a``."""
+
+    sentido: Optional[SustitutivaDecision] = None
+    frente_a: list[str] = []
+
+
+class Confirmacion(BaseModel):
+    """Lo que el Despacho confirma del a quo: «en lo demás» y/o puntos concretos (la desvinculación, la temeridad…)."""
+
+    en_lo_demas: bool = False
+    puntos: list[str] = []
+
+    @property
+    def vacia(self) -> bool:
+        return not self.en_lo_demas and not any(p.strip() for p in self.puntos)
+
+
+_EXTENSIONES_DEL_RESUELVE = ("alcance", "frente_a", "pronunciamientos", "confirmacion")
+
+
+def con_texto(items: list[str]) -> list[str]:
+    return [x.strip() for x in items if x.strip()]
+
+
+def _sin_articulo_de_entidad(texto: str) -> str:
+    return re.sub(r"^(?:el|la|los|las)\s+", "", _ESPACIOS.sub(" ", texto.strip()), flags=re.IGNORECASE).casefold()
+
+
 def _lista_ids(ids: list[str]) -> str:
     return ", ".join(ids[:-1]) + f" y {ids[-1]}" if len(ids) > 1 else ids[0]
 
@@ -653,8 +721,11 @@ class Decision(_SinControl):
     accion: Literal["decidir", "rehacer_apertura", "rehacer_consideraciones"]
     instruccion: str = ""
     resultado: Optional[ResultadoDecision] = None
+    alcance: Alcance = Alcance()
     sustitutiva: Optional[SustitutivaDecision] = None
     causal: Optional[str] = None
+    frente_a: list[str] = []
+    pronunciamientos: list[Pronunciamiento] = []
     eje: str = ""
     por_reparo: list[DisposicionReparo] = []
     derechos: list[DisposicionDerecho] = []
@@ -662,6 +733,7 @@ class Decision(_SinControl):
     desvincular: list[str] = []
     prevenir: list[str] = []
     compulsa: Optional[Compulsa] = None
+    confirmacion: Confirmacion = Confirmacion()
     numerales: NumeralesEstandar = NumeralesEstandar()
     decidido_por: str = ""
     previo_sha256: str = ""
@@ -688,7 +760,43 @@ class Decision(_SinControl):
             nueva = [_colapsado(x, clave) for x in vieja]
             if any(a is not b for a, b in zip(nueva, vieja)):
                 setattr(self, campo, nueva)
+        alcance = self.alcance.model_copy(
+            update={"numeral": colapsar_texto(self.alcance.numeral), "en_cuanto": colapsar_texto(self.alcance.en_cuanto)}
+        )
+        if alcance != self.alcance:
+            self.alcance = alcance
+        frente = [colapsar_texto(t) for t in self.frente_a]
+        if frente != self.frente_a:
+            self.frente_a = frente
+        puntos = [colapsar_texto(t) for t in self.confirmacion.puntos]
+        if puntos != self.confirmacion.puntos:
+            self.confirmacion = self.confirmacion.model_copy(update={"puntos": puntos})
+        pronunciamientos = [
+            p.model_copy(update={"frente_a": [colapsar_texto(t) for t in p.frente_a]}) if any(colapsar_texto(t) != t for t in p.frente_a) else p
+            for p in self.pronunciamientos
+        ]
+        if any(a is not b for a, b in zip(pronunciamientos, self.pronunciamientos)):
+            self.pronunciamientos = pronunciamientos
         return self
+
+    @property
+    def alcance_parcial(self) -> bool:
+        return self.resultado in ("REVOCAR", "MODIFICAR") and self.alcance.tipo == "PARCIAL"
+
+    def sentidos(self) -> list[str]:
+        """Lo que el Despacho decide en lugar del a quo: la sustitutiva y el sentido de cada otro pronunciamiento, sin repetir."""
+        return list(dict.fromkeys(s for s in (self.sustitutiva, *(p.sentido for p in self.pronunciamientos)) if s))
+
+    def usa_resuelve_ampliado(self) -> bool:
+        """¿Usa alguna de las extensiones del RESUELVE (alcance parcial, «frente a», otros pronunciamientos, confirmación)?"""
+        if self.resultado in (None, "CONFIRMAR"):
+            return False
+        return self.alcance_parcial or bool(con_texto(self.frente_a) or self.pronunciamientos) or not self.confirmacion.vacia
+
+    def extensiones_vacias(self) -> set[str]:
+        """Los campos de las extensiones del RESUELVE que siguen en su valor por defecto: el modelo del caso concreto no los ve."""
+        defecto = Decision(accion=self.accion)
+        return {c for c in _EXTENSIONES_DEL_RESUELVE if getattr(self, c) == getattr(defecto, c)}
 
     def advertencias(self) -> list[str]:
         if self.accion != "decidir":
@@ -699,11 +807,32 @@ class Decision(_SinControl):
             avisos.append(MSG_DECIDIDO_POR_VACIO)
         elif _SEPARADORES.sub(" ", nombre.lower().translate(_SIN_TILDES)).strip() in DECIDIDO_POR_PLACEHOLDERS:
             avisos.append(MSG_DECIDIDO_POR_PLACEHOLDER)
-        if self.sustitutiva == "NEGAR" and self.resultado != "CONFIRMAR":
+        if self.sustitutiva == "NEGAR" and self.resultado != "CONFIRMAR" and "AMPARAR" not in self.sentidos():
             amparados = [x.derecho for x in self.derechos if x.disposicion == "AMPARA"]
             if amparados and any(x.disposicion == "NIEGA" for x in self.derechos):
                 avisos.append(MSG_DERECHOS_NEGAR_AMPARA.format(lista=", ".join(amparados)))
         avisos += self._reparos_contra_el_resultado()
+        avisos += self._avisos_del_resuelve()
+        return avisos
+
+    def _avisos_del_resuelve(self) -> list[str]:
+        if self.resultado in (None, "CONFIRMAR"):
+            return []
+        avisos: list[str] = []
+        if self.resultado == "REVOCAR" and self.alcance.tipo == "TOTAL" and not self.confirmacion.vacia:
+            avisos.append(MSG_EN_LO_DEMAS_TOTAL)
+        grupos = [(f"«{self.sustitutiva}»" if self.sustitutiva else "el pronunciamiento principal", self.frente_a)]
+        grupos += [(f"«{p.sentido}»" if p.sentido else "un pronunciamiento", p.frente_a) for p in self.pronunciamientos]
+        if len(grupos) > 1 and self.pronunciamientos:
+            sin = [nombre for nombre, entidades in grupos if not con_texto(entidades)]
+            if sin:
+                avisos.append(MSG_SIN_FRENTE_A.format(lista=" y ".join(dict.fromkeys(sin)), n="" if len(sin) == 1 else "n"))
+        vistas: dict[str, list[str]] = {}
+        for _, entidades in grupos:
+            for e in dict.fromkeys(con_texto(entidades)):
+                vistas.setdefault(_sin_articulo_de_entidad(e), []).append(e)
+        repetidas = [nombres[0] for nombres in vistas.values() if len(nombres) > 1]
+        avisos += [MSG_ENTIDAD_REPETIDA.format(entidad=e[0].upper() + e[1:]) for e in repetidas]
         return avisos
 
     def _reparos_contra_el_resultado(self) -> list[str]:
@@ -740,7 +869,7 @@ class Decision(_SinControl):
         pref, _, i = k.partition(":")
         if not i.isdigit():
             return False
-        n = {"orden": len(self.ordenes), "libre": len(self.numerales_libres)}.get(pref)
+        n = {"orden": len(self.ordenes), "libre": len(self.numerales_libres), "pronunciamiento": len(self.pronunciamientos)}.get(pref)
         return n is not None and int(i) < n
 
     def errores(self) -> list[str]:
@@ -754,16 +883,26 @@ class Decision(_SinControl):
                 e.append("Falta la decisión sustitutiva (AMPARAR, NEGAR, ...).")
             if not self.eje.strip():
                 e.append("Falta el eje: 2 a 5 líneas con el porqué de la decisión.")
-            if self.sustitutiva == "AMPARAR" and not self.ordenes:
+            amparo = "AMPARAR" in self.sentidos()
+            if amparo and not self.ordenes:
                 e.append("Si se ampara, hay que indicar al menos una orden.")
             if (
-                self.sustitutiva == "AMPARAR"
+                amparo
                 and self.resultado != "CONFIRMAR"
                 and self.derechos
                 and not any(x.disposicion == "AMPARA" for x in self.derechos)
             ):
                 # Sin derechos en la decisión el RESUELVE usa los invocados de los metadatos, que aquí no se conocen.
                 e.append(MSG_DERECHOS_AMPARAR)
+            if self.resultado == "CONFIRMAR" and (
+                self.alcance.tipo == "PARCIAL" or con_texto(self.frente_a) or self.pronunciamientos or not self.confirmacion.vacia
+            ):
+                e.append(MSG_CONFIRMAR_CON_AMPLIADO)
+            if self.alcance_parcial and not self.alcance.en_cuanto.strip():
+                e.append(MSG_ALCANCE_SIN_CUANTO)
+            e += [MSG_PRONUNCIAMIENTO_SIN_SENTIDO.format(n=i) for i, p in enumerate(self.pronunciamientos, 1) if not p.sentido]
+            if any(not t.strip() for t in self.confirmacion.puntos):
+                e.append(MSG_PUNTO_VACIO)
             por_clave = {f"orden:{i}": i for i in range(len(self.ordenes))}
             claves = dict.fromkeys([*self.orden_numerales, *por_clave])
             con_termino = False

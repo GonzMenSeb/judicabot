@@ -5,12 +5,17 @@ import {
   aDecision,
   advertenciasLocales,
   agregarDerecho,
+  agregarEntidad,
   agregarLibre,
   agregarOrden,
+  agregarPronunciamiento,
+  alternarEntidad,
   clavesOrdenadas,
   clavesVigentes,
   combinar,
+  corregirEntidad,
   disposicionDeReparo,
+  editarPronunciamiento,
   elegirResultado,
   elegirSustitutiva,
   esPlaceholderDecididoPor,
@@ -22,9 +27,11 @@ import {
   MSG,
   moverClave,
   ordinal,
+  partesDelCaso,
   plazoEnviado,
   resumenCorto,
   sanear,
+  usaDerechos,
   validar,
 } from "./formulario";
 import { partirNegritas } from "./Resuelve";
@@ -693,5 +700,183 @@ describe("disposición de los reparos según el resultado (#54)", () => {
     const confirmando = elegirResultado({ ...inicial(), reparos: [] }, "CONFIRMAR");
     const f = sanear(confirmando, payload);
     expect(f?.reparos.map((r) => [r.id, r.disposicion])).toEqual([["R1", "DESESTIMA"], ["R2", "DESESTIMA"]]);
+  });
+});
+
+describe("RESUELVE ampliado (#253): alcance, frente a, otros pronunciamientos y confirmación", () => {
+  const NUEVOS = ["alcance", "frente_a", "pronunciamientos", "confirmacion"];
+  const conPartes: PayloadDecision = { ...payload, accionadas: ["Fuente Beta S.A.", "Operador Alfa S.A.", "fuente beta s.a."], vinculadas: ["Entidad Delta", " Operador Alfa S.A. "] };
+
+  it("un formulario sin los campos nuevos viaja idéntico: ninguno de ellos aparece en el cuerpo", () => {
+    const cuerpo = aDecision(completo());
+    for (const campo of NUEVOS) expect(cuerpo).not.toHaveProperty(campo);
+    expect(aDecision({ ...completo(), alcance: "TOTAL", numeral: "primero", enCuanto: "ignorado", frente: [], pronunciamientos: [], confirmaResto: false, puntos: "  \n " })).toEqual(cuerpo);
+  });
+
+  it("partesDelCaso ofrece accionadas y luego vinculadas, sin repetir ni vaciar", () => {
+    expect(partesDelCaso(conPartes)).toEqual([
+      { nombre: "Fuente Beta S.A.", rol: "Accionada" },
+      { nombre: "Operador Alfa S.A.", rol: "Accionada" },
+      { nombre: "Entidad Delta", rol: "Vinculada" },
+    ]);
+    expect(partesDelCaso(null)).toEqual([]);
+    expect(partesDelCaso(payload)).toEqual([]);
+    expect(partesDelCaso({ ...payload, accionadas: ["  ", "A\n  B"] })).toEqual([{ nombre: "A B", rol: "Accionada" }]);
+  });
+
+  describe("alcance parcial", () => {
+    const parcial = (extra: Partial<Formulario> = {}): Formulario => ({ ...completo(), alcance: "PARCIAL", numeral: " primero ", enCuanto: " declaró  la cosa juzgada ", ...extra });
+
+    it("viaja con el numeral y el «en cuanto» limpios, solo al revocar o modificar", () => {
+      expect(aDecision(parcial()).alcance).toEqual({ tipo: "PARCIAL", numeral: "primero", en_cuanto: "declaró la cosa juzgada" });
+      expect(aDecision(parcial({ resultado: "MODIFICAR" })).alcance?.tipo).toBe("PARCIAL");
+      expect(aDecision(parcial({ resultado: "CONFIRMAR" }))).not.toHaveProperty("alcance");
+      expect(aDecision(parcial({ resultado: "" }))).not.toHaveProperty("alcance");
+    });
+
+    it("sin «en cuanto» es un hallazgo del campo; con él, no", () => {
+      expect(hallazgosLocales(parcial({ enCuanto: "  " })).map((h) => h.campo)).toEqual(["alcance.en_cuanto"]);
+      expect(mensajes(parcial({ enCuanto: "  " }))).toEqual([MSG.alcance]);
+      expect(hallazgosLocales(parcial())).toEqual([]);
+      expect(hallazgosLocales({ ...parcial({ enCuanto: "" }), alcance: "TOTAL" })).toEqual([]);
+      expect(hallazgosLocales(parcial({ enCuanto: "", resultado: "CONFIRMAR", sustitutiva: "" }))).toEqual([]);
+    });
+
+    it("el hallazgo se resume y enfoca el campo", () => {
+      const h = { campo: "alcance.en_cuanto", mensaje: MSG.alcance };
+      expect(resumenCorto(h)).toBe("en cuanto a qué se revoca o modifica");
+      expect(idDeCampo(parcial(), "alcance.en_cuanto")).toBe("dec-alcance-cuanto");
+    });
+  });
+
+  describe("entidades", () => {
+    it("se marcan, se desmarcan, no se repiten y se pueden corregir", () => {
+      let lista = alternarEntidad([], "Fuente Beta S.A.");
+      lista = alternarEntidad(lista, "Operador Alfa S.A.");
+      expect(lista.map((e) => e.nombre)).toEqual(["Fuente Beta S.A.", "Operador Alfa S.A."]);
+      expect(alternarEntidad(lista, "Fuente Beta S.A.").map((e) => e.nombre)).toEqual(["Operador Alfa S.A."]);
+      expect(agregarEntidad(lista, "  operador alfa s.a. ")).toBe(lista);
+      expect(agregarEntidad(lista, "   ")).toBe(lista);
+      expect(agregarEntidad(lista, " la EPS\n Épsilon ").map((e) => e.nombre)).toEqual(["Fuente Beta S.A.", "Operador Alfa S.A.", "la EPS Épsilon"]);
+      expect(corregirEntidad(lista, "Fuente Beta S.A.", "la Fuente Beta S.A.")[0]).toEqual({ nombre: "Fuente Beta S.A.", texto: "la Fuente Beta S.A." });
+    });
+
+    it("«frente a» viaja con lo corregido por el juez o, si no, con el nombre del caso", () => {
+      let f: Formulario = { ...completo(), sustitutiva: "NEGAR", frente: [{ nombre: "Fuente Beta S.A.", texto: " la Fuente  Beta S.A. " }, { nombre: "Operador Alfa S.A.", texto: "" }] };
+      expect(aDecision(f).frente_a).toEqual(["la Fuente Beta S.A.", "Operador Alfa S.A."]);
+      f = { ...f, resultado: "CONFIRMAR", sustitutiva: "" };
+      expect(aDecision(f)).not.toHaveProperty("frente_a");
+    });
+  });
+
+  describe("otros pronunciamientos", () => {
+    const con = (): Formulario => {
+      const f = agregarPronunciamiento({ ...completo(), sustitutiva: "NEGAR", ordenes: [] });
+      return editarPronunciamiento(f, f.siguienteId - 1, { frente: [{ nombre: "Operador Gamma S.A.", texto: "" }] });
+    };
+
+    it("nace «Negar el amparo», con un id propio, y se edita sin tocar los demás", () => {
+      const f = agregarPronunciamiento(agregarPronunciamiento(completo()));
+      expect(f.pronunciamientos.map((p) => [p.sentido, p.frente])).toEqual([["NEGAR", []], ["NEGAR", []]]);
+      expect(new Set(f.pronunciamientos.map((p) => p.id)).size).toBe(2);
+      const [a, b] = f.pronunciamientos;
+      const g = editarPronunciamiento(f, a!.id, { sentido: "IMPROCEDENTE" });
+      expect(g.pronunciamientos.map((p) => p.sentido)).toEqual(["IMPROCEDENTE", "NEGAR"]);
+      expect(g.pronunciamientos[1]).toBe(b);
+    });
+
+    it("viajan con su sentido y sus entidades, solo al revocar o modificar", () => {
+      const f = con();
+      expect(aDecision(f).pronunciamientos).toEqual([{ sentido: "NEGAR", frente_a: ["Operador Gamma S.A."] }]);
+      expect(aDecision({ ...f, resultado: "MODIFICAR" }).pronunciamientos).toHaveLength(1);
+      expect(aDecision({ ...f, resultado: "CONFIRMAR", sustitutiva: "" })).not.toHaveProperty("pronunciamientos");
+    });
+
+    it("los derechos se piden si un pronunciamiento adicional ampara o niega, aunque la sustitutiva sea otra", () => {
+      const base: Formulario = { ...completo(), sustitutiva: "IMPROCEDENTE", ordenes: [] };
+      expect(usaDerechos(base)).toBe(false);
+      expect(aDecision(base).derechos).toEqual([]);
+      for (const sentido of ["NEGAR", "AMPARAR"] as const) {
+        const f = { ...agregarPronunciamiento(base) };
+        const g = editarPronunciamiento(f, f.siguienteId - 1, { sentido });
+        expect(usaDerechos(g)).toBe(true);
+        expect(aDecision(g).derechos.length).toBeGreaterThan(0);
+      }
+      const solo = editarPronunciamiento(agregarPronunciamiento(base), base.siguienteId, { sentido: "IMPROCEDENTE" });
+      expect(usaDerechos(solo)).toBe(false);
+      expect(usaDerechos({ ...agregarPronunciamiento({ ...base, resultado: "CONFIRMAR" }), resultado: "CONFIRMAR" })).toBe(false);
+    });
+
+    it("un pronunciamiento que ampara exige orden y un derecho en «Ampara», como el amparo principal", () => {
+      const base = elegirSustitutiva({ ...completo(), ordenes: [] }, "NEGAR");
+      const f = agregarPronunciamiento(base);
+      const g = editarPronunciamiento(f, f.siguienteId - 1, { sentido: "AMPARAR" });
+      expect(hallazgosLocales(g).map((h) => h.campo).sort()).toEqual(["derechos", "ordenes"]);
+      const h = { ...agregarOrden(g), derechos: g.derechos.map((d) => ({ ...d, disposicion: "AMPARA" as const })) };
+      const orden = h.ordenes[0]!;
+      expect(hallazgosLocales({ ...h, ordenes: [{ ...orden, destinatario: "el Operador Alfa S.A.", conducta: "responda" }] })).toEqual([]);
+    });
+
+    it("las claves de los numerales nuevos pasan de la interfaz al servidor y vuelven", () => {
+      const f = { ...con(), confirmaResto: true };
+      const id = f.pronunciamientos[0]!.id;
+      expect(clavesVigentes(f)).toEqual(["resultado", "sustitutiva", `pronunciamiento#${id}`, "confirmacion", "notificar", "remitir"].filter((k) => k !== "negacion"));
+      expect(aClaveApi(f, `pronunciamiento#${id}`)).toBe("pronunciamiento:0");
+      expect(aClaveInterna(f, "pronunciamiento:0")).toBe(`pronunciamiento#${id}`);
+      expect(aClaveInterna(f, "pronunciamiento:3")).toBeNull();
+      expect(aClaveApi(f, "confirmacion")).toBe("confirmacion");
+      const movida = moverClave(f, "confirmacion", -2);
+      expect(aDecision(movida).orden_numerales).toEqual(["resultado", "confirmacion", "sustitutiva", "pronunciamiento:0", "notificar", "remitir"]);
+    });
+
+    it("con «Confirmar» no hay numerales de pronunciamiento ni de confirmación", () => {
+      const f = { ...con(), resultado: "CONFIRMAR" as const, confirmaResto: true };
+      expect(clavesVigentes(f)).toEqual(["resultado", "notificar", "remitir"]);
+    });
+  });
+
+  describe("confirmación", () => {
+    it("«en lo demás» y los puntos, una línea cada uno y sin renglones vacíos", () => {
+      const f: Formulario = { ...completo(), confirmaResto: true, puntos: " la desvinculación de la ADRES \n\n la abstención  de sanciones \n" };
+      expect(aDecision(f).confirmacion).toEqual({ en_lo_demas: true, puntos: ["la desvinculación de la ADRES", "la abstención de sanciones"] });
+      expect(aDecision({ ...f, confirmaResto: false }).confirmacion).toEqual({ en_lo_demas: false, puntos: ["la desvinculación de la ADRES", "la abstención de sanciones"] });
+      expect(aDecision({ ...f, confirmaResto: false, puntos: "  " })).not.toHaveProperty("confirmacion");
+      expect(aDecision({ ...f, resultado: "CONFIRMAR", sustitutiva: "" })).not.toHaveProperty("confirmacion");
+    });
+
+    it("el numeral es vigente solo con algo que confirmar, y va antes de notificar", () => {
+      const f = completo();
+      expect(clavesVigentes(f)).not.toContain("confirmacion");
+      expect(clavesVigentes({ ...f, confirmaResto: true }).slice(-3)).toEqual(["confirmacion", "notificar", "remitir"]);
+      expect(clavesVigentes({ ...f, puntos: "la temeridad" })).toContain("confirmacion");
+    });
+  });
+
+  describe("borradores guardados", () => {
+    const antiguo = () => {
+      const { alcance, numeral, enCuanto, frente, pronunciamientos, confirmaResto, puntos, ...resto } = completo();
+      void [alcance, numeral, enCuanto, frente, pronunciamientos, confirmaResto, puntos];
+      return resto;
+    };
+
+    it("uno anterior a estos campos se lee con ellos en su valor vacío y se envía como antes", () => {
+      const f = sanear(antiguo(), payload);
+      expect(f).not.toBeNull();
+      expect(f).toMatchObject({ alcance: "TOTAL", numeral: "", enCuanto: "", frente: [], pronunciamientos: [], confirmaResto: false, puntos: "" });
+      expect(aDecision(f!)).toEqual(aDecision(completo()));
+    });
+
+    it("uno con los campos dañados no se pierde: solo se descartan los que no valen", () => {
+      const dañado = { ...completo(), alcance: "MEDIO", numeral: 3, frente: "x", pronunciamientos: [{ id: "a", sentido: "NEGAR" }, { id: 7, sentido: "TUTELAR" }, { id: 8, sentido: "NEGAR", frente: [{ nombre: "A", texto: "" }, 5] }], confirmaResto: "si", puntos: null };
+      const f = sanear(dañado, payload);
+      expect(f).toMatchObject({ alcance: "TOTAL", numeral: "", frente: [], confirmaResto: false, puntos: "" });
+      expect(f?.pronunciamientos).toEqual([{ id: 8, sentido: "NEGAR", frente: [{ nombre: "A", texto: "" }] }]);
+      expect(f?.eje).toBe(completo().eje);
+    });
+
+    it("uno con los campos nuevos los conserva", () => {
+      const nuevo = { ...completo(), alcance: "PARCIAL" as const, numeral: "primero", enCuanto: "x", frente: [{ nombre: "A", texto: "la A" }], confirmaResto: true, puntos: "la temeridad", pronunciamientos: [{ id: 40, sentido: "IMPROCEDENTE" as const, frente: [{ nombre: "B", texto: "" }] }] };
+      expect(sanear(JSON.parse(JSON.stringify(nuevo)), payload)).toMatchObject(nuevo);
+    });
   });
 });

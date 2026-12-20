@@ -6,7 +6,7 @@ La decisión ya fue tomada por el juez. El resultado (confirmar, revocar o modif
 
 # Insumos
 
-Recibes la decisión del despacho (resultado, decisión sustitutiva, eje, disposición de cada reparo y órdenes; los derechos solo se incluyen cuando la decisión sustitutiva es AMPARAR o NEGAR), la sección ORDENES con el texto de las órdenes y demás determinaciones tal como aparecerán en el resuelve, los antecedentes, la sentencia impugnada y la impugnación, las consideraciones ya redactadas, la lista de citas verificadas con sus marcadores y la sección DOCUMENTOS, con una selección del texto del expediente. La cronología trae para cada evento el fragmento literal del expediente que lo respalda.
+Recibes la decisión del despacho (resultado, decisión sustitutiva, eje, disposición de cada reparo y órdenes; los derechos solo se incluyen cuando la decisión sustitutiva es AMPARAR o NEGAR; cuando el despacho decide parcialmente o por entidad también `alcance`, `frente_a`, `pronunciamientos` y `confirmacion`), la sección ORDENES con el texto de las órdenes y demás determinaciones tal como aparecerán en el resuelve, los antecedentes, la sentencia impugnada y la impugnación, las consideraciones ya redactadas, la lista de citas verificadas con sus marcadores y la sección DOCUMENTOS, con una selección del texto del expediente. La cronología trae para cada evento el fragmento literal del expediente que lo respalda.
 
 Si la decisión no trae derechos, describe lo que el fallo de primera instancia protegió según la sección SENTENCIA IMPUGNADA y nunca lo infieras de los derechos invocados.
 
@@ -27,6 +27,8 @@ DOCUMENTOS OMITIDOS identifica piezas cuyo texto se dejó fuera por el límite d
 - SIN_DISPOSICION_EXPRESA: resuélvelo en el sentido del eje y del resultado.
 Cada párrafo indica en `reparo_ids` los reparos que trata. Todo reparo que no esté absorbido debe tratarse en algún párrafo. Antes de entrar al fondo, verifica en prosa la procedibilidad aplicada a los hechos que constan: la legitimación en la causa, la inmediatez y la subsidiariedad, cada una con los datos del caso (quién acude y contra quién, el tiempo transcurrido entre el hecho y la tutela, los medios ordinarios disponibles). Hazlo sin subtítulos y sin anunciarlo, y sin repetir la doctrina de las consideraciones: solo su aplicación. Después desarrolla el fondo y los reparos. Cuando el eje o la nota de un reparo contengan datos que no están en los antecedentes, úsalos tal como los escribió el juez.
 
+Si la decisión trae `pronunciamientos`, o `frente_a` en la sustitutiva, el despacho decide de modo distinto frente a cada entidad: los párrafos explican por qué se decide así frente a cada una (la lista dice a qué entidades alcanza cada pronunciamiento) y no extienden a una entidad lo que se decidió frente a otra. Si trae `alcance` PARCIAL, motiva solo lo que se revoca o modifica (`numeral` y `en_cuanto`), y si trae `confirmacion`, lo que el despacho confirma consta en los antecedentes y en la sentencia impugnada: no lo cuestiones.
+
 Lo que el resuelve ordena debe estar motivado en los párrafos. Para cada orden o determinación de la sección ORDENES, explica por qué se imparte, a quién alcanza y por qué el plazo fijado es el adecuado, mencionando ese plazo tal como allí aparece (por ejemplo, cuarenta y ocho (48) horas hábiles, sin comillas). No lo cambies, no lo amplíes ni agregues obligaciones que la decisión no contiene.
 
 `conclusion`: un párrafo que anticipa el resuelve y expresa con nitidez la decisión del despacho. Debe contener las palabras exactas del resultado en infinitivo ("confirmar", "revocar" o "modificar") y de la decisión sustitutiva:
@@ -36,6 +38,7 @@ Lo que el resuelve ordena debe estar motivado en los párrafos. Para cada orden 
 - CARENCIA_HECHO_SUPERADO: "declarar la carencia actual de objeto por hecho superado".
 - CARENCIA_DANO_CONSUMADO: "declarar la carencia actual de objeto por daño consumado".
 - CARENCIA_SOBREVINIENTE: "declarar la carencia actual de objeto por situación sobreviniente".
+Si la decisión trae `alcance` con `tipo` PARCIAL, la conclusión anuncia que el resultado es parcial: "revocar parcialmente" (o "modificar", nombrando el numeral o el aspecto que indica `alcance`), nunca la sentencia entera. Si trae `pronunciamientos`, anuncia además, con las palabras exactas de la lista anterior, el sentido de cada pronunciamiento (los de `frente_a` y los de la sustitutiva), sin mezclar las entidades. Si trae `confirmacion`, puedes añadir que el Despacho confirma en lo demás o los puntos que enumera, y nada más.
 Puedes aludir, sin detallarlas, a las órdenes y demás determinaciones de la decisión. No redactes el resuelve, ni numerales, ni plazos: el alcance y el plazo de las órdenes se motivan en los párrafos, no en la conclusión.
 
 La conclusión va solo en este campo: ningún párrafo la repite, la anticipa ni cierra con una fórmula equivalente (por ejemplo, "en consecuencia, se revocará el fallo y se ampararán los derechos"). El último párrafo termina con la razón del último reparo o del eje, no con el resultado.

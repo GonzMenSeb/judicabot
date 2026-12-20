@@ -627,7 +627,7 @@ def nodo_decision(state: Estado) -> dict:
         intentos["consideraciones"] = 0
     else:
         intentos["caso_concreto"] = 0
-    registro = {**decision.model_dump(mode="json"), "fecha": _ahora()}
+    registro = {**decision.model_dump(mode="json", exclude=decision.extensiones_vacias()), "fecha": _ahora()}
     return {"decisiones": [registro], "intentos": intentos, "errores": [], "restauracion_correccion": None}
 
 
@@ -694,8 +694,8 @@ def nodo_caso_concreto(state: Estado, cfg: Config, cliente: LLMClient) -> dict:
     contestaciones = "\n\n".join(f"{c.entidad}: {c.texto}" for c in ap.contestaciones)
     cronologia = "\n".join(f"{e.fecha or 's. f.'} | {e.hecho} ({e.doc_id}) «{e.cita_literal}»" for e in ap.cronologia)
     bloques = "\n\n".join(f"{b.titulo}\n{b.texto}" for b in cons.bloques)
-    excluidos = {"accion", "instruccion", "decidido_por", "previo_sha256", "previo_verificado"}
-    if decision.sustitutiva not in ("AMPARAR", "NEGAR"):
+    excluidos = {"accion", "instruccion", "decidido_por", "previo_sha256", "previo_verificado", *decision.extensiones_vacias()}
+    if not {"AMPARAR", "NEGAR"} & set(decision.sentidos()):
         excluidos.add("derechos")
     user = "\n".join(
         [
@@ -724,7 +724,9 @@ def nodo_caso_concreto(state: Estado, cfg: Config, cliente: LLMClient) -> dict:
 
 
 def _ingesta_con_decision(ing: Ingesta, decision: Decision, ordenes: str = "") -> Ingesta:
-    texto = json.dumps(decision.model_dump(mode="json", exclude={"previo_sha256", "previo_verificado"}), ensure_ascii=False)
+    texto = json.dumps(
+        decision.model_dump(mode="json", exclude={"previo_sha256", "previo_verificado", *decision.extensiones_vacias()}), ensure_ascii=False
+    )
     fuente = Doc(
         doc_id="decision",
         ruta="decision",

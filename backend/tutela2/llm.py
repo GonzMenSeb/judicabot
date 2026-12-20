@@ -764,11 +764,20 @@ class FakeClient:
                 )
             )
         resultado = _VERBO_RESULTADO.get(decision.get("resultado"), "resolver sobre")
-        sustitutiva = _VERBO_SUSTITUTIVA.get(decision.get("sustitutiva"), "resolver lo pertinente")
+        parcial = (decision.get("alcance") or {}).get("tipo") == "PARCIAL" and decision.get("resultado") in ("REVOCAR", "MODIFICAR")
+        sentidos = [decision.get("sustitutiva"), *(p.get("sentido") for p in decision.get("pronunciamientos") or [])]
+        acciones = [
+            f"{resultado}{' parcialmente' if parcial else ''} el fallo de primera instancia",
+            *(["confirmarlo en lo demás"] if (decision.get("confirmacion") or {}).get("en_lo_demas") else []),
+            *dict.fromkeys(_VERBO_SUSTITUTIVA.get(s, "resolver lo pertinente") for s in sentidos if s or not decision.get("pronunciamientos")),
+        ]
+        conclusion = "En consecuencia, el Despacho considera que debe " + (
+            acciones[0] if len(acciones) == 1 else ", ".join(acciones[:-1]) + " y " + acciones[-1]
+        )
         return CasoConcretoLLM(
             problema_juridico="Corresponde al Despacho determinar si la decisión de primera instancia se ajusta a la Constitución y a la ley a la luz de los reparos formulados por el impugnante.",
             parrafos=parrafos,
-            conclusion=f"En consecuencia, el Despacho considera que debe {resultado} el fallo de primera instancia y {sustitutiva}.",
+            conclusion=conclusion + ".",
         )
 
     def _apoderados(self, secs: dict[str, str]) -> ApoderadosLLM:

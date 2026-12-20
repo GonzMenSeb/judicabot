@@ -406,6 +406,17 @@ DECISIONES_RECHAZADAS = [
     pytest.param(_con_plazo(1.5), ["ordenes.0.plazo.n"], "El plazo de cada orden debe ser un número entero.", id="plazo-decimal"),
     pytest.param({"accion": "rehacer_apertura"}, ["instruccion"], None, id="rehacer-sin-instruccion"),
     pytest.param({**DECISION_COMPLETA, "eje": ""}, ["eje"], "Falta el eje: 2 a 5 líneas con el porqué de la decisión.", id="sin-eje"),
+    pytest.param(
+        {**DECISION_COMPLETA, "alcance": {"tipo": "PARCIAL", "numeral": "primero"}}, ["alcance.en_cuanto"],
+        "Con un alcance parcial, complete «en cuanto…» con lo que se revoca o modifica de la sentencia.", id="alcance-parcial-sin-en-cuanto",
+    ),
+    pytest.param({**DECISION_COMPLETA, "pronunciamientos": [{"frente_a": ["el Operador Alfa S.A."]}]}, ["pronunciamientos.0.sentido"], None, id="pronunciamiento-sin-sentido"),
+    pytest.param({**DECISION_COMPLETA, "pronunciamientos": [{"sentido": "TUTELAR"}]}, ["pronunciamientos.0.sentido"], None, id="pronunciamiento-con-sentido-inventado"),
+    pytest.param({**DECISION_COMPLETA, "confirmacion": {"puntos": ["la temeridad", " "]}}, ["confirmacion.puntos.1"], "Hay un punto a confirmar vacío.", id="punto-confirmado-vacio"),
+    pytest.param(
+        {**DECISION_COMPLETA, "resultado": "CONFIRMAR", "sustitutiva": None, "ordenes": [], "confirmacion": {"en_lo_demas": True}}, ["resultado"], None,
+        id="confirmar-toda-la-sentencia-con-confirmacion",
+    ),
 ]
 
 
