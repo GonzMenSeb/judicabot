@@ -175,7 +175,7 @@ def test_metadatos_y_alertas_desde_el_estado():
 
 def test_campos_y_claves_del_resumen_son_consistentes():
     assert CAMPOS == resumen_caso.CLAVES | {"id", "job_activo", "vence", "dias_restantes", "mismo_radicado"}
-    assert resumen_caso.VERSION == 4
+    assert resumen_caso.VERSION == 5
     sintetico = resumen_caso.campos_desde_estado({"estado": "revision", "resumen": {"metadatos": {}}})
     assert set(sintetico) | {"nombre", "n_insumos", "actualizado", "creado", "termino"} == resumen_caso.CLAVES
 
@@ -322,7 +322,7 @@ def test_un_cache_de_la_version_3_se_reconstruye_con_los_dos_radicados(caso, lla
     assert llamadas_estado["n"] == antes + 1
     assert resumen["radicado"] == "05001400900120260000101"
     assert resumen["radicado_1a"] == "05001400900120260000100"
-    assert _cache(caso)["v"] == 4
+    assert _cache(caso)["v"] == resumen_caso.VERSION
 
 
 def test_con_la_version_vigente_pero_sin_las_claves_nuevas_tambien_se_reconstruye(caso, llamadas_estado):

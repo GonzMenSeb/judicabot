@@ -214,12 +214,63 @@ def _mensaje_error(error: Any) -> str:
     return texto
 
 
-def _a_medias(etapa: str, fallas: str) -> str:
+def _a_medias(etapa: str, fallas: str, *, al_terminar: bool = False) -> str:
     fallas = fallas.strip()
     if fallas and fallas[-1] not in ".!?":
         fallas += "."
     reanudar = "" if "Continuar" in fallas else "Use «Continuar» para reanudarlo."
-    return " ".join(p for p in (f"El proceso quedó a medias en {etapa}.", fallas, reanudar) if p)
+    donde = f"al terminar {etapa}" if al_terminar else f"en {etapa}"
+    return " ".join(p for p in (f"El proceso quedó a medias {donde}.", fallas, reanudar) if p)
+
+
+NODO_FINAL = "ensamblar"
+
+
+def _grafo_cerrado(snap: Any) -> bool:
+    """El grafo llegó a su fin y ese fin ya está en un checkpoint propio.
+
+    LangGraph guarda lo que devuelve un nodo (``put_writes``) y, en otra transacción, el checkpoint del paso siguiente
+    (``put``). Si el proceso muere entre las dos, ``get_state`` no trae ``next`` (todas las tareas de ese paso ya tienen su
+    resultado) pero sí las tareas, con sus resultados ya aplicados a los valores: se ve igual que un grafo terminado.
+    Solo el último nodo lleva a ese estado por su cuenta; cualquier otra tarea sin cerrar es un paso que aún no terminó.
+    """
+    return not snap.next and all(t.name == NODO_FINAL for t in snap.tasks)
+
+
+def _decision_guardada(caso_dir: Path) -> Decision | None:
+    """La decisión de decision.json si el archivo existe, se puede interpretar y es una decisión que decide el caso (acción, resultado y eje); si no, ``None``.
+
+    No vuelve a aplicar ``Decision.errores()``: parte de esas reglas dependen de la fecha de hoy y un fallo ya generado no
+    puede dejar de estar terminado porque pase el tiempo.
+    """
+    try:
+        decision = Decision.model_validate_json((caso_dir / "decision.json").read_bytes())
+    except (OSError, ValueError):
+        return None
+    return decision if decision.accion == "decidir" and decision.resultado and decision.eje.strip() else None
+
+
+SIN_DECISION = (
+    "El proceso de este caso figura como terminado, pero no hay una decisión guardada que lo respalde (el archivo de la "
+    "decisión falta o no se puede leer). No se da por terminado ni se puede generar el fallo. "
+    "Avise a quien administra la herramienta antes de volver a procesar los documentos."
+)
+SALIDAS_FALTANTES = (
+    "La decisión quedó registrada, pero faltan archivos finales en esta carpeta. "
+    "Pida al administrador recuperar las salidas de este caso de una copia completa. "
+    "No vuelva a procesar los documentos."
+)
+
+
+def _decision_faltante(valores: dict, caso_dir: Path) -> bool:
+    """Si un grafo cerrado no tiene la decisión que lo respalda: ni en el historial ni en decision.json."""
+    decisiones = valores.get("decisiones") or []
+    return not decisiones or (decisiones[-1] or {}).get("accion") != "decidir" or _decision_guardada(caso_dir) is None
+
+
+def _salidas_faltantes(valores: dict, caso_dir: Path) -> bool:
+    existentes = set(salidas.listar(caso_dir))
+    return bool(set(valores.get("salidas") or {}) - existentes) or not salidas.hay_fallo(existentes)
 
 
 def _clasificar(snap: Any) -> tuple[str, dict | None, str | None]:
@@ -229,9 +280,31 @@ def _clasificar(snap: Any) -> tuple[str, dict | None, str | None]:
     if snap.next:
         fallas = "; ".join(_mensaje_error(t.error) for t in snap.tasks if t.error)
         return "error", None, _a_medias(", ".join(_ETAPAS.get(n, n) for n in snap.next), fallas)
+    if not _grafo_cerrado(snap):
+        return "error", None, _a_medias(", ".join(_ETAPAS.get(t.name, t.name) for t in snap.tasks), "", al_terminar=True)
     if snap.values:
         return "terminado", None, None
     return "sin_iniciar", None, None
+
+
+def _clasificar_caso(snap: Any, caso_dir: Path) -> tuple[str, dict | None, str | None]:
+    """El estado del caso: lo que dice el checkpoint, y «terminado» solo con la decisión que lo respalda.
+
+    Con los archivos finales perdidos el caso sigue terminado para las órdenes que los vuelven a armar (regenerar el fallo,
+    rehacer el caso concreto); ``_clasificar_visible`` es lo que se le muestra a quien revisa.
+    """
+    estado, payload, error = _clasificar(snap)
+    if estado == "terminado" and _decision_faltante(dict(snap.values), caso_dir):
+        return "error", None, SIN_DECISION
+    return estado, payload, error
+
+
+def _clasificar_visible(snap: Any, caso_dir: Path) -> tuple[str, dict | None, str | None]:
+    """El estado que se muestra: «terminado» exige además los archivos finales que el historial registra y el .docx del fallo."""
+    estado, payload, error = _clasificar_caso(snap, caso_dir)
+    if estado == "terminado" and _salidas_faltantes(dict(snap.values), caso_dir):
+        return "error", None, SALIDAS_FALTANTES
+    return estado, payload, error
 
 
 def _regenerar_previo(caso_dir: Path, cfg: Config, valores: dict, capa: dict) -> None:
@@ -269,7 +342,7 @@ def _sincronizar(caso_dir: Path, cfg: Config, valores: dict, regenerar: bool = F
 
 def _leer_estado(g: Any, hilo: dict, cfg: Config, caso_dir: Path, regenerar_previo: bool = False) -> dict:
     snap = g.get_state(hilo)
-    estado, payload, error = _clasificar(snap)
+    estado, payload, error = _clasificar_visible(snap, caso_dir)
     valores = dict(snap.values)
     if estado == "esperando_decision" and regenerar_previo:
         _sincronizar(caso_dir, cfg, valores, regenerar=True)
@@ -280,15 +353,8 @@ def _leer_estado(g: Any, hilo: dict, cfg: Config, caso_dir: Path, regenerar_prev
         estado, caso_dir, ok=estado != "error", payload=payload, resumen=_resumen(valores), error=tope or error
     )
     respuesta["tope_intentos"] = tope is not None
-    if estado == "terminado" and (respuesta["resumen"]["decision"] or {}).get("accion") == "decidir":
-        existentes = set(respuesta["salidas"])
-        if set(valores.get("salidas") or {}) - existentes or not salidas.hay_fallo(existentes):
-            respuesta.update(
-                ok=False, estado="error", salidas_incompletas=True,
-                error="La decisión quedó registrada, pero faltan archivos finales en esta carpeta. "
-                "Pida al administrador recuperar las salidas de este caso de una copia completa. "
-                "No vuelva a procesar los documentos.",
-            )
+    if estado == "error" and _grafo_cerrado(snap):
+        respuesta["salidas_incompletas"] = True
     if estado == "esperando_decision" and valores.get("ingesta") is not None:
         plan = contexto_documentos.caso_concreto(Ingesta.model_validate(valores["ingesta"]), cfg)
         respuesta["resumen"]["avisos_contexto"] = [r.aviso(caso=True, previo=True) for r in plan.recortes]
@@ -602,7 +668,7 @@ def _hilo_vigente(caso_dir: Path) -> bool:
     if not (caso_dir / "hilo.sqlite").exists():
         return False
     with _grafo_de_lectura(caso_dir) as (g, hilo):
-        vacio = _clasificar(g.get_state(hilo))[0] == "sin_iniciar"
+        vacio = _clasificar_caso(g.get_state(hilo), caso_dir)[0] == "sin_iniciar"
     if vacio and descarte.hilo_con_datos(caso_dir):
         raise hilos.HistorialNoReconocido()
     return not vacio
@@ -631,14 +697,15 @@ def estado(caso_dir: str | Path) -> dict:
         return _fallo(caso_dir, e)
 
 
-def _punto_del_caso(caso_dir: Path) -> tuple[str, str | None]:
-    """El estado del hilo del caso y la acción de su última decisión (None si aún no hay)."""
+def _punto_del_caso(caso_dir: Path) -> tuple[str, str | None, str | None]:
+    """El estado del hilo del caso, la acción de su última decisión (None si aún no hay) y el aviso del estado de error."""
     if not (caso_dir / "hilo.sqlite").exists():
-        return "sin_iniciar", None
+        return "sin_iniciar", None, None
     with _grafo_de_lectura(caso_dir) as (g, hilo):
         snap = g.get_state(hilo)
     decisiones = snap.values.get("decisiones") or []
-    return _clasificar(snap)[0], (decisiones[-1].get("accion") if decisiones else None)
+    estado, _, error = _clasificar_caso(snap, caso_dir)
+    return estado, (decisiones[-1].get("accion") if decisiones else None), error
 
 
 CMDS_DE_ESTADO = ("iniciar", "decidir", "rehacer_caso", "regenerar_fallo")
@@ -654,14 +721,19 @@ _CAMBIOS = {
 }
 
 
-def mensaje_de_cambio(cmd: str, estado: str, accion: str | None = None) -> str:
+def mensaje_de_cambio(cmd: str, estado: str, accion: str | None = None, detalle: str | None = None) -> str:
     """Qué decir cuando el caso ya no está donde la acción pedida lo supone (otra pestaña, otra persona o la línea de comandos).
 
-    Sin términos internos ni pantallas que no existen: dice qué cambió, qué no se aplicó y a dónde ir.
+    Sin términos internos ni pantallas que no existen: dice qué cambió, qué no se aplicó y a dónde ir. ``detalle`` es el aviso propio
+    del estado de error del caso, que dice cómo seguir.
     """
     if cmd == "rehacer_caso":
+        if estado == "error" and detalle:
+            return f"{_YA_CAMBIO}este caso todavía no tiene un fallo generado, así que no hay un caso concreto que rehacer. No se hizo nada. {detalle}"
         return _YA_CAMBIO + "solo se puede rehacer el caso concreto de un fallo ya generado, y este caso ya no lo tiene."
     if cmd == "regenerar_fallo":
+        if estado == "error" and detalle:
+            return f"{_YA_CAMBIO}este caso todavía no tiene un fallo generado, así que no hay un fallo que regenerar. No se hizo nada. {detalle}"
         return _YA_CAMBIO + "solo se puede regenerar el fallo de un caso que ya lo tiene, y este caso ya no lo tiene."
     if cmd == "decidir" and estado == "error":
         if accion == "decidir":
@@ -689,13 +761,13 @@ def cambio_del_caso(caso_dir: str | Path, cmd: str) -> dict | None:
     try:
         if cmd == "iniciar" and (descarte.trabajo_huerfano(caso_dir) or not _hilo_vigente(caso_dir)):
             return None
-        actual, accion = _punto_del_caso(caso_dir)
+        actual, accion, error = _punto_del_caso(caso_dir)
     except Exception:
         log.warning("No se pudo comprobar si %s sigue admitiendo «%s»", caso_dir.name, cmd, exc_info=True)
         return None
     if (cmd == "decidir" and actual in ("esperando_decision", "sin_iniciar")) or (cmd in ("rehacer_caso", "regenerar_fallo") and actual == "terminado"):
         return None
-    return {"estado": actual, "mensaje": mensaje_de_cambio(cmd, actual, accion)}
+    return {"estado": actual, "mensaje": mensaje_de_cambio(cmd, actual, accion, error)}
 
 
 def _decision_valida(decision: dict) -> bool:
@@ -732,7 +804,7 @@ def previo_vigente(caso_dir: Path, decision: dict) -> bool:
         return False
     with _grafo_de_lectura(caso_dir) as (g, hilo):
         snap = g.get_state(hilo)
-        return _clasificar(snap)[0] == "esperando_decision" and _version_coincide(decision, snap, _huella_previo(caso_dir))
+        return _clasificar_caso(snap, caso_dir)[0] == "esperando_decision" and _version_coincide(decision, snap, _huella_previo(caso_dir))
 
 
 @resumen_caso.tras_transicion
@@ -745,7 +817,7 @@ def decidir(caso_dir: str | Path, decision: dict) -> dict:
         cfg = cfgmod.cargar(caso_dir)
         with _grafo(caso_dir, cfg) as (g, hilo):
             antes = g.get_state(hilo)
-        actual, _, _ = _clasificar(antes)
+        actual, _, _ = _clasificar_caso(antes, caso_dir)
         if actual != "esperando_decision":
             decisiones = antes.values.get("decisiones") or []
             accion = decisiones[-1].get("accion") if decisiones else None
@@ -864,6 +936,7 @@ _ETAPAS = {
     "validar_caso": "la revisión del caso concreto",
     "ensamblar": "el armado de los documentos",
     "restaurar_decision": "la restauración del borrador anterior",
+    "__start__": "el inicio de la redacción",
 }
 
 
@@ -922,9 +995,11 @@ def continuar(caso_dir: str | Path, forzar: bool = False) -> dict:
                 return _completar_descarte(g, hilo, cfg, caso_dir)
         with _grafo(caso_dir, cfg, llm.cliente_para(cfg)) as (g, hilo):
             snap = g.get_state(hilo)
-            actual, _, _ = _clasificar(snap)
+            actual, _, _ = _clasificar_caso(snap, caso_dir)
             if actual == "sin_iniciar":
                 return _respuesta(actual, caso_dir, ok=False, error="No hay un historial de redacción que se pueda continuar.")
+            if actual == "error" and _grafo_cerrado(snap):
+                return _leer_estado(g, hilo, cfg, caso_dir)
             if actual == "error" and not forzar:
                 respuesta = _leer_estado(g, hilo, cfg, caso_dir)
                 if respuesta["tope_intentos"]:
@@ -960,9 +1035,9 @@ def regenerar_fallo(caso_dir: str | Path) -> dict:
         cfg = cfgmod.cargar(caso_dir)
         with _grafo(caso_dir, cfg) as (g, hilo):
             snap = g.get_state(hilo)
-            actual, _, _ = _clasificar(snap)
+            actual, _, aviso = _clasificar_caso(snap, caso_dir)
             if actual != "terminado":
-                return _respuesta(actual, caso_dir, ok=False, error=mensaje_de_cambio("regenerar_fallo", actual))
+                return _respuesta(actual, caso_dir, ok=False, error=mensaje_de_cambio("regenerar_fallo", actual, detalle=aviso))
             valores = dict(snap.values)
             if not any((d or {}).get("accion") == "decidir" for d in valores.get("decisiones") or []):
                 return _respuesta(actual, caso_dir, ok=False, error="El caso no tiene una decisión registrada: no hay con qué regenerar el fallo.")
@@ -1021,9 +1096,9 @@ def rehacer_caso_concreto(caso_dir: str | Path) -> dict:
         cfg = cfgmod.cargar(caso_dir)
         with _grafo(caso_dir, cfg, llm.cliente_para(cfg)) as (g, hilo):
             snap = g.get_state(hilo)
-            actual, _, _ = _clasificar(snap)
+            actual, _, aviso = _clasificar_caso(snap, caso_dir)
             if actual != "terminado":
-                return _respuesta(actual, caso_dir, ok=False, error=mensaje_de_cambio("rehacer_caso", actual))
+                return _respuesta(actual, caso_dir, ok=False, error=mensaje_de_cambio("rehacer_caso", actual, detalle=aviso))
             valores = dict(snap.values)
             if not graph.reglas_sin_cumplir(valores.get("alertas")).get("caso_concreto"):
                 return _respuesta(
@@ -1069,7 +1144,7 @@ def _valores_del_hilo(caso_dir: Path, cfg: Config) -> tuple[str, dict]:
         return "sin_iniciar", {}
     with _grafo(caso_dir, cfg) as (g, hilo):
         snap = g.get_state(hilo)
-    return _clasificar(snap)[0], dict(snap.values)
+    return _clasificar_caso(snap, caso_dir)[0], dict(snap.values)
 
 
 def _motivo(estado: str) -> str:
