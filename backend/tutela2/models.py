@@ -89,6 +89,7 @@ class Doc(BaseModel):
     jev_probabilidades: dict[str, float] = {}
     motivo_ilegible: str = ""
     rol_si_es_del_caso: Optional[Rol] = None
+    motivo_pertenencia: str = ""
 
     def texto(self) -> str:
         return "\n".join(p.texto for p in self.paginas)

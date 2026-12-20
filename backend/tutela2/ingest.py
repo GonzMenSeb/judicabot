@@ -22,22 +22,18 @@ from docx import Document
 from pypdf import PdfReader
 
 from .clasificar import (
-    ENCABEZADO,
     MIN_CHARS_FALLO,
     candidato,
     clasificar,
     extraer_cuis,
     largo_visible,
-    menciona_radicado,
     miles,
-    radicado_corto_del_caso,
-    radicados_cortos,
     remitente,
     resolver_caso,
     texto_cabecera,
 )
 from .clasificar import plano as _plano
-from . import agencia, almacenamiento, contexto_documentos, eventos, recursos
+from . import agencia, almacenamiento, contexto_documentos, eventos, radicado_ajeno, recursos
 from .config import VARIABLE_CACHE, Config
 from .contexto_documentos import AVISO_REVISAR
 from .cuentas import cuenta
@@ -46,6 +42,7 @@ from .jev_roles import OpinionRol, aplicar, segunda_opinion
 from .letras import letras_a_entero, letras_a_numero
 from .models import Doc, Fechas, Ingesta, Metadatos, Pagina, Rol
 from .radicado import Juzgado, juzgado_de_radicado, nombre_juzgado
+from .radicado_ajeno import Declaracion
 
 log = logging.getLogger("tutela2")
 
@@ -1640,36 +1637,23 @@ def _nombra_juzgado(texto: str, numero: int) -> bool:
     return False
 
 
-def _ids_ajenos(d: Doc, prefijo: str) -> list[str]:
-    """Con qué radicados en su encabezado un documento deja de ser de este caso (vacío si es del caso o no se sabe).
-
-    Son sus CUIs si ninguno es del caso. Un documento sin CUI (muchos autos solo traen el radicado corto «AAAA-NNNNN»)
-    es de otro proceso si nombra otro radicado corto y no nombra el del caso."""
-    if d.rol_origen == "usuario":
-        return []
-    cabecera = list(_cuis_cabecera(d))
-    texto = texto_cabecera(d)
-    if cabecera:
-        if any(c.startswith(prefijo) for c in cabecera) or menciona_radicado(texto, prefijo):
-            return []
-        return cabecera
-    if menciona_radicado(texto, prefijo):
-        return []
-    propio = radicado_corto_del_caso(prefijo)
-    return [r for r in radicados_cortos(texto[:ENCABEZADO]) if r != propio]
-
-
-def _rotulo_ids(ids: list[str]) -> str:
+def _rotulo_ids(ids: Iterable[str]) -> str:
     return "CUIs" if all(len(i) == 23 for i in ids) else "radicados"
 
 
 def _nombra_al_caso(
-    d: Doc, accionantes: list[str], accionadas: list[str], juzgado: Juzgado | None
+    d: Doc, accionantes: list[str], accionadas: list[str], juzgado: Juzgado | None, *, mismo_juzgado: bool = False
 ) -> str | None:
+    """A qué del caso alude el texto de un documento de otro radicado, para dejarlo «para revisar» en vez de «ajeno».
+
+    Si el otro radicado puede ser de este mismo juzgado, el nombre del juzgado y el de la accionada (que un juzgado y una EPS
+    reciben en muchos procesos) no distinguen nada: solo cuenta el del accionante."""
     texto = d.texto()
     palabras = _palabras(texto)
     if _nombra_alguno(palabras, accionantes):
         return "al accionante"
+    if mismo_juzgado:
+        return None
     if _nombra_alguno(palabras, accionadas):
         return "a la accionada"
     if juzgado is not None and _nombra_juzgado(texto, juzgado.numero):
@@ -1692,20 +1676,50 @@ def _alertas_fechas(legibles: list[Doc], fechas: Fechas) -> list[str]:
     return alertas
 
 
+_USO_DEL_AJENO = "no se entrega al modelo. Si es de este caso, marque «No es ajeno: conservar» en Documentos y guarde."
+
+
+def _motivo_ajeno(decl: Declaracion, prefijo: str) -> str:
+    rotulo, ids = _rotulo_ids(decl.ids), ", ".join(decl.ids)
+    if decl.donde == "encabezado":
+        sus = f"sus {rotulo} ({ids})"
+    else:
+        sus = f"no trae radicado en el encabezado y el que domina su texto ({decl.menciones} menciones) es otro: sus {rotulo} ({ids})"
+    return f"{sus} no corresponden al caso {prefijo}; se trata como ajeno: {_USO_DEL_AJENO}"
+
+
+def _motivo_errata(decl: Declaracion, prefijo: str) -> str:
+    rotulo, ids = _rotulo_ids(decl.ids), ", ".join(decl.ids)
+    return (
+        f"sus {rotulo} ({ids}) difieren en un solo dígito del radicado del caso {prefijo}: puede ser una errata o un proceso vecino; "
+        "queda para revisar y se entrega al modelo con una marca. Si es de este caso, confírmelo en Documentos y guarde."
+    )
+
+
 def _pertenencia(
     docs: list[Doc],
     prefijo: str | None,
     ajenos_previos: dict[str, str] | None = None,
-) -> tuple[dict[str, str], list[str], list[str]]:
+) -> tuple[dict[str, str], dict[str, str], list[str]]:
+    """(documentos ajenos y por qué, documentos «para revisar» y por qué, alertas) según el radicado que declara cada uno.
+
+    Un documento con radicados que no son los del caso (ver ``radicado_ajeno.declaracion``) es «ajeno» y no se entrega al
+    modelo, salvo que su texto nombre al accionante (o, si el otro radicado es de otro juzgado, a la accionada o al juzgado de
+    primera instancia: «para revisar», con marca) o que su radicado difiera en un solo dígito del del caso (errata: «para
+    revisar»). Las piezas obligatorias solo se avisan."""
     if prefijo is None:
-        return {}, [], [
+        return {}, {}, [
             "No se encontró ningún CUI de 23 dígitos; no se pudo verificar la pertenencia de los documentos al caso."
         ]
     ajenos_previos = ajenos_previos or {}
     ajenos: dict[str, str] = {}
-    revisar: list[str] = []
+    revisar: dict[str, str] = {}
     alertas: list[str] = []
-    fuera = {d.doc_id: c for d in docs if (c := _ids_ajenos(d, prefijo))}
+    ligadas = radicado_ajeno.ligadas_al_caso(
+        [d for d in docs if d.rol in ROLES_ANCLA or d.rol in ("acta_reparto_2a", "acta_reparto_1a")], prefijo
+    )
+    caso = radicado_ajeno.crear_caso(prefijo, ligadas)
+    fuera = {d.doc_id: decl for d in docs if (decl := radicado_ajeno.declaracion(d, caso))}
     acta = _partes_acta(
         [
             d
@@ -1720,23 +1734,34 @@ def _pertenencia(
     for d in docs:
         motivo = ajenos_previos.get(d.doc_id)
         if motivo is None:
-            cabecera = fuera.get(d.doc_id)
-            if not cabecera:
+            decl = fuera.get(d.doc_id)
+            if decl is None:
                 continue
+            ids = ", ".join(decl.ids)
             if d.rol in ROLES_OBLIGATORIOS:
+                que = (
+                    f"difieren en un solo dígito del radicado del caso {prefijo}"
+                    if decl.tipo == "errata"
+                    else f"no corresponden al caso {prefijo}"
+                )
                 alertas.append(
-                    f"{d.doc_id} {d.nombre}: figura como «{ETIQUETAS_ROL[d.rol]}» pero sus {_rotulo_ids(cabecera)} ({', '.join(cabecera)}) no corresponden al caso {prefijo}; revisar. "
+                    f"{d.doc_id} {d.nombre}: figura como «{ETIQUETAS_ROL[d.rol]}» pero sus {_rotulo_ids(decl.ids)} ({ids}) {que}; revisar. "
                     "Se usa como tal; si no es de este caso, cámbiele el rol."
                 )
                 continue
-            nombra = _nombra_al_caso(d, accionantes, accionadas, juzgado)
-            if nombra:
-                revisar.append(d.doc_id)
-                alertas.append(
-                    f"{d.doc_id} {d.nombre}: sus {_rotulo_ids(cabecera)} ({', '.join(cabecera)}) no corresponden al caso {prefijo}, pero el texto nombra {nombra}; queda para revisar y se entrega al modelo con una marca."
-                )
+            if decl.tipo == "errata":
+                revisar[d.doc_id] = motivo = _motivo_errata(decl, prefijo)
+                alertas.append(f"{d.doc_id} {d.nombre}: {motivo}")
                 continue
-            motivo = f"sus {_rotulo_ids(cabecera)} ({', '.join(cabecera)}) no corresponden al caso {prefijo}; se trata como ajeno."
+            nombra = _nombra_al_caso(d, accionantes, accionadas, juzgado, mismo_juzgado=decl.mismo_juzgado)
+            if nombra:
+                revisar[d.doc_id] = motivo = (
+                    f"sus {_rotulo_ids(decl.ids)} ({ids}) no corresponden al caso {prefijo}, pero el texto nombra {nombra}; "
+                    "queda para revisar y se entrega al modelo con una marca."
+                )
+                alertas.append(f"{d.doc_id} {d.nombre}: {motivo}")
+                continue
+            motivo = _motivo_ajeno(decl, prefijo)
         ajenos[d.doc_id] = motivo
         alertas.append(f"{d.doc_id} {d.nombre}: {motivo}")
     return ajenos, revisar, alertas
@@ -1856,6 +1881,8 @@ def _derivar(
         derivadas.append(_alerta_discrepancia(discrepancia))
     ajenos, revisar, alertas_pertenencia = _pertenencia(docs, prefijo, ajenos_sin_jev)
     derivadas += alertas_pertenencia
+    for d in docs:
+        d.motivo_pertenencia = ajenos.get(d.doc_id) or revisar.get(d.doc_id) or ""
 
     vistos: dict[str, str] = {}
     for d in docs:
@@ -1941,7 +1968,7 @@ def _derivar(
     return Ingesta(
         documentos=docs,
         docs_ajenos=list(ajenos),
-        docs_revisar=revisar,
+        docs_revisar=list(revisar),
         faltantes=faltantes,
         esperados_faltantes=esperados,
         alertas=alertas_lectura + derivadas,

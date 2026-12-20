@@ -1205,6 +1205,43 @@ describe("Documentos para revisar", () => {
     expect(within(filaDe("001.pdf")).queryByText("Para revisar")).toBeNull();
   });
 
+  it("un documento ajeno dice qué radicado declara y que no llega al modelo, y se puede conservar con una casilla", async () => {
+    const motivo = "Sus radicados (2027-00999) no corresponden al caso 050014088033202700001; se trata como ajeno: no se entrega al modelo.";
+    const res = ingesta([...DOCS, doc(6, "memorial", { ajeno: true, motivo_pertenencia: motivo, ...SIN_JEV })], { docs_ajenos: ["d6"] });
+    const llamadas = base(estadoRevision(res), { "PUT /api/casos/c1/revision": () => ok(estadoRevision(ingesta(DOCS))) });
+    render(<Documentos caso="c1" />);
+
+    await screen.findByLabelText("Rol de 006.pdf");
+    const fila = within(filaDe("006.pdf"));
+    expect(fila.getByText("Ajeno")).toBeTruthy();
+    expect(fila.getByText(motivo)).toBeTruthy();
+    fireEvent.click(fila.getByRole("checkbox", { name: "No es ajeno: conservar" }));
+    expect(fila.getByText("Confirmado al guardar: se entrega al modelo.")).toBeTruthy();
+    expect(fila.queryByText(motivo)).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Guardar cambios" }));
+    await waitFor(() => expect(llamadas.find((l) => l.metodo === "PUT")?.cuerpo).toEqual({ roles: { d6: "memorial" } }));
+  });
+
+  it("un documento ajeno de un caso guardado antes de esta versión sigue diciendo que no llega al modelo", async () => {
+    const res = ingesta([...DOCS, doc(6, "otro", { ajeno: true, ...SIN_JEV })], { docs_ajenos: ["d6"] });
+    base(estadoRevision(res));
+    render(<Documentos caso="c1" />);
+
+    await screen.findByLabelText("Rol de 006.pdf");
+    expect(within(filaDe("006.pdf")).getByText("Sus radicados no corresponden a este caso: no se entrega al modelo.")).toBeTruthy();
+  });
+
+  it("un documento para revisar con motivo propio lo muestra en lugar del texto general", async () => {
+    const motivo = "Sus CUIs (05001408803320270000900) difieren en un solo dígito del radicado del caso 050014088033202700001.";
+    const res = ingesta([...DOCS, paraRevisar(5, { motivo_pertenencia: motivo })], { docs_revisar: ["d5"] });
+    base(estadoRevision(res));
+    render(<Documentos caso="c1" />);
+
+    await screen.findByLabelText("Rol de 005.pdf");
+    expect(within(filaDe("005.pdf")).getByText(motivo)).toBeTruthy();
+  });
+
   it("confirmar reenvía el rol del documento y, al guardar, deja de estar para revisar", async () => {
     const confirmado = ingesta([...DOCS, paraRevisar(5, { rol_origen: "usuario", revisar: false })]);
     const llamadas = base(estadoRevision(conRevisar()), { "PUT /api/casos/c1/revision": () => ok(estadoRevision(confirmado)) });

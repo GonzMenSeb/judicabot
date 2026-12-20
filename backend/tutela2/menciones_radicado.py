@@ -54,11 +54,13 @@ def menciones(texto: str) -> list[Mencion]:
     posiciones = [i for i, c in enumerate(texto) if c != _CERO_ANCHO]
     texto = texto.replace(_CERO_ANCHO, "")
     halladas: list[Mencion] = []
-    enmascarado = list(texto)
+    partes, pos = [], 0
     for m in _CUI.finditer(texto):
         halladas.append(Mencion(m.start(), m.end(), "cui", _etiqueta(texto, m.start()), re.sub(r"\D", "", m.group())))
-        enmascarado[m.start() : m.end()] = " " * (m.end() - m.start())
-    for m in _CORTO.finditer("".join(enmascarado)):
+        partes += [texto[pos : m.start()], " " * (m.end() - m.start())]
+        pos = m.end()
+    partes.append(texto[pos:])
+    for m in _CORTO.finditer("".join(partes)):
         etiqueta = _etiqueta(texto, m.start())
         if m["sep"] == " " and not etiqueta:
             continue
