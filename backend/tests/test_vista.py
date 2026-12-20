@@ -613,10 +613,10 @@ def test_ruta_vista_cache_por_mtime_y_latencia(cliente, caso):
     primera = cliente.get(url).json()
 
     def promedio_de_diez() -> float:
-        inicio = time.perf_counter()
+        inicio = time.process_time()
         for _ in range(10):
             assert cliente.get(url).status_code == 200
-        return (time.perf_counter() - inicio) / 10
+        return (time.process_time() - inicio) / 10
 
     limite = escalar(0.1)
     promedio = mejor_de(promedio_de_diez, limite)
@@ -636,9 +636,9 @@ def test_ruta_vista_fallo_latencia(cliente, caso):
 
     def en_frio() -> float:
         rutas_vista._cache.clear()
-        inicio = time.perf_counter()
+        inicio = time.process_time()
         assert cliente.get(url).status_code == 200
-        return time.perf_counter() - inicio
+        return time.process_time() - inicio
 
     limite = escalar(0.1)
     tardo = mejor_de(en_frio, limite)

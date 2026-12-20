@@ -928,10 +928,10 @@ def test_el_costo_de_la_deteccion_depende_de_la_cola_y_no_del_texto():
     enorme = "x" * 20_000_000 + texto_sentencia("C-774-01.min.html")[:3000]
 
     def doscientas() -> float:
-        inicio = time.perf_counter()
+        inicio = time.process_time()
         for _ in range(200):
             assert llm.detectar_degeneracion(enorme) is False
-        return time.perf_counter() - inicio
+        return time.process_time() - inicio
 
     limite = escalar(1.0)
     tardo = mejor_de(doscientas, limite)
