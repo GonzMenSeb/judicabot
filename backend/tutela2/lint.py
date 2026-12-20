@@ -209,6 +209,31 @@ def anclas_literales(apertura: AperturaLLM, ing: Ingesta) -> list[str]:
     return msgs
 
 
+_RAICES_DE_INADMISION = re.compile(r"\binadmit|\binadmisi")
+_RAICES_DE_SUBSANACION = re.compile(r"\bsubsan|\bcorrig|\bcorreg|\bcomplet|\baclar")
+
+
+def inadmision_en_antecedentes(apertura: AperturaLLM, ing: Ingesta) -> list[str]:
+    """Avisa (no bloquea) si el expediente trae el auto que inadmitió la tutela o la subsanación del accionante y los
+    antecedentes que escribió el modelo no cuentan la inadmisión ni su corrección: el juez debe saber que falta."""
+    usados = [d for d in ing.documentos if not d.ruido and d.doc_id not in ing.docs_ajenos]
+    texto = normalizar_texto(apertura.antecedentes_hechos, False)
+    avisos = []
+    for rol, raices, falta in (
+        ("auto_inadmisorio", _RAICES_DE_INADMISION, "que el juzgado inadmitió la tutela"),
+        ("subsanacion", _RAICES_DE_SUBSANACION, "que el accionante corrigió o completó la tutela"),
+    ):
+        docs = [d for d in usados if d.rol == rol]
+        if docs and not raices.search(texto):
+            etiqueta = "el auto inadmisorio" if rol == "auto_inadmisorio" else "la subsanación del accionante"
+            nombres = ", ".join(d.nombre for d in docs)
+            avisos.append(
+                f"{ALERTA}El expediente trae {etiqueta} ({nombres}) y los antecedentes no cuentan {falta}; "
+                "verifique el trámite de primera instancia."
+            )
+    return avisos
+
+
 def _identificadores(
     texto: str, normas_del_caso: frozenset[tuple[str, str]] | None = None
 ) -> tuple[set[str], dict[str, bool], set[tuple[int, int, int]]]:

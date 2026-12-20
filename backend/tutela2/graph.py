@@ -487,6 +487,7 @@ def nodo_validar_apertura(state: Estado, cfg: Config, jev: JevClient | None = No
     for campo, texto in medidas.items():
         mensajes += lint.extension(texto, cfg.rango_palabras[campo], campo)
     mensajes += _verificar_metadatos(ap, ing)
+    mensajes += lint.inadmision_en_antecedentes(ap, ing)
     previo_fallo = state.get("jev_fallo_apertura")
     if previo_fallo and state.get("intentos", {}).get("apertura", 0) > 1:
         alertas_jev, llamadas_jev, metadatos_jev = [previo_fallo], [], None

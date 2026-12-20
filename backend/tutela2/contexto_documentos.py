@@ -21,10 +21,10 @@ _REPAROS = re.compile(
 )
 _ENCABEZADOS_DECISIVOS = {"fallo_a_quo": _RESUELVE, "impugnacion": _REPAROS}
 _ROLES_PROCESALES = {
-    "acta_reparto_1a", "acta_reparto_2a", "auto_admisorio", "auto_vinculacion",
+    "acta_reparto_1a", "acta_reparto_2a", "auto_admisorio", "auto_inadmisorio", "auto_vinculacion",
     "notificacion", "auto_concede_impugnacion", "indice",
 }
-_PRIORIDAD = ["fallo_a_quo", "impugnacion", "escrito_tutela", "contestacion", "memorial", "anexo"]
+_PRIORIDAD = ["fallo_a_quo", "impugnacion", "escrito_tutela", "contestacion", "subsanacion", "memorial", "anexo"]
 _ORDEN = {rol: i for i, rol in enumerate(_PRIORIDAD)}
 _ROLES_DECISIVOS = frozenset({"fallo_a_quo", "impugnacion", "escrito_tutela"})
 _PISO_CONTESTACION = 6_000

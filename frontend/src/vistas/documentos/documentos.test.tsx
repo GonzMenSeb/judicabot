@@ -252,6 +252,27 @@ describe("Documentos", () => {
     expect(await screen.findByRole("button", { name: /Aceptar Memorial como rol de 001\.pdf/ })).toBeTruthy();
   });
 
+  it("el selector ofrece Subsanación y Auto inadmisorio; Jev puede proponer el primero y no cambia en silencio el otro", async () => {
+    base(
+      estadoRevision(
+        ingesta([
+          doc(1, "correo", { jev_rol: "subsanacion", jev_confianza: 0.97 }),
+          doc(2, "auto_inadmisorio", { jev_rol: "auto_admisorio", jev_confianza: 0.97 }),
+        ]),
+      ),
+    );
+    render(<Documentos caso="c1" />);
+
+    const selector = (await screen.findByLabelText("Rol de 001.pdf")) as HTMLSelectElement;
+    const etiquetas = Array.from(selector.options).map((o) => o.textContent);
+    expect(etiquetas).toContain("Subsanación");
+    expect(etiquetas).toContain("Auto inadmisorio");
+    fireEvent.click(screen.getByRole("button", { name: /Aceptar Subsanación como rol de 001\.pdf/ }));
+    expect((screen.getByLabelText("Rol de 001.pdf") as HTMLSelectElement).value).toBe("subsanacion");
+    expect((screen.getByLabelText("Rol de 002.pdf") as HTMLSelectElement).value).toBe("auto_inadmisorio");
+    expect(screen.getByRole("button", { name: /Aceptar Auto admisorio como rol de 002\.pdf/ })).toBeTruthy();
+  });
+
   it("ofrece volver a leer el expediente y, al confirmar, lanza «nuevo» sin descartar", async () => {
     let leido = false;
     const llamadas = base(estadoRevision(), {
