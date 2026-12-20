@@ -168,7 +168,7 @@ MATRIZ = {
     "200 | dos literales": (RELATORIA_200, [P2], fila(1, 2, 0, 0, SIN_BLOQUEOS)),
     "200 | literal e inventada | repite": (RELATORIA_200, [P3], fila(2, 1, 1, 0, BLOQUEA_EL_MINIMO)),
     "200 | tres literales": (RELATORIA_200, [P4], fila(1, 3, 0, 0, SIN_BLOQUEOS)),
-    "200 | cuatro, dos inventadas | repite": (RELATORIA_200, [P5], fila(2, 2, 2, 0, SIN_BLOQUEOS)),
+    "200 | cuatro, dos inventadas | el mínimo ya se cumple: no repite (#281)": (RELATORIA_200, [P5], fila(1, 2, 2, 0, SIN_BLOQUEOS)),
     "200 | dos inventadas | repite": (RELATORIA_200, [P6], fila(2, 0, 2, 0, BLOQUEA_EL_MINIMO)),
     "200 | una literal, luego dos": (RELATORIA_200, [P1, P2], fila(2, 2, 0, 0, SIN_BLOQUEOS)),
     "200 | literal e inventada, luego dos literales": (RELATORIA_200, [P3, [literal("T-200/22"), literal("T-892/11")]], fila(2, 2, 0, 0, SIN_BLOQUEOS)),
@@ -228,9 +228,10 @@ def test_si_el_modelo_repite_los_mismos_errores_no_se_paga_una_tercera_llamada(c
     assert any("no se repite la llamada: son los mismos del intento anterior" in r.getMessage() for r in caplog.records)
 
 
-def test_si_cada_intento_cambia_algo_se_repite_hasta_agotar_los_intentos(cfg, tmp_path, monkeypatch):
+def test_si_cada_intento_gana_algo_se_repite_hasta_agotar_los_intentos(cfg, tmp_path, monkeypatch):
+    """Cambiar de sentencia sin ganar citas verificadas ya no justifica otra llamada (#281); ganar una sí."""
     intento1 = [inventada("T-200/22"), inventada("SU-082/95")]
-    intento2 = [inventada("T-892/11"), inventada("SU-712/13")]
+    intento2 = [literal("T-200/22"), inventada("T-892/11")]
     intento3 = [inventada("T-157/14"), inventada("T-200/22")]
     modelo = ModeloConGuion(intento1, intento2, intento3)
     v, _ = correr(cfg, tmp_path, monkeypatch, modelo)
@@ -244,7 +245,7 @@ def test_si_cada_intento_cambia_algo_se_repite_hasta_agotar_los_intentos(cfg, tm
 def test_un_intento_igual_al_de_dos_atras_pero_distinto_del_anterior_sigue_intentando(cfg, tmp_path, monkeypatch):
     modelo = ModeloConGuion(
         [inventada("T-200/22"), inventada("SU-082/95")],
-        [inventada("T-892/11"), inventada("SU-712/13")],
+        [literal("T-200/22"), inventada("SU-082/95")],
         [inventada("T-200/22"), inventada("SU-082/95")],
     )
     v, _ = correr(cfg, tmp_path, monkeypatch, modelo)
@@ -289,7 +290,7 @@ def test_el_reintento_por_una_cita_rechazada_no_pide_agregar_si_ya_hay_suficient
         ),
         (
             RELATORIA_200,
-            [P6, [inventada("T-892/11"), inventada("SU-712/13")], [inventada("T-157/14"), inventada("T-200/22")]],
+            [P6, [literal("T-200/22"), inventada("SU-082/95")], [inventada("T-892/11"), inventada("SU-712/13")]],
             r"consideraciones: 3 intentos; citas: 0 verificadas, 2 rechazadas, 0 para revisar; cierre: se agotaron los 3 intentos con 3 errores bloqueantes$",
         ),
         (RELATORIA_200, [P1, P2], r"consideraciones: 2 intentos; citas: 2 verificadas, 0 rechazadas, 0 para revisar; cierre: sin errores bloqueantes$"),

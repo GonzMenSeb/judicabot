@@ -941,10 +941,12 @@ def _consideraciones(d: _Docx, c: _Caso) -> None:
                 d.prosa(bloque.texto, citar=True, pieza=f"consideraciones.bloques.{i}.texto")
     if d.cfg.verificar_relatoria and lint.faltan_citas(c.citas, d.cfg.min_citas_ok):
         ok, _, sin_acceso = lint.recuento_de_citas(c.citas)
+        por_confirmar = sum(1 for x in c.citas if x.pasaje_del_sistema_a_revisar)
+        confirmar = f" y {por_confirmar} con pasaje por confirmar" if por_confirmar else ""
         d.prosa(
             _falta(
-                f"citas de jurisprudencia (hay {cuenta(ok, 'cita verificada', 'citas verificadas')} y {len(sin_acceso)} por verificar; "
-                f"se exigen al menos {d.cfg.min_citas_ok})"
+                f"citas de jurisprudencia (hay {cuenta(ok, 'cita verificada', 'citas verificadas')} y {len(sin_acceso)} por verificar"
+                f"{confirmar}; se exigen al menos {d.cfg.min_citas_ok})"
             )
         )
     d.plantilla(formulas.TRANSICION)

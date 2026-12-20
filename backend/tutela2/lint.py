@@ -6,10 +6,10 @@ from functools import lru_cache
 from itertools import chain, combinations
 from typing import Iterable
 
-from tutela2 import lectura
+from tutela2 import hitos, lectura
 from tutela2.cuentas import cuenta
 from tutela2.letras import numero_a_letras
-from tutela2.citas import PREFIJO_REGLA, cobertura, medir_cobertura, normalizar_texto, sentencias_en_texto
+from tutela2.citas import PREFIJO_REGLA, UMBRAL_CUENTA, cobertura, medir_cobertura, normalizar_texto, sentencias_en_texto
 from tutela2.models import (
     AperturaLLM,
     CasoConcretoLLM,
@@ -527,6 +527,11 @@ def recuento_de_citas(citas: list[CitaVerificada]) -> tuple[int, list[str], list
     return len(verificadas) - len(repetidas), repetidas, citas_sin_acceso(citas)
 
 
+def minimo_cumplido(citas: Iterable[CitaVerificada], minimo: int) -> bool:
+    """Las verificadas distintas bastan para el mínimo (y son al menos una), sin el perdón de las que no se pudieron verificar por acceso."""
+    return recuento_de_citas(list(citas))[0] >= max(minimo, 1)
+
+
 def faltan_citas(citas: Iterable[CitaVerificada], minimo: int) -> int:
     """Cuántas citas de jurisprudencia faltan para el mínimo, contando las verificadas distintas y las que solo quedaron sin
     verificar porque la relatoría no respondió (esas ya llevan su propio marcador en el documento)."""
@@ -576,7 +581,8 @@ def minimo_citas_ok(citas: Iterable[CitaVerificada], minimo: int, min_palabras: 
     agregar = (
         f" {propuestas}: agregue {cuenta(faltan, 'cita más', 'citas más')}, de sentencias distintas que conozca con certeza "
         "(si no recuerda el texto literal, deje `texto_citado` vacío y escriba la `regla` que respalda: el sistema toma el pasaje "
-        "de la propia sentencia), sin inventar ni acortar fragmentos."
+        f"de la propia sentencia y solo lo cuenta si su cercanía léxica con la regla llega al {UMBRAL_CUENTA:.0%}, así que enuncie la "
+        "regla con los conceptos jurídicos concretos que esa sentencia desarrolla), sin inventar ni acortar fragmentos."
         if faltan > 0
         else ""
     )
@@ -1722,7 +1728,7 @@ def cobertura_citas_consideraciones(
                 f"{ALERTA}Jerarquía de citas: ninguna de las sentencias citadas es de unificación (SU) ni de constitucionalidad "
                 "(C); el despacho las prioriza sobre las T cuando existen. Verifique si una de ellas gobierna las reglas de V."
             )
-        antiguas = [c for c in utilizables.values() if c.anio and anio_actual - c.anio > ANIOS_CITA_ACTUAL]
+        antiguas = [c for c in utilizables.values() if c.anio and anio_actual - c.anio > ANIOS_CITA_ACTUAL and not hitos.es_hito(c.sentencia_original)]
         if antiguas:
             msgs.append(
                 f"{ALERTA}Jerarquía de citas: {_enumerar([_nombre_cita(c) for c in antiguas])} "
