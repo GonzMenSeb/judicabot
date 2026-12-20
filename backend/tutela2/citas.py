@@ -4,6 +4,7 @@ import csv
 import io
 import json
 import logging
+import math
 import re
 import time
 import unicodedata
@@ -16,7 +17,7 @@ from difflib import SequenceMatcher
 from functools import lru_cache
 from html.parser import HTMLParser
 from pathlib import Path
-from typing import Literal, NamedTuple
+from typing import Iterable, Literal, NamedTuple
 from urllib.parse import urlparse
 
 from tutela2 import almacenamiento, eventos
@@ -45,6 +46,11 @@ NGRAMA_NORMA = 4
 NGRAMA_CERCANO = 3
 UMBRAL_PASAJE_CERCANO = 0.5
 MAX_PALABRAS_PASAJE = 150
+UMBRAL_RELEVANCIA = 0.45
+MAX_CANDIDATOS = 3
+MIN_TERMINOS_REGLA = 4
+LARGO_RAIZ = 6
+MAX_SENTENCIAS_POR_VERIFICACION = 8
 MIN_TOKENS_ORACION_CERCANA = 5
 PREFIJO_REGLA = "Regla de las citas:"
 PRIMER_ANIO_DE_CUATRO_CIFRAS = 1000
@@ -1174,13 +1180,93 @@ def pasaje_mas_cercano(cita: str, texto: str, min_palabras: int = 0) -> str | No
     return final if contar_palabras(final) <= 2 * MAX_PALABRAS_PASAJE else None
 
 
+_VACIAS = frozenset(
+    "a al algo algun alguna algunas alguno algunos ante antes aquel aquella aquellas aquellos asi aun aunque bajo cada como con contra "
+    "cual cuales cuando cuyo de del desde donde dos el ella ellas ello ellos en entre era eran es esa esas ese eso esos esta estan estas "
+    "este esto estos fue fueron ha han hasta hay la las le les lo los mas mientras muy ni no nos nuestro otra otras otro otros para pero "
+    "poco por porque que quien quienes se sea sean segun ser si sido sin sobre sus su tal tambien tanto tras un una unas uno unos ya".split()
+)
+
+
+def _terminos(texto: str) -> frozenset[str]:
+    """Raíces (las primeras ``LARGO_RAIZ`` letras) de las palabras con contenido: «razonable» y «razonabilidad» coinciden."""
+    return frozenset(t[:LARGO_RAIZ] for t in normalizar_texto(texto, False).split() if len(t) >= 4 and t not in _VACIAS and not t.isdigit())
+
+
+class _IndiceTerminos(NamedTuple):
+    terminos: tuple[frozenset[str], ...]
+    peso: dict[str, float]
+
+
+@lru_cache(maxsize=8)
+def _indice_de_terminos(texto: str) -> _IndiceTerminos:
+    fuente = _fuente_cercana(texto)
+    por_oracion = tuple(_terminos(" ".join(fuente.palabras[a:b])) for a, b, _ in fuente.oraciones)
+    n = len(por_oracion)
+    df = Counter(t for ts in por_oracion for t in ts)
+    return _IndiceTerminos(por_oracion, {t: math.log(1 + n / (1 + c)) for t, c in df.items()})
+
+
+class PasajeCandidato(NamedTuple):
+    texto: str
+    relevancia: float
+
+
+def pasajes_candidatos(
+    texto: str, consulta: str, min_palabras: int, excluidos: Iterable[str] = (), maximo: int = MAX_CANDIDATOS
+) -> list[PasajeCandidato]:
+    """Los pasajes literales de ``texto`` más cercanos a ``consulta``, de mejor a peor.
+
+    Cada candidato es una ventana de una a tres oraciones seguidas del mismo párrafo, con las palabras exigidas. La relevancia es la
+    parte del peso de los términos de la consulta que aparece en el pasaje; cada término pesa más cuanto más raro es en esa
+    sentencia, así que «tutela» o «derecho» casi no cuentan. Es una medida léxica: dice si el pasaje trata lo mismo, no si lo respalda."""
+    indice = _indice_de_terminos(texto)
+    fuente = _fuente_cercana(texto)
+    oraciones = fuente.oraciones
+    consulta_t = _terminos(consulta)
+    ausente = math.log(1 + len(indice.terminos))
+    pesos = {t: indice.peso.get(t, ausente) for t in consulta_t}
+    total = sum(pesos.values())
+    if total <= 0:
+        return []
+    ventanas: list[tuple[float, float, int, int]] = []
+    for i, (inicio, _, linea) in enumerate(oraciones):
+        presentes: set[str] = set()
+        for j in range(i, min(i + 3, len(oraciones))):
+            if oraciones[j][2] != linea:
+                break
+            presentes |= indice.terminos[j]
+            palabras = oraciones[j][1] - inicio
+            if palabras > 2 * MAX_PALABRAS_PASAJE:
+                break
+            relevancia = sum(pesos[t] for t in consulta_t if t in presentes) / total
+            if relevancia > 0 and palabras >= min_palabras:
+                ventanas.append((relevancia - 0.0003 * palabras, relevancia, i, j))
+    previos = [f" {normalizar_texto(e)} " for e in excluidos]
+    candidatos: list[PasajeCandidato] = []
+    normas: list[str] = []
+    for _, relevancia, i, j in sorted(ventanas, reverse=True):
+        if len(candidatos) >= maximo:
+            break
+        pasaje = " ".join(fuente.palabras[oraciones[i][0] : oraciones[j][1]])
+        if not min_palabras <= contar_palabras(pasaje) <= MAX_PALABRAS_PASAJE:
+            continue
+        norm = f" {normalizar_texto(pasaje)} "
+        if any(o in norm or norm in o for o in (*previos, *normas)):
+            continue
+        normas.append(norm)
+        candidatos.append(PasajeCandidato(pasaje, round(relevancia, 4)))
+    return sorted(candidatos, key=lambda c: -c.relevancia)
+
+
 def regla_de_citas(cfg: Config) -> str:
     minimo = f", con un mínimo de {cuenta(cfg.min_palabras_cita, 'palabra')}" if cfg.min_palabras_cita > 0 else ""
     return (
         f"{PREFIJO_REGLA} cada cita es un pasaje literal y exacto de la ratio decidendi de la mayoría "
         f"de la sentencia{minimo} (una a tres frases completas); no se admite texto de la Constitución ni del "
         "Decreto 2591 de 1991, ni pasajes de salvamentos o aclaraciones de voto. No acorte una cita para que "
-        "pase la verificación: reemplácela por otro pasaje que cumpla la regla."
+        "pase la verificación: reemplácela por otro pasaje que cumpla la regla, o déjela con `texto_citado` vacío y la `regla` "
+        "que respalda para que el sistema tome el pasaje de la sentencia."
     )
 
 
@@ -1223,9 +1309,7 @@ def _mp_coincide(declarado: str, mp_dataset: str) -> bool:
     return False
 
 
-def verificar_citas(
-    citas: list[CitaPropuesta], cfg: Config, dataset: dict[str, dict]
-) -> list[CitaVerificada]:
+def verificar_citas(citas: list[CitaPropuesta], cfg: Config, dataset: dict[str, dict]) -> list[CitaVerificada]:
     paginas: dict[str, Relatoria] = {}
 
     def pagina(url: str) -> Relatoria:
@@ -1240,8 +1324,16 @@ def verificar_citas(
         {"citas": len(citas), "dataset": len(dataset), "relatoria": cfg.verificar_relatoria},
     )
     verificadas = []
+    usados: dict[str, list[str]] = {}
+    consultadas: set[str] = set()
     for c in citas:
-        cv = _verificar(c, cfg, dataset, pagina)
+        url = _url_de_propuesta(c)
+        if url and url not in consultadas and len(consultadas) >= MAX_SENTENCIAS_POR_VERIFICACION:
+            cv = _sobre_el_tope(c, url)
+        else:
+            if url:
+                consultadas.add(url)
+            cv = _verificar(c, cfg, dataset, pagina, usados)
         verificadas.append(cv)
         cobertura_txt = f"cobertura {cv.cobertura:.0%}" if cv.cobertura is not None else "sin cobertura medida"
         motivo = f" {cv.motivos[0]}" if cv.motivos and cv.estado != "ok" else ""
@@ -1267,6 +1359,20 @@ def verificar_citas(
         if sin_acceso:
             eventos.emitir("verificacion", "verifica", aviso.format(lista=", ".join(sin_acceso)), {"sin_acceso": sin_acceso, "extension": clave})
     return verificadas
+
+
+def _url_de_propuesta(c: CitaPropuesta) -> str | None:
+    partes = identificar_sentencia(c.sentencia)
+    return url_relatoria(partes[0], partes[1], partes[3], partes[2]) if partes else None
+
+
+def _sobre_el_tope(c: CitaPropuesta, url: str) -> CitaVerificada:
+    cv = CitaVerificada(id=c.id, sentencia_original=c.sentencia, texto_citado=c.texto_citado, reparo_ids=c.reparo_ids, regla=c.regla, url=url)
+    cv.motivos.append(
+        f"Se propusieron más de {MAX_SENTENCIAS_POR_VERIFICACION} sentencias distintas y solo se consultan {MAX_SENTENCIAS_POR_VERIFICACION} "
+        "por verificación para acotar el tiempo y las descargas; deje las que respalden las reglas de los bloques."
+    )
+    return cv
 
 
 def _causa_sin_acceso(relatoria: Relatoria) -> str | None:
@@ -1296,10 +1402,87 @@ _AVISO_SIN_ACCESO = {
 _ETIQUETA_ESTADO = {"ok": "verificada", "alerta": "para revisar", "rechazada": "rechazada"}
 
 
-def _verificar(c: CitaPropuesta, cfg: Config, dataset: dict[str, dict], pagina) -> CitaVerificada:
-    cv = _aplicar_reglas_de_texto(_contrastar(c, cfg, dataset, pagina), cfg)
+def _verificar(
+    c: CitaPropuesta, cfg: Config, dataset: dict[str, dict], pagina, usados: dict[str, list[str]] | None = None
+) -> CitaVerificada:
+    cv = _contrastar(c, cfg, dataset, pagina)
+    if not c.texto_citado.strip():
+        return _sin_texto_del_modelo(c, cv, cfg, dataset, pagina, {} if usados is None else usados)
+    cv = _aplicar_reglas_de_texto(cv, cfg)
     if cv.estado != "ok" and cv.pagina_ok and (cv._cobertura_anulada or _necesita_pasaje(cv, cfg)):
         _agregar_pasaje_cercano(cv, cfg, pagina(cv.url).texto)
+    return cv
+
+
+PREFIJO_PASAJE_DEL_SISTEMA = "Pasaje elegido por el sistema"
+MIN_RELEVANCIA_PARA_SUGERIR = 0.3
+
+
+def _sin_texto_del_modelo(
+    c: CitaPropuesta, cv: CitaVerificada, cfg: Config, dataset: dict[str, dict], pagina, usados: dict[str, list[str]]
+) -> CitaVerificada:
+    """El modelo nombró la sentencia y no entregó el texto: se busca en la propia sentencia (mayoría) el pasaje literal más
+    cercano a la regla y se pasa por el verificador de siempre. Lo que el código elige no se presenta como comprobado en su relevancia."""
+    regla = cv.regla
+    nombre = cv.sentencia_norm or cv.sentencia_original
+    if not cv.pagina_ok:
+        if cv.estado == "alerta":
+            causa = (
+                "la verificación contra la relatoría está desactivada"
+                if not cfg.verificar_relatoria
+                else "la relatoría aún no publica el texto de la sentencia"
+                if cv.relatoria == "no_publicada"
+                else "la relatoría no respondió desde el servidor"
+            )
+            cv.motivos.append(
+                f"El modelo propuso la sentencia {nombre}{f' para la regla «{regla}»' if regla else ''} sin entregar el texto y {causa}: "
+                f"no se pudo elegir ni comprobar ningún pasaje, así que la cita queda sin fragmento. Búsquelo en {cv.url}."
+            )
+        return cv
+    secciones = separar_secciones(pagina(cv.url).texto)
+    if not secciones.delimitada:
+        cv.estado = "alerta"
+        cv.resolucion = "sin_mayoria"
+        cv.motivos.append(
+            f"No se pudo delimitar la decisión de la mayoría de la sentencia {nombre} en la relatoría, así que el sistema no eligió "
+            f"ningún pasaje; búsquelo en {cv.url}."
+        )
+        return cv
+    candidatos = (
+        pasajes_candidatos(secciones.mayoria, regla, cfg.min_palabras_cita, usados.get(cv.sentencia_norm or "", ()))
+        if len(_terminos(regla)) >= MIN_TERMINOS_REGLA
+        else []
+    )
+    for cand in candidatos:
+        if cand.relevancia < UMBRAL_RELEVANCIA:
+            continue
+        elegida = _aplicar_reglas_de_texto(_contrastar(c.model_copy(update={"texto_citado": cand.texto}), cfg, dataset, pagina), cfg)
+        if elegida.estado == "ok":
+            elegida.resolucion = "sistema"
+            elegida.motivos.insert(
+                0,
+                f"{PREFIJO_PASAJE_DEL_SISTEMA}: el modelo no entregó el texto y el código tomó de la decisión de la mayoría de la sentencia "
+                f"{nombre} el pasaje literal más cercano a la regla «{regla}» (cercanía léxica del {cand.relevancia:.0%}). "
+                "Confirme que respalda esa regla antes de firmar.",
+            )
+            usados.setdefault(cv.sentencia_norm or "", []).append(cand.texto)
+            return elegida
+    cv.resolucion = "sin_relevancia"
+    mejor = candidatos[0].relevancia if candidatos else 0.0
+    cv.motivos.append(
+        f"Ningún pasaje de la decisión de la mayoría de la sentencia {nombre} se acerca lo bastante a la regla «{regla}» "
+        f"(la mejor coincidencia es del {mejor:.0%} y se exige el {UMBRAL_RELEVANCIA:.0%}): la sentencia puede no tratar esa regla. "
+        "Cambie de sentencia o, si recuerda el texto literal, escríbalo sin cambiar una palabra."
+        if len(_terminos(regla)) >= MIN_TERMINOS_REGLA
+        else f"La cita no trae el texto ni una regla de al menos {MIN_TERMINOS_REGLA} palabras con contenido, así que el sistema no puede "
+        f"elegir un pasaje de la sentencia {nombre}. Indique en `regla` qué respalda esta sentencia."
+    )
+    if candidatos and mejor >= MIN_RELEVANCIA_PARA_SUGERIR and _pasaje_verificable(candidatos[0].texto, pagina(cv.url).texto, cfg, cv.sentencia_norm):
+        cv.pasaje_cercano = candidatos[0].texto
+        cv.motivos.append(
+            f"El pasaje más cercano en la sentencia {nombre} dice textualmente: «{candidatos[0].texto}». Si respalda la regla, "
+            "cópielo sin ningún cambio."
+        )
     return cv
 
 
@@ -1463,6 +1646,7 @@ def _contrastar(c: CitaPropuesta, cfg: Config, dataset: dict[str, dict], pagina)
         sentencia_original=c.sentencia,
         texto_citado=c.texto_citado,
         reparo_ids=c.reparo_ids,
+        regla=" ".join(c.regla.split()),
         n_palabras=contar_palabras(c.texto_citado),
     )
     partes = identificar_sentencia(c.sentencia)
@@ -1519,6 +1703,8 @@ def _contrastar(c: CitaPropuesta, cfg: Config, dataset: dict[str, dict], pagina)
         cv.motivos.append(_motivo_sin_relatoria(cv, relatoria))
         return cv
     cv.pagina_ok = True
+    if not c.texto_citado.strip():
+        return cv
 
     medida = medir_cobertura(c.texto_citado, texto, cfg.ngram)
     if medida is None:

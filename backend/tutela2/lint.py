@@ -520,16 +520,37 @@ def citas_sin_acceso(citas: Iterable[CitaVerificada]) -> list[CitaVerificada]:
     return [c for c in citas if c.relatoria == "inaccesible" and c.estado == "alerta"]
 
 
-def minimo_citas_ok(citas: Iterable[CitaVerificada], minimo: int, min_palabras: int) -> list[str]:
-    citas = list(citas)
+def recuento_de_citas(citas: list[CitaVerificada]) -> tuple[int, list[str], list[CitaVerificada]]:
+    """Las verificadas distintas, los ids de las repetidas o contenidas en otra y las que no se pudieron verificar por falta de acceso."""
     verificadas = [c for c in citas if c.estado == "ok"]
     repetidas = _ids_repetidas(verificadas)
-    ok = len(verificadas) - len(repetidas)
+    return len(verificadas) - len(repetidas), repetidas, citas_sin_acceso(citas)
+
+
+def faltan_citas(citas: Iterable[CitaVerificada], minimo: int) -> int:
+    """Cuántas citas de jurisprudencia faltan para el mínimo, contando las verificadas distintas y las que solo quedaron sin
+    verificar porque la relatoría no respondió (esas ya llevan su propio marcador en el documento)."""
+    ok, _, sin_acceso = recuento_de_citas(list(citas))
+    return max(0, minimo - ok - len(sin_acceso))
+
+
+def contexto_de_citas(cons: ConsideracionesLLM) -> dict[str, str]:
+    """Por id de cita, las oraciones de V que la invocan sin el marcador: la regla que la prosa le atribuye."""
+    contexto: dict[str, list[str]] = {}
+    for texto in (cons.procedibilidad, *(b.texto for b in cons.bloques)):
+        for oracion in _FIN_ORACION.split(texto):
+            for id_ in dict.fromkeys(_MARCADOR.findall(oracion)):
+                contexto.setdefault(id_, []).append(" ".join(_MARCADOR.sub("sentencia citada", oracion).split()))
+    return {id_: " ".join(oraciones) for id_, oraciones in contexto.items()}
+
+
+def minimo_citas_ok(citas: Iterable[CitaVerificada], minimo: int, min_palabras: int) -> list[str]:
+    citas = list(citas)
+    ok, repetidas, sin_acceso = recuento_de_citas(citas)
     if ok >= max(minimo, 1):
         return []
     if ok >= minimo:
         return [f"{ALERTA}Las consideraciones no tienen ninguna cita verificada; revise la jurisprudencia que las respalda."]
-    sin_acceso = citas_sin_acceso(citas)
     if ok + len(sin_acceso) >= minimo:
         nombres = ", ".join(f"{c.id} ({_nombre_cita(c)})" for c in sin_acceso)
         no_se_pudo = "no se pudo verificar" if len(sin_acceso) == 1 else "no se pudieron verificar"
@@ -553,8 +574,9 @@ def minimo_citas_ok(citas: Iterable[CitaVerificada], minimo: int, min_palabras: 
     faltan = minimo - len(citas)
     propuestas = "No se propuso ninguna cita" if not citas else f"Se {'propuso' if len(citas) == 1 else 'propusieron'} solo {len(citas)}"
     agregar = (
-        f" {propuestas}: agregue {cuenta(faltan, 'cita más', 'citas más')}, de sentencias distintas que conozca con certeza, "
-        "sin inventar ni acortar fragmentos."
+        f" {propuestas}: agregue {cuenta(faltan, 'cita más', 'citas más')}, de sentencias distintas que conozca con certeza "
+        "(si no recuerda el texto literal, deje `texto_citado` vacío y escriba la `regla` que respalda: el sistema toma el pasaje "
+        "de la propia sentencia), sin inventar ni acortar fragmentos."
         if faltan > 0
         else ""
     )

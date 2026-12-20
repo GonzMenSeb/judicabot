@@ -19,7 +19,7 @@ from docx.oxml.ns import qn
 from docx.shared import Cm, Pt
 from pydantic import BaseModel, ValidationError
 
-from tutela2 import fallos, formato_b, formulas, normas, prompts, termino, vista
+from tutela2 import fallos, formato_b, formulas, lint, normas, prompts, termino, vista
 from tutela2.apoderados import es_particula, plegar, tokens_nombre
 from tutela2.config import Config
 from tutela2.cuentas import cuenta
@@ -214,7 +214,16 @@ def _sin_relatoria(cv: CitaVerificada) -> str:
         if cv.relatoria == "inaccesible"
         else "la relatoría de la Corte aún no publica su texto"
     )
-    return _falta(f"cita sin verificar contra la relatoría ({causa}); verifíquela en {cv.url}")
+    sin_fragmento = f"; no hay fragmento{_regla_de(cv)}" if not cv.texto_citado.strip() else ""
+    return _falta(f"cita sin verificar contra la relatoría ({causa}); verifíquela en {cv.url}{sin_fragmento}")
+
+
+def _regla_de(cv: CitaVerificada) -> str:
+    return f", la regla que debía respaldar es: {' '.join(cv.regla.split()).replace('⟦', '').replace('⟧', '')}" if cv.regla.strip() else ""
+
+
+def _sin_fragmento(cv: CitaVerificada) -> str:
+    return _falta(f"fragmento de la cita: no se obtuvo el texto de la sentencia; búsquelo en {cv.url}{_regla_de(cv)}")
 
 
 def _compactar(texto: str, maximo: int = _MAX_PALABRAS_CITA_CASO, minimo: int = 0) -> str:
@@ -637,7 +646,11 @@ class _Docx:
         if cv is None or cv.estado == "rechazada":
             nombre = id_ if cv is None else cv.sentencia_original
             return _falta(f"cita verificada {nombre}") if self.en_caso else _rechazada(nombre, cv)
-        return f"{_referencia(cv)} {_sin_relatoria(cv)}" if cv.relatoria else _referencia(cv)
+        if cv.relatoria:
+            return f"{_referencia(cv)} {_sin_relatoria(cv)}"
+        if not cv.texto_citado.strip():
+            return f"{_referencia(cv)} {_sin_fragmento(cv)}"
+        return _referencia(cv)
 
     def _bloques_citados(self, texto: str) -> None:
         for id_ in _CITA.findall(texto):
@@ -645,7 +658,7 @@ class _Docx:
                 continue
             self.citadas.add(id_)
             cv = self.citas.get(id_)
-            if cv is not None and cv.estado != "rechazada":
+            if cv is not None and cv.estado != "rechazada" and cv.texto_citado.strip():
                 with self.reg.como(cita=id_, fuente=None):
                     self.cita_bloque(
                         _compactar(cv.texto_citado, minimo=self.cfg.min_palabras_cita) if self.en_caso else cv.texto_citado
@@ -925,6 +938,14 @@ def _consideraciones(d: _Docx, c: _Caso) -> None:
                 with d.reg.como(fuente={"pieza": f"consideraciones.bloques.{i}.titulo", "parrafo": 0}):
                     d.subtitulo(bloque.titulo)
                 d.prosa(bloque.texto, citar=True, pieza=f"consideraciones.bloques.{i}.texto")
+    if d.cfg.verificar_relatoria and lint.faltan_citas(c.citas, d.cfg.min_citas_ok):
+        ok, _, sin_acceso = lint.recuento_de_citas(c.citas)
+        d.prosa(
+            _falta(
+                f"citas de jurisprudencia (hay {cuenta(ok, 'cita verificada', 'citas verificadas')} y {len(sin_acceso)} por verificar; "
+                f"se exigen al menos {d.cfg.min_citas_ok})"
+            )
+        )
     d.plantilla(formulas.TRANSICION)
 
 
