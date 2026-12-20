@@ -90,6 +90,7 @@ class Contexto:
     texto: str
     recortes: list[Recorte]
     omitidos: str = ""
+    documentos: int = 0
 
 
 @dataclass(frozen=True)
@@ -291,6 +292,7 @@ def apertura(ing: Ingesta, max_chars: int, roles: set[str] | None = None) -> Con
         _SEPARADOR.join(texto for texto, _ in seleccion if texto),
         recortes,
         ", ".join(r.doc.doc_id for r in recortes if r.omitido),
+        sum(1 for texto, _ in seleccion if texto),
     )
 
 

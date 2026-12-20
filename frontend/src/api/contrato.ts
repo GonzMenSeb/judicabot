@@ -399,6 +399,20 @@ export interface OrigenIa {
   variable: string | null;
 }
 
+/** `alto`: con ese esfuerzo la redacción de un expediente grande agotó el tope de salida; `poco_margen`: terminó, cerca del tope. */
+export type NivelRiesgoEsfuerzo = "alto" | "poco_margen";
+
+export interface RiesgoEsfuerzo {
+  nivel: NivelRiesgoEsfuerzo;
+  alternativa: Effort;
+  aviso: string;
+}
+
+export interface GuiaModelo {
+  recomendado: Effort;
+  riesgos: Record<string, RiesgoEsfuerzo>;
+}
+
 export interface PreferenciasIa {
   proveedor: Proveedor;
   modelo: string;
@@ -414,6 +428,8 @@ export interface PreferenciasIa {
   effort: Effort;
   max_tokens: number;
   max_retries: number;
+  /** Por modelo, su esfuerzo recomendado y los esfuerzos que pueden agotar el tope de salida; un modelo que no figura no tiene nada medido. */
+  guia_esfuerzo: Record<string, GuiaModelo>;
   /** Claves: proveedor, modelo, effort, gemini.modelo, gemini.razonamiento, jev.modo, jev.umbral, max_tokens, max_retries. */
   origen: Record<string, OrigenIa>;
   /** El archivo de preferencias no se pudo usar (entero o en parte), o este guardado acaba de reemplazar uno así y dejó una copia. */

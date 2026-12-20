@@ -25,6 +25,7 @@ import {
 import type { CampoForm, ErroresForm, Formulario } from "./formulario";
 import { opcionesModelo, OPCIONES_JEV } from "./modelos";
 import { useGuardiaSalida } from "../formato/guardia";
+import { AvisoEsfuerzo } from "./AvisoEsfuerzo";
 import { Origen } from "./Origen";
 import { Proveedores } from "./Proveedores";
 import { Tarjetas } from "./Tarjetas";
@@ -186,6 +187,7 @@ export default function InteligenciaArtificial() {
   const activo: ProveedorVista = prov.redaccion.proveedores.find((p) => p.id === prov.redaccion.activo) ?? prov.redaccion.proveedores[0]!;
   const jevActivo: ProveedorVista = prov.jev.proveedores.find((p) => p.id === prov.jev.activo) ?? prov.jev.proveedores[0]!;
   const esGemini = activo.tipo === "gemini";
+  const riesgoEsfuerzo = esGemini ? undefined : base.guia_esfuerzo[activo.modelo ?? form.modelo]?.riesgos[form.effort];
   const estado = cambios ? "Hay cambios sin guardar." : guardado ? "Cambios guardados." : "";
   const jevListo = jevActivo.estado === "lista" || jevActivo.estado === "rechazada";
   const servidor = estadoServidor.value;
@@ -298,7 +300,18 @@ export default function InteligenciaArtificial() {
                 form.effort,
                 ["effort"],
                 (v) => editar({ effort: v as Formulario["effort"] }, ["effort"]),
-                <Origen origen={base.origen.effort} />,
+                <>
+                  {riesgoEsfuerzo && (
+                    <AvisoEsfuerzo
+                      riesgo={riesgoEsfuerzo}
+                      onUsar={() => {
+                        editar({ effort: riesgoEsfuerzo.alternativa }, ["effort"]);
+                        document.getElementById(idEsfuerzo)?.focus();
+                      }}
+                    />
+                  )}
+                  <Origen origen={base.origen.effort} />
+                </>,
               )}
         </section>
 

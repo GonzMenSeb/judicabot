@@ -109,7 +109,9 @@ def _resumen_ia(cfg: Config) -> dict:
 def test_get_sin_preferencias_devuelve_los_valores_por_defecto(cliente, archivo):
     r = cliente.get("/api/ia")
     assert r.status_code == 200
-    assert r.json() == {
+    cuerpo = r.json()
+    assert set(cuerpo.pop("guia_esfuerzo")) == {"claude-haiku-5-5"}
+    assert cuerpo == {
         "proveedor": "anthropic",
         "modelo": "claude-sonnet-5-5",
         "modelos": ["claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-5-5"],

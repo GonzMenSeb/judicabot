@@ -26,6 +26,15 @@ const base = (): PreferenciasIa => ({
   effort: "high",
   max_tokens: 64000,
   max_retries: 1,
+  guia_esfuerzo: {
+    "claude-haiku-5-5": {
+      recomendado: "high",
+      riesgos: {
+        xhigh: { nivel: "alto", alternativa: "high", aviso: "Con Haiku 5.5 y esfuerzo xhigh, la redacción de un expediente grande puede agotar el tope de salida. Para este modelo se recomienda high." },
+        high: { nivel: "poco_margen", alternativa: "medium", aviso: "Con Haiku 5.5 y esfuerzo high, la redacción de un expediente grande deja poco margen bajo el tope de salida." },
+      },
+    },
+  },
   origen: {},
   aviso: null,
 });
@@ -272,6 +281,63 @@ describe("Inteligencia artificial", () => {
     expect(screen.getByText("Con menos de 16.000 tokens es probable que el borrador se corte.")).toBeTruthy();
     fireEvent.click(guardar());
     await waitFor(() => expect(llamadas.some((l) => l.clave === "PUT /api/ia")).toBe(true));
+  });
+
+  it("avisa junto al esfuerzo cuando el modelo y el esfuerzo elegidos pueden agotar el tope de salida y ofrece la alternativa sin guardar nada", async () => {
+    const llamadas = await montar({ "PUT /api/ia": (cuerpo) => ({ cuerpo: fusionar(base(), cuerpo) }) });
+    const modelo = within(seccion("Modelo de Anthropic"));
+    const esfuerzo = modelo.getByLabelText("Esfuerzo de razonamiento") as HTMLSelectElement;
+    expect(document.querySelector(".ia-riesgo")).toBeNull();
+    fireEvent.change(esfuerzo, { target: { value: "xhigh" } });
+    expect(document.querySelector(".ia-riesgo")).toBeNull();
+
+    fireEvent.click(screen.getByRole("radio", { name: /Haiku 5\.5/ }));
+    const alto = document.querySelector(".ia-riesgo") as HTMLElement;
+    expect(alto.classList.contains("ia-riesgo-alto")).toBe(true);
+    expect(within(alto).getByText(/Con Haiku 5\.5 y esfuerzo xhigh, la redacción de un expediente grande puede agotar el tope de salida/)).toBeTruthy();
+    expect(esfuerzo.parentElement?.contains(alto)).toBe(true);
+    expect(llamadas.some((l) => l.clave === "PUT /api/ia")).toBe(false);
+
+    fireEvent.click(within(alto).getByRole("button", { name: "Usar high" }));
+    expect(esfuerzo.value).toBe("high");
+    expect(document.activeElement).toBe(esfuerzo);
+    const margen = document.querySelector(".ia-riesgo") as HTMLElement;
+    expect(margen.classList.contains("ia-riesgo-poco_margen")).toBe(true);
+    expect(within(margen).getByText(/deja poco margen bajo el tope de salida/)).toBeTruthy();
+    expect(screen.getByText("Hay cambios sin guardar.")).toBeTruthy();
+
+    fireEvent.click(within(margen).getByRole("button", { name: "Usar medium" }));
+    expect(esfuerzo.value).toBe("medium");
+    expect(document.querySelector(".ia-riesgo")).toBeNull();
+    fireEvent.click(guardar());
+    await screen.findByText("Cambios guardados.");
+    expect(llamadas.find((l) => l.clave === "PUT /api/ia")?.cuerpo).toEqual({ modelo: "claude-haiku-5-5", effort: "medium" });
+  });
+
+  it("con Haiku y xhigh ya guardados avisa al abrir la pantalla y no cambia lo guardado", async () => {
+    const llamadas = await montar({}, { ...base(), modelo: "claude-haiku-5-5", effort: "xhigh", origen: { effort: { fuente: "guardado", variable: null } } });
+    const esfuerzo = within(seccion("Modelo de Anthropic")).getByLabelText("Esfuerzo de razonamiento") as HTMLSelectElement;
+    expect(esfuerzo.value).toBe("xhigh");
+    expect(screen.getByText(/puede agotar el tope de salida/)).toBeTruthy();
+    expect(screen.queryByText("Hay cambios sin guardar.")).toBeNull();
+    expect(llamadas.some((l) => l.clave.startsWith("PUT"))).toBe(false);
+  });
+
+  it("no avisa con un modelo sin nada medido, con Gemini ni con un esfuerzo que no figura en la guía", async () => {
+    await montar({}, { ...base(), modelo: "claude-opus-5-5", effort: "max" });
+    expect(document.querySelector(".ia-riesgo")).toBeNull();
+    cleanup();
+    await montar({}, { ...base(), modelo: "claude-haiku-5-5", effort: "medium" });
+    expect(document.querySelector(".ia-riesgo")).toBeNull();
+    cleanup();
+    await montar({}, { ...base(), proveedor: "gemini", gemini_key: true, modelo: "claude-haiku-5-5", effort: "xhigh" }, provBase([adminAnthropic({ activo: false }), adminGemini({ activo: true })]));
+    expect(document.querySelector(".ia-riesgo")).toBeNull();
+  });
+
+  it("con un proveedor propio que fija el modelo avisa según ese modelo y no según la tarjeta guardada", async () => {
+    const propia = propio("propio-1", "anthropic", "Mi cuenta", { activo: true, modelo: "claude-haiku-5-5" });
+    await montar({}, { ...base(), modelo: "claude-opus-5-5", effort: "xhigh" }, provBase([adminAnthropic({ activo: false }), propia]));
+    expect(screen.getByText(/Con Haiku 5\.5 y esfuerzo xhigh/)).toBeTruthy();
   });
 
   it("muestra los errores de campo que devuelve el servidor", async () => {

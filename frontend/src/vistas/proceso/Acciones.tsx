@@ -5,7 +5,7 @@ import { cargarEstadoServidor, casoActual, estadoServidor, jobActual, mostrarToa
 import { Aviso, Boton, Dialogo } from "../../ui";
 import { DialogoClave } from "../documentos/DialogoClave";
 import { gruposDeReglas, resumenReglas } from "../reglas";
-import type { EstadoCaso } from "./tipos";
+import type { EstadoCaso, SugerenciaEsfuerzo } from "./tipos";
 
 export const baseCaso = (caso: string) => `#/segunda/${encodeURIComponent(caso)}`;
 
@@ -71,6 +71,8 @@ interface PropsError {
   /** La ejecución falló pero el caso sigue terminado, con el fallo de antes (una regeneración que no se pudo hacer): no hay nada que continuar. */
   terminado?: boolean;
   correccion?: string;
+  /** La ejecución se cortó por el tope de salida: bajar el esfuerzo a este nivel y pulsar «Continuar» retoma el mismo caso. */
+  esfuerzo?: SugerenciaEsfuerzo | null;
   proveedor?: ProveedorCaso | null;
   alNuevoJob: (jobId: string) => void;
   alReintentar: () => void;
@@ -82,7 +84,7 @@ function destinoDe(accion: string | null): { ruta: string; texto: string } {
   return { ruta: "documentos", texto: "Volver a documentos" };
 }
 
-export function BloqueError({ caso, mensaje, accion, perdida = false, tope = false, terminado = false, correccion, proveedor = null, alNuevoJob, alReintentar }: PropsError) {
+export function BloqueError({ caso, mensaje, accion, perdida = false, tope = false, terminado = false, correccion, esfuerzo = null, proveedor = null, alNuevoJob, alReintentar }: PropsError) {
   const [cargando, setCargando] = useState(false);
   const [confirmando, setConfirmando] = useState(false);
   const [confirmandoDescarte, setConfirmandoDescarte] = useState<string | null>(null);
@@ -114,6 +116,19 @@ export function BloqueError({ caso, mensaje, accion, perdida = false, tope = fal
     } finally {
       setCargando(false);
       setConfirmando(false);
+    }
+  };
+
+  const cambiarEsfuerzo = async (sugerido: string) => {
+    setCargando(true);
+    try {
+      await api.put("/api/ia", { effort: sugerido });
+      mostrarToast(`Esfuerzo de razonamiento: ${sugerido}. Pulse «Continuar» para reanudar el caso en el paso que se cortó.`, { tipo: "ok" });
+      alReintentar();
+    } catch (error) {
+      mostrarToast(error instanceof Error ? error.message : "No se pudo cambiar el esfuerzo de razonamiento.", { tipo: "error" });
+    } finally {
+      setCargando(false);
     }
   };
 
@@ -155,6 +170,11 @@ export function BloqueError({ caso, mensaje, accion, perdida = false, tope = fal
             {correccion && (
               <Boton disabled={cargando} onClick={() => setConfirmandoDescarte(correccion)}>
                 Descartar la corrección y volver al borrador anterior
+              </Boton>
+            )}
+            {esfuerzo && (
+              <Boton disabled={cargando} onClick={() => void cambiarEsfuerzo(esfuerzo.sugerido)}>
+                Cambiar a esfuerzo {esfuerzo.sugerido}
               </Boton>
             )}
             {/Inteligencia artificial/.test(mensaje) && <Boton href="#/configuracion/ia">Ir a Inteligencia artificial</Boton>}

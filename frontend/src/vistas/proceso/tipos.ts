@@ -1,5 +1,13 @@
-import type { EstadoCasoApi, ProveedorCaso } from "../../api/contrato";
+import type { Effort, EstadoCasoApi, ProveedorCaso } from "../../api/contrato";
 import type { ReglasSinCumplir } from "../reglas";
+
+/** El esfuerzo que se ofrece cuando un paso se cortó por el tope de salida con el esfuerzo que rige ahora. */
+export interface SugerenciaEsfuerzo {
+  nodo: string;
+  modelo: string;
+  actual: Effort;
+  sugerido: Effort;
+}
 
 export interface EstadoCaso {
   estado: EstadoCasoApi;
@@ -9,6 +17,7 @@ export interface EstadoCaso {
   tope_intentos?: boolean;
   correccion_descartable?: string;
   correccion_descartada?: boolean;
+  sugerencia_esfuerzo?: SugerenciaEsfuerzo | null;
   proveedor_llm?: ProveedorCaso | null;
 }
 

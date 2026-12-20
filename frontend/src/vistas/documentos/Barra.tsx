@@ -1,7 +1,7 @@
 import type { ComponentChildren } from "preact";
 import { useRef } from "preact/hooks";
 import { Boton, useBarraFija } from "../../ui";
-import type { EstadoApi } from "./tipos";
+import type { EstadoApi, RiesgoSalida } from "./tipos";
 
 export interface PropsBarra {
   caso: string;
@@ -19,15 +19,19 @@ export interface PropsBarra {
   claveProblema?: string | null;
   guardando: boolean;
   iniciando: boolean;
+  /** Con el modelo y el esfuerzo que rigen, la apertura de este expediente puede agotar el tope de salida: se avisa, sin impedir iniciar. */
+  riesgoSalida?: RiesgoSalida | null;
+  bajandoEsfuerzo?: boolean;
   onGuardar: () => void;
   onIniciar: () => void;
+  onBajarEsfuerzo?: () => void;
   /** El resultado de lo último que se pidió aquí (un error al guardar o iniciar): junto a los botones, siempre a la vista. */
   aviso?: ComponentChildren;
 }
 
 const destino = (caso: string, etapa: string) => `#/segunda/${encodeURIComponent(caso)}/${etapa}`;
 
-export function Barra({ caso, estado, enCurso, resumenCambios, autoIlegible, autoEditable, sinLeer, modelo, enviaA, claveProblema, guardando, iniciando, onGuardar, onIniciar, aviso }: PropsBarra) {
+export function Barra({ caso, estado, enCurso, resumenCambios, autoIlegible, autoEditable, sinLeer, modelo, enviaA, claveProblema, guardando, iniciando, riesgoSalida, bajandoEsfuerzo, onGuardar, onIniciar, onBajarEsfuerzo, aviso }: PropsBarra) {
   const barra = useRef<HTMLDivElement>(null);
   useBarraFija(barra);
   let texto: string;
@@ -94,6 +98,16 @@ export function Barra({ caso, estado, enCurso, resumenCambios, autoIlegible, aut
   return (
     <div class="docs-accion" ref={barra}>
       {aviso && <div class="docs-accion-aviso">{aviso}</div>}
+      {riesgoSalida && estado === "revision" && !enCurso && (
+        <div class="docs-accion-riesgo" data-nivel={riesgoSalida.nivel}>
+          <p role="status">{riesgoSalida.mensaje}</p>
+          {riesgoSalida.ajustable && (
+            <Boton onClick={onBajarEsfuerzo} cargando={bajandoEsfuerzo} disabled={iniciando || guardando}>
+              Usar esfuerzo {riesgoSalida.alternativa}
+            </Boton>
+          )}
+        </div>
+      )}
       <div class="docs-accion-fila">
         <span class="docs-relleno">
           {resumenCambios && !enCurso && <b>{resumenCambios} </b>}

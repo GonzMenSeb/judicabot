@@ -2334,6 +2334,14 @@
             "title": "Gemini Key",
             "type": "boolean"
           },
+          "guia_esfuerzo": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/IAGuiaModelo"
+            },
+            "description": "Por modelo, el esfuerzo recomendado y las combinaciones de esfuerzo que pueden agotar el tope de salida. Un modelo que no figura no tiene nada medido.",
+            "title": "Guia Esfuerzo",
+            "type": "object"
+          },
           "jev": {
             "$ref": "#/components/schemas/IAJev"
           },
@@ -2423,6 +2431,7 @@
           "effort",
           "max_tokens",
           "max_retries",
+          "guia_esfuerzo",
           "origen",
           "aviso"
         ],
@@ -2456,6 +2465,35 @@
           "razonamiento"
         ],
         "title": "IAGemini",
+        "type": "object"
+      },
+      "IAGuiaModelo": {
+        "properties": {
+          "recomendado": {
+            "enum": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "title": "Recomendado",
+            "type": "string"
+          },
+          "riesgos": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/IARiesgoEsfuerzo"
+            },
+            "description": "Solo los esfuerzos con riesgo conocido, por nombre del esfuerzo.",
+            "title": "Riesgos",
+            "type": "object"
+          }
+        },
+        "required": [
+          "recomendado",
+          "riesgos"
+        ],
+        "title": "IAGuiaModelo",
         "type": "object"
       },
       "IAJev": {
@@ -2509,6 +2547,42 @@
           "variable"
         ],
         "title": "IAOrigen",
+        "type": "object"
+      },
+      "IARiesgoEsfuerzo": {
+        "properties": {
+          "alternativa": {
+            "description": "El esfuerzo que se ofrece en su lugar.",
+            "enum": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "title": "Alternativa",
+            "type": "string"
+          },
+          "aviso": {
+            "title": "Aviso",
+            "type": "string"
+          },
+          "nivel": {
+            "description": "`alto`: con este esfuerzo la redacción de un expediente grande agotó el tope de salida; `poco_margen`: terminó, cerca del tope.",
+            "enum": [
+              "alto",
+              "poco_margen"
+            ],
+            "title": "Nivel",
+            "type": "string"
+          }
+        },
+        "required": [
+          "nivel",
+          "alternativa",
+          "aviso"
+        ],
+        "title": "IARiesgoEsfuerzo",
         "type": "object"
       },
       "InsumosAgregados": {

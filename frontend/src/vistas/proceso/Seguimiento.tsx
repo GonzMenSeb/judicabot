@@ -241,6 +241,7 @@ export function Seguimiento(props: PropsSeguimiento) {
           tope={Boolean(final?.tope_intentos)}
           terminado={final?.estado === "terminado" && !final.job_activo}
           correccion={final?.correccion_descartable}
+          esfuerzo={final?.sugerencia_esfuerzo ?? null}
           proveedor={final?.proveedor_llm ?? null}
           alNuevoJob={completo.alNuevoJob}
           alReintentar={completo.alReintentar}
