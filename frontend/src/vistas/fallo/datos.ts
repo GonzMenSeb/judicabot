@@ -179,7 +179,7 @@ function avisoCitasConAlerta(citas: readonly CitaResumen[], hayInforme: boolean)
 
 const MENSAJE_DE_CITA = /^(ALERTA|BLOQUEA): La cita /;
 
-const AGOTADOS = /^ALERTA: Se agotaron los \d+ intentos de \w+ sin resolver los errores bloqueantes/;
+const AGOTADOS = /^ALERTA: Se agot(?:aron los \d+ intentos|ó el único intento) de \w+ sin resolver los errores bloqueantes/;
 
 function alertasDelProceso(alertas: Alertas, conReglas: boolean): string[] {
   if (!alertas) return [];

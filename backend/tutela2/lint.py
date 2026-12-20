@@ -7,6 +7,7 @@ from itertools import chain, combinations
 from typing import Iterable
 
 from tutela2 import lectura
+from tutela2.cuentas import cuenta
 from tutela2.letras import numero_a_letras
 from tutela2.citas import PREFIJO_REGLA, cobertura, medir_cobertura, normalizar_texto, sentencias_en_texto
 from tutela2.models import (
@@ -527,8 +528,8 @@ def minimo_citas_ok(citas: Iterable[CitaVerificada], minimo: int, min_palabras: 
         nombres = ", ".join(f"{c.id} ({_nombre_cita(c)})" for c in sin_acceso)
         no_se_pudo = "no se pudo verificar" if len(sin_acceso) == 1 else "no se pudieron verificar"
         return [
-            f"{ALERTA}Las consideraciones tienen {ok} {'cita verificada' if ok == 1 else 'citas verificadas'} y se exigen "
-            f"al menos {minimo}: el mínimo no se cumple. {'La cita' if len(sin_acceso) == 1 else 'Las citas'} {nombres} "
+            f"{ALERTA}Las consideraciones tienen {ok} {'cita verificada' if ok == 1 else 'citas verificadas'} y "
+            f"{'se exige' if minimo == 1 else 'se exigen'} al menos {minimo}: el mínimo no se cumple. {'La cita' if len(sin_acceso) == 1 else 'Las citas'} {nombres} "
             f"{no_se_pudo} porque la relatoría de la Corte no respondió desde el servidor (no {'está rechazada' if len(sin_acceso) == 1 else 'están rechazadas'}; "
             "el sistema no repite la redacción, porque la causa es el acceso y no el texto). Verifique "
             f"{'esa cita' if len(sin_acceso) == 1 else 'esas citas'} en la relatoría antes de firmar."
@@ -544,11 +545,11 @@ def minimo_citas_ok(citas: Iterable[CitaVerificada], minimo: int, min_palabras: 
     contenidas = f"; repetidas o contenidas en otra cita verificada: {', '.join(repetidas)}" if repetidas else ""
     return [
         f"{BLOQUEA}Las consideraciones tienen {ok} {'cita verificada' if ok == 1 else 'citas verificadas'}{distintas}; "
-        f"se exigen al menos {minimo} (propuestas: {len(citas)}; rechazadas: {rechazadas}; para revisar: {para_revisar}"
+        f"{'se exige' if minimo == 1 else 'se exigen'} al menos {minimo} (propuestas: {len(citas)}; rechazadas: {rechazadas}; para revisar: {para_revisar}"
         f"{contenidas}, que no cuentan)."
         + (f" Citas que no cuentan:{detalle}\n" if detalle else " ")
         + "Regla: cada cita es un fragmento literal de la ratio decidendi de la sentencia, de una a tres "
-        f"frases completas y de al menos {min_palabras} palabras, tomado de la parte de la mayoría (no de un salvamento "
+        f"frases completas y de al menos {cuenta(min_palabras, 'palabra')}, tomado de la parte de la mayoría (no de un salvamento "
         "ni de una aclaración de voto) y que no sea texto de la Constitución, de un decreto ni de una ley. "
         "Sustituya las citas rechazadas o insuficientes por otras que cumplan la regla y no acorte el fragmento "
         "para que pase."
@@ -1202,9 +1203,9 @@ def extension(texto: str, rango: list[int] | tuple[int, int], campo: str) -> lis
     n = contar_palabras(texto)
     minimo, maximo = rango
     if n < minimo:
-        return [f"{ALERTA}{campo}: tiene {n} palabras, por debajo del mínimo esperado ({minimo} a {maximo})."]
+        return [f"{ALERTA}{campo}: tiene {cuenta(n, 'palabra')}, por debajo del mínimo esperado ({minimo} a {maximo})."]
     if n > maximo:
-        return [f"{ALERTA}{campo}: tiene {n} palabras, por encima del máximo esperado ({minimo} a {maximo})."]
+        return [f"{ALERTA}{campo}: tiene {cuenta(n, 'palabra')}, por encima del máximo esperado ({minimo} a {maximo})."]
     return []
 
 

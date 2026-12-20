@@ -597,6 +597,30 @@
       },
       "CasoRef": {
         "properties": {
+          "actualizado": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Su última actividad (ISO 8601): el respaldo de ``creado`` en los casos anteriores a ese dato.",
+            "title": "Actualizado"
+          },
+          "creado": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Cuándo se creó ese caso (ISO 8601), si se sabe: la lista lo usa para distinguir casos del mismo nombre.",
+            "title": "Creado"
+          },
           "id": {
             "title": "Id",
             "type": "string"

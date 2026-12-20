@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { explicarBloqueo, gruposDeReglas, resumenReglas, totalReglas } from "./reglas";
+import { explicarAlerta, explicarBloqueo, gruposDeReglas, resumenReglas, totalReglas } from "./reglas";
 
 const MINIMO =
   "BLOQUEA: Las consideraciones tienen 1 cita verificada; se exigen al menos 2 (propuestas: 2; rechazadas: 1; para revisar: 0, que no cuentan). " +
@@ -55,6 +55,21 @@ describe("explicarBloqueo", () => {
     expect(explicarBloqueo("BLOQUEA: Los identificadores de reparo (R1, R2, ...) deben ser únicos.")).toBe(
       "Los identificadores de reparo (R1, R2, ...) deben ser únicos.",
     );
+  });
+});
+
+describe("concordancia con un solo intento o una sola cita exigida (#256)", () => {
+  it("el mínimo de una cita se lee en singular", () => {
+    const una =
+      "BLOQUEA: Las consideraciones tienen 0 citas verificadas; se exige al menos 1 (propuestas: 1; rechazadas: 1; para revisar: 0, que no cuentan). Regla: x.";
+    expect(explicarBloqueo(una)).toBe("Las consideraciones tienen 0 citas verificadas y se exige al menos 1.");
+  });
+
+  it("agotar un solo intento no dice «sus 1 intentos»", () => {
+    const uno = explicarAlerta("consideraciones", "Se agotó el único intento de consideraciones sin resolver los errores bloqueantes; revise manualmente.", false);
+    expect(uno).toMatchObject({ nivel: "alerta", titulo: "El sistema agotó su único intento con las consideraciones" });
+    const tres = explicarAlerta("apertura", "Se agotaron los 3 intentos de apertura sin resolver los errores bloqueantes; revise manualmente.", false);
+    expect(tres?.titulo).toBe("El sistema agotó sus 3 intentos con la apertura");
   });
 });
 

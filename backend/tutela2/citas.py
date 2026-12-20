@@ -21,6 +21,7 @@ from urllib.parse import urlparse
 
 from tutela2 import almacenamiento, eventos
 from tutela2.config import VARIABLE_CACHE, Config
+from tutela2.cuentas import cuenta
 from tutela2.models import CitaPropuesta, CitaVerificada
 
 log = logging.getLogger("tutela2")
@@ -1174,7 +1175,7 @@ def pasaje_mas_cercano(cita: str, texto: str, min_palabras: int = 0) -> str | No
 
 
 def regla_de_citas(cfg: Config) -> str:
-    minimo = f", con un mínimo de {cfg.min_palabras_cita} palabras" if cfg.min_palabras_cita > 0 else ""
+    minimo = f", con un mínimo de {cuenta(cfg.min_palabras_cita, 'palabra')}" if cfg.min_palabras_cita > 0 else ""
     return (
         f"{PREFIJO_REGLA} cada cita es un pasaje literal y exacto de la ratio decidendi de la mayoría "
         f"de la sentencia{minimo} (una a tres frases completas); no se admite texto de la Constitución ni del "
@@ -1235,7 +1236,7 @@ def verificar_citas(
     eventos.emitir(
         "verificacion",
         "lee",
-        f"Verificación de {len(citas)} citas contra el dataset de la Corte Constitucional ({len(dataset)} sentencias).",
+        f"Verificación de {cuenta(len(citas), 'cita')} contra el dataset de la Corte Constitucional ({cuenta(len(dataset), 'sentencia')}).",
         {"citas": len(citas), "dataset": len(dataset), "relatoria": cfg.verificar_relatoria},
     )
     verificadas = []
@@ -1324,7 +1325,7 @@ def _agregar_pasaje_cercano(cv: CitaVerificada, cfg: Config, texto: str) -> None
     pasaje = pasaje_mas_cercano(cv.texto_citado, secciones.mayoria, cfg.min_palabras_cita)
     if pasaje is None or not _pasaje_verificable(pasaje, texto, cfg, cv.sentencia_norm):
         return
-    minimo = f" y con al menos {cfg.min_palabras_cita} palabras" if cfg.min_palabras_cita > 0 else ""
+    minimo = f" y con al menos {cuenta(cfg.min_palabras_cita, 'palabra')}" if cfg.min_palabras_cita > 0 else ""
     motivo = (
         f"El pasaje más cercano en la sentencia {cv.sentencia_norm} dice textualmente: «{pasaje}». "
         f"Si lo usa, cópielo sin ningún cambio{minimo}."

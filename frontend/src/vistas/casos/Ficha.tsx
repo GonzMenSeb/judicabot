@@ -1,6 +1,7 @@
 import type { CasoResumen } from "../../api/contrato";
 import { enumerar, fechaRelativa, plural } from "../../estado";
 import { hoyColombiaLocal } from "../../estado/fechas";
+import { rotularRepetidos } from "../../estado/repetidos";
 import { Boton, Chip, cx } from "../../ui";
 import { accionDe, descripcionAvance, hrefCaso, partesDe, tonoDe, tramosDe, varianteDe } from "./agrupar";
 import { estadoDe, infoEstado, infoProceso, procesoDe, textoPlazo, tituloPlazo, tonoPlazo, type DatoFila } from "./facetas";
@@ -40,11 +41,13 @@ const Alertas = ({ n }: { n: number }) =>
 /** Aviso de que el expediente se subió más de una vez: el título dice con qué caso comparte radicado. */
 const Repetido = ({ caso }: { caso: CasoResumen }) => {
   const otros = caso.mismo_radicado ?? [];
-  return otros.length > 0 ? (
-    <Chip tono="alerta" title={`Mismo radicado que ${enumerar(otros.map((o) => `«${o.nombre}»`))}`}>
+  if (otros.length === 0) return null;
+  const rotulos = rotularRepetidos(caso, otros);
+  return (
+    <Chip tono="alerta" title={`Mismo radicado que ${enumerar(rotulos.otros)}${rotulos.propio ? `. Este caso: ${rotulos.propio}` : ""}`}>
       Repetido
     </Chip>
-  ) : null;
+  );
 };
 
 /** El chip del término para fallar, en el tono de su baldosa (tonoPlazo); el título dice desde cuándo corre y la regla. */

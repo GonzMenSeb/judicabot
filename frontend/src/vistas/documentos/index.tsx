@@ -26,6 +26,7 @@ import { conRepartoEditado, cuerpoTermino, errorTermino, motivoDelServidor, term
 import type { EdicionTermino } from "./termino";
 import type { CampoTermino } from "./FormTermino";
 import { avisoPosteriorAHoy, ETIQUETA, hoyColombia } from "../../estado/fechas";
+import { rotularRepetidos } from "../../estado/repetidos";
 import { avisosAuto, cambiosAuto, cuerpoRevision, documentosSinLectura, erroresAuto, erroresDeRevision, hayCambios, obligatoriosSinTexto, piezasSoloDeJev, sinConfirmar, textoPartesRestauradas } from "./revision";
 import type { CambiosRoles, EdicionAuto, TextosAuto } from "./revision";
 import { OBLIGATORIOS, etiquetaRol, ingestaDe, salidasPrevias } from "./tipos";
@@ -625,6 +626,7 @@ function VistaDocumentos({ caso }: { caso: string }) {
   const previas = salidasPrevias(estado.salidas ?? []);
 
   const repetidos = info?.mismo_radicado ?? [];
+  const rotulos = info ? rotularRepetidos(info, repetidos) : null;
 
   return raiz(
     <>
@@ -634,13 +636,14 @@ function VistaDocumentos({ caso }: { caso: string }) {
           tipo="alerta"
           class="aviso-repetidos"
           titulo="Este radicado ya está en otro caso"
-          acciones={repetidos.map((otro) => (
+          acciones={repetidos.map((otro, i) => (
             <Boton key={otro.id} href={hrefEtapa(otro.id, "documentos")}>
-              Abrir «{otro.nombre}»
+              Abrir {rotulos?.otros[i] ?? `«${otro.nombre}»`}
             </Boton>
           ))}
         >
-          {repetidos.length === 1 ? "Hay otro caso" : `Hay otros ${repetidos.length} casos`} con el mismo radicado: {enumerar(repetidos.map((otro) => `«${otro.nombre}»`))}. Si subió
+          {repetidos.length === 1 ? "Hay otro caso" : `Hay otros ${repetidos.length} casos`} con el mismo radicado: {enumerar(rotulos?.otros ?? [])}
+          {rotulos?.propio ? `; este caso es ${rotulos.propio}` : ""}. Si subió
           el expediente dos veces, elimine el que no vaya a usar desde la lista de casos (queda 30 días en la papelera): cada copia se redacta por separado y pueden terminar con
           decisiones distintas.
         </Aviso>

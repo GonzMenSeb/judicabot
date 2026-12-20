@@ -65,6 +65,10 @@ export interface TerminoRespuesta {
 export interface CasoRef {
   id: string;
   nombre: string;
+  /** Instante de creación de ese caso (ISO 8601); null en los casos anteriores a ese dato. Sirve para distinguir casos del mismo nombre. */
+  creado?: string | null;
+  /** Su última actividad (ISO 8601): el respaldo de `creado`. */
+  actualizado?: string | null;
 }
 
 export interface CasoResumen {

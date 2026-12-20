@@ -630,7 +630,7 @@ def test_la_busqueda_exige_los_numeros_conocidos_del_abogado():
     ing = expediente(doc("1a-001", "contestacion", [CONTESTACION, sin_numeros]))
     ap = unico(verificar(ing, abogado(poderes=[])))
     assert ap.poderes == []
-    assert any(m.startswith(f"No se halló poder para {EPS} en los 1 documentos") for m in ap.motivos)
+    assert any(m.startswith(f"No se halló poder para {EPS} en el documento revisado") for m in ap.motivos)
 
 
 def test_abogado_sin_citas_validas_se_conserva_si_su_nombre_consta():
@@ -706,8 +706,8 @@ def test_red_de_seguridad_alerta_tarjetas_sin_abogado():
     ing = base(doc("1a-003", "escrito_tutela", [escrito]), cert=certificado())
     ident = verificar(ing, abogado())
     assert ident.alertas == [
-        "ALERTA: En 1a-003 (1a-003.pdf), p. 1, consta la tarjeta profesional 99887, que no corresponde a ningún "
-        "apoderado identificado; revise si actúa un abogado que no se identificó."
+        "ALERTA: En 1a-003 (1a-003.pdf), p. 1, consta la tarjeta profesional 99887 junto al nombre CARLOS ALBERTO RÍOS MESA, "
+        "que no corresponde a ningún apoderado identificado; revise si actúa un abogado que no se identificó."
     ]
     assert not verificar(base(cert=certificado()), abogado()).alertas
     sin_abogados = verificar(base(cert=certificado()))

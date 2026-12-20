@@ -63,6 +63,13 @@ class TerminoRespuesta(BaseModel):
 class CasoRef(BaseModel):
     id: str
     nombre: str
+    creado: str | None = Field(
+        default=None,
+        description="Cuándo se creó ese caso (ISO 8601), si se sabe: la lista lo usa para distinguir casos del mismo nombre.",
+    )
+    actualizado: str | None = Field(
+        default=None, description="Su última actividad (ISO 8601): el respaldo de ``creado`` en los casos anteriores a ese dato."
+    )
 
 
 class CasoResumen(BaseModel):

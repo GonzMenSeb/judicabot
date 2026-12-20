@@ -354,7 +354,7 @@ describe("Documentos", () => {
   it("avisa que el radicado ya está en otro caso y enlaza a él (#33)", async () => {
     base(estadoRevision(), {
       "GET /api/casos/c1/resumen": () =>
-        ok({ ...resumenCaso(), mismo_radicado: [{ id: "c1-2", nombre: "Quintero c. EPS" }, { id: "c1-3", nombre: "Otra copia" }] }),
+        ok({ ...resumenCaso(), nombre: "Caso original", mismo_radicado: [{ id: "c1-2", nombre: "Quintero c. EPS" }, { id: "c1-3", nombre: "Otra copia" }] }),
     });
     render(<Documentos caso="c1" />);
 
@@ -363,6 +363,30 @@ describe("Documentos", () => {
     expect(aviso.textContent).toContain("elimine el que no vaya a usar desde la lista de casos");
     expect(within(aviso).getByRole("link", { name: "Abrir «Quintero c. EPS»" }).getAttribute("href")).toBe("#/segunda/c1-2/documentos");
     expect(within(aviso).getByRole("link", { name: "Abrir «Otra copia»" }).getAttribute("href")).toBe("#/segunda/c1-3/documentos");
+  });
+
+  it("con casos del mismo nombre el aviso y los enlaces dicen cuándo se creó cada uno (#256)", async () => {
+    const nombre = "01PrimeraInstancia";
+    base(estadoRevision(), {
+      "GET /api/casos/c1/resumen": () =>
+        ok({
+          ...resumenCaso(),
+          nombre,
+          creado: "2026-12-18T15:20:00-05:00",
+          mismo_radicado: [
+            { id: "c1-2", nombre, creado: "2026-12-19T09:05:00-05:00" },
+            { id: "c1-3", nombre, creado: null, actualizado: "2026-12-20T10:00:00-05:00" },
+          ],
+        }),
+    });
+    render(<Documentos caso="c1" />);
+
+    const aviso = (await screen.findByText("Este radicado ya está en otro caso")).closest(".aviso") as HTMLElement;
+    expect(aviso.textContent).toContain(
+      "Hay otros 2 casos con el mismo radicado: «01PrimeraInstancia» (creado el 19 dic. 2026, 9:05 a. m.) y «01PrimeraInstancia» (última actividad: 20 dic. 2026, 10:00 a. m.); este caso es «01PrimeraInstancia» (creado el 18 dic. 2026, 3:20 p. m.).",
+    );
+    expect(within(aviso).getByRole("link", { name: "Abrir «01PrimeraInstancia» (creado el 19 dic. 2026, 9:05 a. m.)" }).getAttribute("href")).toBe("#/segunda/c1-2/documentos");
+    expect(within(aviso).getByRole("link", { name: "Abrir «01PrimeraInstancia» (última actividad: 20 dic. 2026, 10:00 a. m.)" }).getAttribute("href")).toBe("#/segunda/c1-3/documentos");
   });
 
   it("sin otro caso con el mismo radicado no muestra ese aviso", async () => {
