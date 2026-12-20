@@ -50,13 +50,15 @@ else:
 
 
 HIJO_CHECKPOINT = """
-import json, os, signal, sys
+import json, os, signal, sys, threading
 from pathlib import Path
 from langgraph.checkpoint.sqlite import SqliteSaver
 from tutela2 import api
 
 caso, cmd, canal, momento = Path(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4]
 original = SqliteSaver.put_writes
+original_put = SqliteSaver.put
+escrita = threading.Event()
 
 def morir():
     os.kill(os.getpid(), signal.SIGKILL)
@@ -67,10 +69,17 @@ def escritura(self, config, writes, *args, **kwargs):
         morir()
     resultado = original(self, config, writes, *args, **kwargs)
     if es and momento == "despues":
-        morir()
+        escrita.set()
     return resultado
 
+def checkpoint(self, config, checkpoint, metadata, versiones, *args, **kwargs):
+    if momento == "despues" and canal in versiones:
+        escrita.wait(60)
+        morir()
+    return original_put(self, config, checkpoint, metadata, versiones, *args, **kwargs)
+
 SqliteSaver.put_writes = escritura
+SqliteSaver.put = checkpoint
 if cmd == "iniciar":
     api.iniciar(caso)
 else:
@@ -188,7 +197,6 @@ def _esperar_trabajo(cliente: TestClient, caso: Path, cmd: str) -> dict:
     return job
 
 
-@pytest.mark.serie
 def test_un_servidor_muerto_justo_tras_guardar_las_consideraciones_no_deja_el_caso_terminado(servidor):
     """#263: el resultado del nodo ya está guardado y el checkpoint del paso siguiente no; antes se leía como un caso terminado."""
     _, caso, cliente = servidor
@@ -208,7 +216,6 @@ def test_un_servidor_muerto_justo_tras_guardar_las_consideraciones_no_deja_el_ca
     assert _lo_que_ve_el_usuario(cliente, caso)["estado"] == "esperando_decision"
 
 
-@pytest.mark.serie
 @pytest.mark.parametrize("canal,etapa", [("decisiones", "la decisión"), ("caso", "el caso concreto"), ("salidas", None)])
 def test_un_servidor_muerto_justo_tras_guardar_la_decision_el_caso_concreto_o_los_documentos(servidor, canal, etapa):
     modulo, caso, cliente = servidor
@@ -231,7 +238,6 @@ def test_un_servidor_muerto_justo_tras_guardar_la_decision_el_caso_concreto_o_lo
     assert any(p.name.endswith(".docx") for p in (caso / "salidas").rglob("*FalloSegunda*"))
 
 
-@pytest.mark.serie
 def test_varios_casos_cortados_a_la_vez_en_distintos_puntos_se_ven_cada_uno_donde_quedaron(servidor):
     modulo, caso, cliente = servidor
     casos = caso.parent
