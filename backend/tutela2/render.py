@@ -965,7 +965,7 @@ def _caso_concreto(d: _Docx, c: _Caso) -> None:
     if c.caso is None:
         d.prosa(_falta("caso concreto"))
         return
-    previas, d.citadas, d.en_caso = d.citadas, set(), True
+    d.en_caso = True
     try:
         with d.reg.como(origen="modelo"):
             d.prosa(c.caso.problema_juridico, citar=True)
@@ -973,7 +973,7 @@ def _caso_concreto(d: _Docx, c: _Caso) -> None:
                 d.prosa(parrafo.texto, citar=True)
             d.prosa(c.caso.conclusion, citar=True)
     finally:
-        d.citadas, d.en_caso = previas, False
+        d.en_caso = False
 
 
 def _otras_determinaciones(d: _Docx, decision: Decision) -> None:

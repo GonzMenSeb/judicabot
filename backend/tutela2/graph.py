@@ -13,7 +13,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 from pydantic import BaseModel, ValidationError
 
-from tutela2 import apoderados, citas, contexto_documentos, correcciones, eventos, expediente, fallos, formulas, ingest, lint, prompts, termino
+from tutela2 import apoderados, citas, contexto_documentos, correcciones, defensas, eventos, expediente, fallos, formulas, ingest, lint, prompts, termino
 from tutela2.config import Config
 from tutela2.jev import JevClient, cliente_jev
 from tutela2.jev_metadatos import FALLO_APERTURA, verificar_apertura
@@ -485,6 +485,7 @@ def nodo_consideraciones(state: Estado, cfg: Config, cliente: LLMClient) -> dict
     ap = AperturaLLM.model_validate(state["apertura"])
     md = Metadatos.model_validate(state["metadatos"])
     limites = f"Máximo de bloques temáticos: {cfg.max_bloques_tematicos}"
+    limites += f"\nReparos que deben quedar respaldados por al menos una cita: {', '.join(r.id for r in ap.reparos) or 'ninguno'}"
     if cfg.verificar_relatoria:
         limites += (
             f"\nMínimo de citas verificadas: {cfg.min_citas_ok}"
@@ -496,6 +497,7 @@ def nodo_consideraciones(state: Estado, cfg: Config, cliente: LLMClient) -> dict
             seccion("DERECHOS", _json(md.derechos_invocados)),
             seccion("SENTENCIA IMPUGNADA", ap.sentencia_impugnada),
             seccion("IMPUGNACION", ap.impugnacion),
+            seccion("DEFENSAS", defensas.defensas_anonimas(ap, md)),
             seccion("LIMITES", limites),
             seccion("EXTENSION", _extension(cfg, ("consideraciones",))),
             *_correcciones(state, "consideraciones", "rehacer_consideraciones", "consideraciones"),
@@ -540,6 +542,8 @@ def nodo_verificar_consideraciones(state: Estado, cfg: Config) -> dict:
     mensajes += minimo
     mensajes += lint.marcadores_consideraciones(cons)
     mensajes += lint.guardia_p3(cons, md)
+    mensajes += lint.neutralidad_doctrinal(cons)
+    mensajes += lint.cobertura_citas_consideraciones(cons, verificadas, ap.reparos, termino.hoy().year)
     textos = {"procedibilidad": cons.procedibilidad, **{f"bloque {i}": b.texto for i, b in enumerate(cons.bloques, 1)}}
     for campo, texto in textos.items():
         mensajes += lint.lint_prosa(texto, f"consideraciones, {campo}")
@@ -736,6 +740,7 @@ def _ingesta_con_decision(ing: Ingesta, decision: Decision, ordenes: str = "") -
 def nodo_validar_caso(state: Estado, cfg: Config) -> dict:
     caso = CasoConcretoLLM.model_validate(state["caso"])
     ap = AperturaLLM.model_validate(state["apertura"])
+    cons = ConsideracionesLLM.model_validate(state["consideraciones"])
     decision = Decision.model_validate(_ultima_decision(state))
     md = Metadatos.model_validate(state["metadatos"])
     ing = _ingesta_con_decision(Ingesta.model_validate(state["ingesta"]), decision, _ordenes_renderizadas(decision, md))
@@ -754,6 +759,9 @@ def nodo_validar_caso(state: Estado, cfg: Config) -> dict:
     mensajes += lint.coherencia_decision(caso, decision)
     mensajes += lint.plazos_en_caso(caso, decision)
     mensajes += lint.cobertura_reparos([p.reparo_ids for p in caso.parrafos], ap.reparos, decision)
+    mensajes += lint.cita_por_argumento(caso, verificadas, decision)
+    mensajes += lint.repeticiones_en_caso(caso, cons, verificadas)
+    mensajes += lint.consideraciones_vs_decision(cons, decision)
     mensajes += lint.extension("\n\n".join(textos.values()), cfg.rango_palabras["caso_concreto"], "caso concreto")
     mensajes += lint.duplicados_caso(caso, cfg.jaccard_duplicados)
     return _cierre_validacion(state, cfg, "caso_concreto", mensajes)

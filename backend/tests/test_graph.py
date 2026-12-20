@@ -1730,6 +1730,9 @@ def test_relatoria_inaccesible_no_gasta_reintentos_y_deja_las_citas_para_revisar
     mensajes = v["alertas"]["consideraciones"]
     assert not [m for m in mensajes if m.startswith("BLOQUEA:")]
     assert any(m.startswith("ALERTA:") and "no respondió desde el servidor" in m for m in mensajes)
+    (minimo,) = [m for m in mensajes if "se exigen al menos 2" in m]
+    assert "el mínimo no se cumple" in minimo and "c1 (T-200 de 2022), c2 (T-200 de 2022)" in minimo
+    assert "no repite la redacción" in minimo and "antes de firmar" in minimo
     assert not any("no se encontró" in m.lower() for m in mensajes)
     assert g.get_state(h).next == ("decision",)
 

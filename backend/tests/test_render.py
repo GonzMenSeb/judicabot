@@ -570,36 +570,60 @@ def frases_largas(n: int) -> str:
     return " ".join(f"Frase número {i} de la sentencia con varias palabras de relleno suficientes aquí." for i in range(1, n + 1))
 
 
+def cita_solo_en_el_caso(estado: dict, texto: str, id_: str = "c4", sentencia: str = "T-300 de 2021") -> None:
+    """Una cita verificada que las consideraciones (V) no invocan y el caso concreto (VI) sí."""
+    estado["citas"].append(
+        CitaVerificada(
+            id=id_, sentencia_original=sentencia, sentencia_norm="T-300/21", tipo="T", numero=300, anio=2021,
+            texto_citado=texto, en_dataset=True, mp_dataset="Diana Fajardo Rivera", url="https://example.test/T-300-21.htm",
+            pagina_ok=True, cobertura=1.0, estado="ok", n_palabras=40, seccion="mayoria",
+        ).model_dump(mode="json")
+    )
+    estado["caso"]["parrafos"].append({"reparo_ids": ["R1"], "texto": f"CASO_C4 se apoya en [[CITA:{id_}]]."})
+
+
 @pytest.mark.parametrize("gen", ["A", "B"])
-def test_caso_concreto_expande_el_marcador_a_ponente_y_fragmento_verificado(tmp_path, gen):
+def test_caso_concreto_expande_el_marcador_a_ponente_sin_repetir_el_fragmento_de_consideraciones(tmp_path, gen):
     texto = lineas(render_fallo(tmp_path, construir_estado(), gen))
     caso = seccion_caso(texto, gen)
     i = next(i for i, linea in enumerate(caso) if linea.startswith("CASO_P1"))
     assert "Sentencia T-200 de 2022, con ponencia del Magistrado José Fernando Reyes Cuartas" in caso[i]
-    assert caso[i + 1] == "“QUOTE_C1 fragmento literal uno.”"
-    assert caso[i + 2] == "Texto previo"
+    assert caso[i + 1] == "Texto previo"
+    assert not any("QUOTE_C1" in linea for linea in caso)
     assert "[[" not in "\n".join(texto)
 
 
 @pytest.mark.parametrize("gen", ["A", "B"])
-def test_caso_concreto_repite_el_fragmento_ya_transcrito_en_consideraciones(tmp_path, gen):
+def test_caso_concreto_expande_el_fragmento_de_una_cita_que_consideraciones_no_transcribio(tmp_path, gen):
+    estado = construir_estado()
+    cita_solo_en_el_caso(estado, "QUOTE_C4 fragmento literal cuatro.")
+    caso = seccion_caso(lineas(render_fallo(tmp_path, estado, gen)), gen)
+    i = next(i for i, linea in enumerate(caso) if linea.startswith("CASO_C4"))
+    assert "Sentencia T-300 de 2021, con ponencia de la Magistrada Diana Fajardo Rivera" in caso[i]
+    assert caso[i + 1] == "“QUOTE_C4 fragmento literal cuatro.”"
+
+
+@pytest.mark.parametrize("gen", ["A", "B"])
+def test_caso_concreto_no_repite_el_fragmento_ya_transcrito_en_consideraciones(tmp_path, gen):
     texto = lineas(render_fallo(tmp_path, construir_estado(), gen))
     vi = texto.index(t(gen, "VI. CASO CONCRETO"))
     assert sum("QUOTE_C1" in linea for linea in texto[:vi]) == 1
-    assert sum("QUOTE_C1" in linea for linea in seccion_caso(texto, gen)) == 1
+    assert sum("QUOTE_C1" in linea for linea in texto[vi:]) == 0
+    assert sum("Sentencia T-200 de 2022" in linea for linea in seccion_caso(texto, gen)) == 1
 
 
-def test_caso_concreto_transcribe_cada_fragmento_una_sola_vez_por_seccion(tmp_path):
+def test_caso_concreto_transcribe_una_sola_vez_lo_que_consideraciones_no_trae(tmp_path):
     estado = construir_estado()
-    estado["caso"]["parrafos"].append({"reparo_ids": ["R1"], "texto": "Otro párrafo reitera [[CITA:c1]] y suma [[CITA:c2]]."})
-    estado["caso"]["conclusion"] = "Cierra según [[CITA:c2]]."
+    cita_solo_en_el_caso(estado, "QUOTE_C4 fragmento literal cuatro.")
+    estado["caso"]["parrafos"].append({"reparo_ids": ["R1"], "texto": "Otro párrafo reitera [[CITA:c1]] y suma [[CITA:c4]]."})
+    estado["caso"]["conclusion"] = "Cierra según [[CITA:c2]] y [[CITA:c4]]."
     caso = seccion_caso(lineas(render_fallo(tmp_path, estado, "B")), "B")
-    assert sum("QUOTE_C1" in linea for linea in caso) == 1
-    assert sum("QUOTE_C2" in linea for linea in caso) == 1
+    assert sum("QUOTE_C4" in linea for linea in caso) == 1
+    assert not any("QUOTE_C1" in linea or "QUOTE_C2" in linea for linea in caso)
     reitera = next(i for i, linea in enumerate(caso) if linea.startswith("Otro párrafo reitera"))
-    assert caso[reitera + 1] == "“QUOTE_C2 fragmento literal dos.”"
+    assert "Sentencia T-200 de 2022" in caso[reitera] and "Sentencia T-300 de 2021" in caso[reitera]
     cierre = next(i for i, linea in enumerate(caso) if linea.startswith("Cierra según"))
-    assert cierre > reitera + 1 and caso[cierre].count("Sentencia SU-082 de 1995") == 1
+    assert caso[cierre].count("Sentencia SU-082 de 1995") == 1 and cierre > reitera
 
 
 @pytest.mark.parametrize("gen", ["A", "B"])
@@ -618,21 +642,22 @@ def test_caso_concreto_deja_falta_visible_si_la_cita_no_existe_o_esta_rechazada(
 
 def test_caso_concreto_tambien_expande_marcadores_del_problema_juridico_y_la_conclusion(tmp_path):
     estado = construir_estado()
-    estado["caso"]["problema_juridico"] = "Se pregunta por lo de [[CITA:c1]]."
+    cita_solo_en_el_caso(estado, "QUOTE_C4 fragmento literal cuatro.")
+    estado["caso"]["problema_juridico"] = "Se pregunta por lo de [[CITA:c4]]."
     estado["caso"]["conclusion"] = "Por tanto, [[CITA:zz]]."
     caso = seccion_caso(lineas(render_fallo(tmp_path, estado, "B")), "B")
     i = next(i for i, linea in enumerate(caso) if linea.startswith("Se pregunta por lo de"))
-    assert "Sentencia T-200 de 2022" in caso[i] and caso[i + 1] == "“QUOTE_C1 fragmento literal uno.”"
+    assert "Sentencia T-300 de 2021" in caso[i] and caso[i + 1] == "“QUOTE_C4 fragmento literal cuatro.”"
     assert "Por tanto, ⟦FALTA: cita verificada zz⟧." in caso
 
 
 def test_caso_concreto_acorta_el_fragmento_largo_en_una_frase_completa(tmp_path):
     estado = construir_estado()
     largo = frases_largas(20)
-    estado["citas"][0]["texto_citado"] = largo
+    cita_solo_en_el_caso(estado, largo)
     texto = lineas(render_fallo(tmp_path, estado, "B"))
     vi = texto.index(t("B", "VI. CASO CONCRETO"))
-    assert f"“{largo}”" in texto[:vi]
+    assert not any(largo.split(".")[0] in linea for linea in texto[:vi])
     cita_caso = next(linea for linea in seccion_caso(texto, "B") if linea.startswith("“Frase número 1 "))
     assert cita_caso.endswith(" […]”")
     cuerpo = cita_caso[1 : -len(" […]”")]
@@ -644,7 +669,7 @@ def test_caso_concreto_acorta_el_fragmento_largo_en_una_frase_completa(tmp_path)
 def test_caso_concreto_corta_por_palabras_si_la_primera_frase_excede_el_limite(tmp_path):
     estado = construir_estado()
     una_frase = " ".join(f"palabra{i}" for i in range(render._MAX_PALABRAS_CITA_CASO + 40)) + "."
-    estado["citas"][0]["texto_citado"] = una_frase
+    cita_solo_en_el_caso(estado, una_frase)
     texto = lineas(render_fallo(tmp_path, estado, "B"))
     cita_caso = next(linea for linea in seccion_caso(texto, "B") if linea.startswith("“palabra0 "))
     cuerpo = cita_caso[1 : -len(" […]”")]
@@ -663,7 +688,7 @@ def test_compactar_cae_al_corte_por_palabras_si_las_frases_no_alcanzan_el_minimo
 def test_caso_concreto_aplica_el_minimo_de_palabras_de_la_configuracion(tmp_path):
     estado = construir_estado()
     cuerpo = " ".join(f"palabra{i}" for i in range(100)) + "."
-    estado["citas"][0]["texto_citado"] = f"Cfr. Sentencia T-100 de 2020. {cuerpo}"
+    cita_solo_en_el_caso(estado, f"Cfr. Sentencia T-100 de 2020. {cuerpo}")
     texto = lineas(render_fallo(tmp_path, estado, "B"))
     cita_caso = next(linea for linea in seccion_caso(texto, "B") if linea.startswith("“Cfr. Sentencia T-100"))
     assert "palabra0 " in cita_caso and len(cita_caso.split()) > 25
@@ -679,7 +704,7 @@ def test_compactar_no_corta_en_abreviaturas_ni_numeros():
 def test_caso_concreto_deja_intacto_el_fragmento_que_cabe(tmp_path):
     estado = construir_estado()
     ajustado = frases_largas(1)
-    estado["citas"][0]["texto_citado"] = ajustado
+    cita_solo_en_el_caso(estado, ajustado)
     caso = seccion_caso(lineas(render_fallo(tmp_path, estado, "B")), "B")
     assert f"“{ajustado}”" in caso and not any("[…]" in linea for linea in caso)
 

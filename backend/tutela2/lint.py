@@ -485,6 +485,12 @@ def marcadores_consideraciones(cons: ConsideracionesLLM) -> list[str]:
     return msgs
 
 
+def _nombre_cita(c: CitaVerificada) -> str:
+    if c.tipo and c.numero and c.anio:
+        return f"{c.tipo}-{c.numero:03d} de {c.anio}"
+    return c.sentencia_original
+
+
 def _detalle_cita(c: CitaVerificada) -> str:
     motivos = [m for m in c.motivos if not m.startswith(PREFIJO_REGLA)]
     pasaje = [m for m in motivos if c.pasaje_cercano and c.pasaje_cercano in m]
@@ -516,12 +522,16 @@ def minimo_citas_ok(citas: Iterable[CitaVerificada], minimo: int, min_palabras: 
         return []
     if ok >= minimo:
         return [f"{ALERTA}Las consideraciones no tienen ninguna cita verificada; revise la jurisprudencia que las respalda."]
-    sin_acceso = sum(1 for c in citas if c.relatoria == "inaccesible" and c.estado == "alerta")
-    if ok + sin_acceso >= minimo:
+    sin_acceso = [c for c in citas if c.relatoria == "inaccesible" and c.estado == "alerta"]
+    if ok + len(sin_acceso) >= minimo:
+        nombres = ", ".join(f"{c.id} ({_nombre_cita(c)})" for c in sin_acceso)
+        no_se_pudo = "no se pudo verificar" if len(sin_acceso) == 1 else "no se pudieron verificar"
         return [
             f"{ALERTA}Las consideraciones tienen {ok} {'cita verificada' if ok == 1 else 'citas verificadas'} y se exigen "
-            f"al menos {minimo}, pero {sin_acceso} no se pudieron verificar porque la relatoría de la Corte no respondió "
-            "desde el servidor (no están rechazadas); verifíquelas en la relatoría antes de firmar."
+            f"al menos {minimo}: el mínimo no se cumple. {'La cita' if len(sin_acceso) == 1 else 'Las citas'} {nombres} "
+            f"{no_se_pudo} porque la relatoría de la Corte no respondió desde el servidor (no {'está rechazada' if len(sin_acceso) == 1 else 'están rechazadas'}; "
+            "el sistema no repite la redacción, porque la causa es el acceso y no el texto). Verifique "
+            f"{'esa cita' if len(sin_acceso) == 1 else 'esas citas'} en la relatoría antes de firmar."
         ]
     rechazadas = sum(1 for c in citas if c.estado == "rechazada")
     para_revisar = sum(1 for c in citas if c.estado == "alerta")
@@ -1109,12 +1119,13 @@ def _cuenta_como_contradiccion(texto: str, m: re.Match[str], otro: str, decidido
     return not (otro == "NEGAR" and decidido == "AMPARAR" and _negacion_parcial(texto, m, decision))
 
 
-def _contradicciones(conclusion: str, decision: Decision) -> list[str]:
-    texto = " ".join(conclusion.lower().split())
+def _resultados_contradictorios(texto: str, decision: Decision) -> list[tuple[str, str, str]]:
+    """(familia, anunciado, decidido) por cada resultado o decisión sustitutiva que `texto` anuncia y la decisión del juez no es."""
+    texto = " ".join(texto.lower().split())
     anunciados = _infinitivos_anunciados(texto)
     # Un derecho marcado «Niega» ya declara un amparo parcial: negar algo no contradice AMPARAR.
     niega_un_derecho = decision.sustitutiva == "AMPARAR" and any(d.disposicion == "NIEGA" for d in decision.derechos)
-    msgs: list[str] = []
+    hallados: list[tuple[str, str, str]] = []
     familias = (
         ("el resultado", decision.resultado, _FUTURO_RESULTADO, _INFINITIVO_RESULTADO),
         ("la decisión sustitutiva", decision.sustitutiva, _FUTURO_SUSTITUTIVA, _INFINITIVO_SUSTITUTIVA),
@@ -1131,12 +1142,19 @@ def _contradicciones(conclusion: str, decision: Decision) -> list[str]:
                 m for p, fin in anunciados if (m := infinitivos[otro].match(texto, p)) and _infinitivo_cuenta(texto, m, fin, otro)
             )
             if any(_cuenta_como_contradiccion(texto, m, otro, decidido, decision) for m in chain(en_futuro, en_infinitivo)):
-                pista = _PISTA_NEGACION_PARCIAL if (otro, decidido) == ("NEGAR", "AMPARAR") else ""
-                msgs.append(
-                    f"{BLOQUEA}La conclusión anuncia {otro} como {nombre}, pero el juez decidió {decidido}; "
-                    f"anuncie solo lo decidido («{_FORMULA[decidido]}») y, si menciona lo que resolvió el a quo, "
-                    f"escríbalo en pasado.{pista}"
-                )
+                hallados.append((nombre, otro, decidido))
+    return hallados
+
+
+def _contradicciones(conclusion: str, decision: Decision) -> list[str]:
+    msgs: list[str] = []
+    for nombre, otro, decidido in _resultados_contradictorios(conclusion, decision):
+        pista = _PISTA_NEGACION_PARCIAL if (otro, decidido) == ("NEGAR", "AMPARAR") else ""
+        msgs.append(
+            f"{BLOQUEA}La conclusión anuncia {otro} como {nombre}, pero el juez decidió {decidido}; "
+            f"anuncie solo lo decidido («{_FORMULA[decidido]}») y, si menciona lo que resolvió el a quo, "
+            f"escríbalo en pasado.{pista}"
+        )
     return msgs
 
 
@@ -1342,3 +1360,322 @@ def residuos(texto: str) -> list[str]:
         if m and m.group(1).lower() not in _NO_INFINITIVOS and len(p.split()) < MAX_PALABRAS_RESIDUO:
             msgs.append(f"{ALERTA}El párrafo {n} es corto y empieza con un infinitivo, como una instrucción sin redactar: {inicio}.")
     return msgs
+
+
+# --- Consideraciones (V) neutrales y citas con la jerarquía del despacho ---------------------------------------------------------
+# V se redacta antes de la decisión y debe servir para decidir en cualquier sentido. Estas guardias son heurísticas sobre el texto:
+# bloquean solo lo inequívoco (referirse al caso que se decide) y para lo demás avisan con la oración exacta, porque doctrina
+# legítima puede usar las mismas palabras.
+
+MAX_CHARS_ORACION_AVISADA = 170
+MIN_PALABRAS_BLOQUE_SIN_CONTRAPESO = 80
+MIN_ORACIONES_BLOQUE_SIN_CONTRAPESO = 3
+ANIOS_CITA_ACTUAL = 15
+MAX_PALABRAS_REPETIDAS = 10
+_DISPOSICIONES_QUE_DEFINEN = ("ACOGE", "DESESTIMA")
+_VERBO_DE_DISPOSICION = {"ACOGE": "acogió", "DESESTIMA": "desestimó"}
+
+_REFERENCIA_AL_CASO = re.compile(
+    r"\b(?:presente\s+(?:caso|asunto|proceso|controversia|litigio)|sub\s+(?:examine|lite|judice)"
+    r"|(?:caso|asunto)\s+(?:bajo\s+(?:estudio|examen|analisis)|objeto\s+de\s+(?:estudio|analisis|revision)"
+    r"|que\s+(?:nos\s+|ahora\s+)?ocupa))\b"
+)
+_PARTE_DEL_CASO = r"(?:el|la|los|las)\s+(?:accionantes?|impugnantes?|accionad[oa]s?|vinculad[oa]s?|peticionari[oa]s?|demandad[oa]s?|tutelante)"
+_ACTUACION_DE_PARTE = re.compile(
+    rf"\b{_PARTE_DEL_CASO}\s+(?:(?:no|tambien|ademas|solo|aun)\s+)?"
+    r"(?:alega\w*|afirma\w*|sostien\w*|sostuv\w*|manifiest\w*|manifesto|aporto|allego|radico|envio|respondio|contesto|niega|nego"
+    r"|guardo|reclamo|solicito|presento|omitio|incumplio)\b"
+)
+_HECHOS_DEL_CASO = re.compile(
+    r"\bobra(?:n)?\s+en\s+(?:el\s+)?(?:expediente|plenario|proceso|tramite)\b"
+    r"|\b(?:material|acervo)\s+probatorio\s+(?:allegado|aportado|obrante|del\s+(?:expediente|proceso))\b"
+    r"|\bse\s+(?:acredito|probo|demostro|evidencio|constato|comprobo)\b"
+    r"|\bqued(?:o|aron)\s+(?:plenamente\s+)?(?:acreditad|probad|demostrad|establecid)\w*"
+)
+_TOMA_PARTIDO = re.compile(
+    r"\b(?:no\s+)?le\s+asiste\s+razon\b|\brazon\s+al\s+(?:impugnante|accionante|accionad)\w*"
+    r"|\b(?:debe|deben|debera\w*|habra\s+de)\s+(?:confirmarse|revocarse|modificarse)\b"
+    r"|\bse\s+(?:confirmara|revocara|modificara)\b|\bse\s+(?:amparara|negara)\s+(?:el|la|los|las)\b"
+)
+_CONDICIONAL_EN_ORACION = re.compile(
+    r"\b(?:cuando|si|siempre\s+(?:que|y\s+cuando)|en\s+caso\s+de|una\s+vez|a\s+menos\s+que|en\s+la\s+medida\s+en\s+que)\b"
+)
+_CONTRAPESO = re.compile(
+    r"\b(?:sin\s+embargo|no\s+obstante|por\s+el\s+contrario|en\s+cambio|ahora\s+bien|de\s+otra\s+parte|de\s+otro\s+lado"
+    r"|por\s+otro\s+lado|por\s+su\s+parte|a\s+su\s+turno|en\s+sentido\s+contrario|contrario\s+sensu|salvo|excepto"
+    r"|excepcion\w*|a\s+menos\s+que|siempre\s+(?:que|y\s+cuando)|unicamente\s+(?:cuando|si)|solo\s+(?:cuando|si)"
+    r"|limit\w+|aun\s+(?:asi|cuando)|con\s+todo|pese\s+a\s+(?:ello|lo\s+anterior)|tambien\s+(?:ha|han)\s+(?:sostenido|advertido|precisado))\b"
+)
+
+
+def _citar_oracion(oracion: str) -> str:
+    plano = " ".join(_MARCADOR.sub(lambda m: f"[{m.group(1)}]", oracion).split())
+    return plano if len(plano) <= MAX_CHARS_ORACION_AVISADA else plano[:MAX_CHARS_ORACION_AVISADA].rsplit(" ", 1)[0] + "…"
+
+
+def _oraciones_de(texto: str) -> list[str]:
+    return [o.strip() for o in _FIN_ORACION.split(texto) if o.strip()]
+
+
+def _posiciones_en_oracion(oracion: str) -> tuple[str, bool] | None:
+    """(motivo, bloquea) si la oración de V se refiere al caso, a lo ocurrido o a su resultado; ninguno si es doctrina."""
+    norm = lectura.plegar(oracion)
+    con_cita = _MARCADOR.search(oracion) is not None
+    if not con_cita and _REFERENCIA_AL_CASO.search(norm):
+        return "se refiere al caso que se decide", True
+    if not con_cita:
+        for patron, motivo in (
+            (_ACTUACION_DE_PARTE, "atribuye actuaciones o alegaciones a una parte del caso"),
+            (_HECHOS_DEL_CASO, "da por probado o valora lo que consta en el expediente"),
+        ):
+            hallado = patron.search(norm)
+            if hallado and not _CONDICIONAL_EN_ORACION.search(norm[: hallado.start()]):
+                return motivo, False
+    if _TOMA_PARTIDO.search(norm):
+        return "anticipa el sentido de la decisión o da la razón a una parte", False
+    return None
+
+
+def _campos_de_consideraciones(cons: ConsideracionesLLM) -> list[tuple[str, str, int | None]]:
+    return [
+        ("procedibilidad", cons.procedibilidad, None),
+        *((f"bloque {i} («{b.titulo}»)", b.texto, i - 1) for i, b in enumerate(cons.bloques, 1)),
+    ]
+
+
+def _bloque_sin_contrapeso(texto: str) -> bool:
+    sin_marcas = _MARCADOR_CUALQUIERA.sub(" ", texto)
+    return (
+        contar_palabras(sin_marcas) >= MIN_PALABRAS_BLOQUE_SIN_CONTRAPESO
+        and len(_oraciones_de(sin_marcas)) >= MIN_ORACIONES_BLOQUE_SIN_CONTRAPESO
+        and not _CONTRAPESO.search(lectura.plegar(sin_marcas))
+    )
+
+
+def neutralidad_doctrinal(cons: ConsideracionesLLM) -> list[str]:
+    """Avisa de lo que V no puede contener: referirse al caso, valorar lo ocurrido, anticipar el fallo o desarrollar una sola tesis.
+
+    Solo bloquea la referencia inequívoca al caso («en el presente caso», «sub examine»); lo demás es un aviso con la oración."""
+    bloqueos: list[str] = []
+    avisos: list[str] = []
+    for campo, texto, _ in _campos_de_consideraciones(cons):
+        for oracion in _oraciones_de(texto):
+            hallazgo = _posiciones_en_oracion(oracion)
+            if hallazgo is None:
+                continue
+            motivo, bloquea = hallazgo
+            if bloquea:
+                bloqueos.append(
+                    f"{BLOQUEA}Consideraciones, {campo}: la oración «{_citar_oracion(oracion)}» {motivo}. Regla: la sección V "
+                    "solo expone el derecho aplicable, en abstracto; no la aplique ni se refiera al caso («en el presente "
+                    "caso», «sub examine»). Reescriba la regla sin mencionarlo."
+                )
+            else:
+                avisos.append(
+                    f"{ALERTA}Consideraciones, {campo}: la oración «{_citar_oracion(oracion)}» {motivo}; la sección V solo "
+                    "expone doctrina y debe servir para decidir en cualquier sentido. Reformúlela en abstracto o pida rehacer "
+                    "las consideraciones."
+                )
+    for campo, texto, indice in _campos_de_consideraciones(cons):
+        if indice is not None and _bloque_sin_contrapeso(texto):
+            avisos.append(
+                f"{ALERTA}Consideraciones, {campo}: no contiene ninguna salvedad, excepción ni regla en sentido contrario; V debe "
+                "exponer las reglas que sostienen cada una de las tesis en disputa. Revise que el bloque no desarrolle solo la "
+                "tesis de una parte."
+            )
+    return [*bloqueos, *avisos[: 2 * MAX_LINEAS_CITADAS]]
+
+
+def _disposicion_efectiva(decision: Decision, reparo_id: str) -> str | None:
+    for d in decision.por_reparo:
+        if d.reparo_id == reparo_id:
+            return d.disposicion
+    return {"CONFIRMAR": "DESESTIMA", "REVOCAR": "ACOGE"}.get(decision.resultado or "")
+
+
+def consideraciones_vs_decision(cons: ConsideracionesLLM, decision: Decision) -> list[str]:
+    """Contrasta V, escrita antes de decidir, con la decisión del juez. Siempre avisos: V ya no se rehace desde el caso concreto.
+
+    V se redacta a partir de los reparos, así que un bloque sin contrapeso sobre un reparo desestimado se presume inclinado
+    hacia el impugnante; y toda oración que valora lo ocurrido o toma partido sobre un reparo ya decidido se vuelve a mostrar."""
+    if decision.accion != "decidir":
+        return []
+    msgs: list[str] = []
+    textos = _campos_de_consideraciones(cons)
+    for campo, texto, _ in textos:
+        for nombre, anunciado, decidido in _resultados_contradictorios(texto, decision):
+            msgs.append(
+                f"{ALERTA}Consideraciones (V), {campo}: anuncia {anunciado} como {nombre}, pero el juez decidió {decidido}. V se "
+                "escribió antes de decidir y no puede contradecir el fallo; corríjala antes de firmar."
+            )
+    for campo, texto, indice in textos:
+        if indice is None:
+            continue
+        reparos = [r for r in cons.bloques[indice].reparo_ids if _disposicion_efectiva(decision, r) in _DISPOSICIONES_QUE_DEFINEN]
+        if not reparos:
+            continue
+        decididos = ", ".join(f"{r} (que el Despacho {_VERBO_DE_DISPOSICION[_disposicion_efectiva(decision, r) or '']})" for r in reparos)
+        tomadas = [o for o in _oraciones_de(texto) if _posiciones_en_oracion(o) is not None]
+        if tomadas:
+            citadas = "; ".join(f"«{_citar_oracion(o)}»" for o in tomadas[:2])
+            msgs.append(
+                f"{ALERTA}Consideraciones (V), {campo}: desarrolla el reparo {decididos} y contiene oraciones que valoran lo "
+                f"ocurrido o toman partido: {citadas}. Compruebe que no contradicen el sentido de la decisión antes de firmar."
+            )
+        elif any(_disposicion_efectiva(decision, r) == "DESESTIMA" for r in reparos) and _bloque_sin_contrapeso(texto):
+            msgs.append(
+                f"{ALERTA}Consideraciones (V), {campo}: desarrolla el reparo {decididos} sin ninguna salvedad ni regla en sentido "
+                "contrario, y V se redactó a partir de los reparos: puede leerse como respaldo de la tesis que el Despacho no "
+                "acogió. Revíselo antes de firmar."
+            )
+    return msgs
+
+
+def _lista_de_reparos(ids: list[str]) -> str:
+    return f"el reparo {ids[0]}" if len(ids) == 1 else f"los reparos {_enumerar(ids)}"
+
+
+def cobertura_citas_consideraciones(
+    cons: ConsideracionesLLM, citas: list[CitaVerificada], reparos: Iterable[Reparo], anio_actual: int
+) -> list[str]:
+    """Avisa, sin bloquear, de lo que la jerarquía del despacho pide y V no cumple: una cita por reparo y por bloque, y sentencias
+    actuales de unificación (SU) o de constitucionalidad (C) antes que las T. Lo que no se pueda cumplir queda dicho al juez."""
+    utilizables = {c.id: c for c in citas if c.estado in ("ok", "alerta")}
+    reparos = list(reparos)
+    respaldo: dict[str, dict[str, str]] = {r.id: {} for r in reparos}
+    for c in utilizables.values():
+        for r in c.reparo_ids:
+            if r in respaldo:
+                respaldo[r][c.id] = c.estado
+    for b in cons.bloques:
+        for id_ in dict.fromkeys(_MARCADOR.findall(b.texto)):
+            if id_ in utilizables:
+                for r in b.reparo_ids:
+                    if r in respaldo:
+                        respaldo[r].setdefault(id_, utilizables[id_].estado)
+    msgs: list[str] = []
+    sin_cita = [r for r, ids in respaldo.items() if not ids]
+    if sin_cita:
+        msgs.append(
+            f"{ALERTA}Jerarquía de citas: {_lista_de_reparos(sin_cita)} no cuenta{'' if len(sin_cita) == 1 else 'n'} con ninguna "
+            "cita que respalde la regla que lo gobierna; el despacho pide citas que respondan exactamente a cada reparo. "
+            "Pida rehacer las consideraciones indicando la sentencia que corresponde o agregue la jurisprudencia a mano "
+            "antes de firmar."
+        )
+    sin_verificar = [r for r, ids in respaldo.items() if ids and all(e == "alerta" for e in ids.values())]
+    if sin_verificar:
+        msgs.append(
+            f"{ALERTA}Jerarquía de citas: {_lista_de_reparos(sin_verificar)} {'solo cuenta' if len(sin_verificar) == 1 else 'solo cuentan'} "
+            "con citas que no se pudieron verificar contra la relatoría; verifíquelas a mano antes de firmar."
+        )
+    sin_marcador = [f"{i} («{b.titulo}»)" for i, b in enumerate(cons.bloques, 1) if not _MARCADOR.search(b.texto)]
+    if sin_marcador:
+        msgs.append(
+            f"{ALERTA}Jerarquía de citas: {'el bloque' if len(sin_marcador) == 1 else 'los bloques'} {_enumerar(sin_marcador)} "
+            f"no {'cita' if len(sin_marcador) == 1 else 'citan'} ninguna sentencia; las reglas que desarrolla"
+            f"{'' if len(sin_marcador) == 1 else 'n'} quedan sin respaldo jurisprudencial."
+        )
+    if utilizables:
+        if not {c.tipo for c in utilizables.values()} & {"SU", "C"}:
+            msgs.append(
+                f"{ALERTA}Jerarquía de citas: ninguna de las sentencias citadas es de unificación (SU) ni de constitucionalidad "
+                "(C); el despacho las prioriza sobre las T cuando existen. Verifique si una de ellas gobierna las reglas de V."
+            )
+        antiguas = [c for c in utilizables.values() if c.anio and anio_actual - c.anio > ANIOS_CITA_ACTUAL]
+        if antiguas:
+            msgs.append(
+                f"{ALERTA}Jerarquía de citas: {_enumerar([_nombre_cita(c) for c in antiguas])} "
+                f"{'es anterior' if len(antiguas) == 1 else 'son anteriores'} a {anio_actual - ANIOS_CITA_ACTUAL}; el despacho prioriza "
+                "sentencias actuales. Verifique si una sentencia de unificación o una reiteración reciente sostiene la misma "
+                "regla antes de firmar."
+            )
+    return msgs
+
+
+def _ordenadas_por_estado(citas: Iterable[CitaVerificada]) -> list[CitaVerificada]:
+    return sorted(citas, key=lambda c: c.estado != "ok")
+
+
+def _describir_citas(citas: Iterable[CitaVerificada]) -> str:
+    return ", ".join(f"[[CITA:{c.id}]] ({_nombre_cita(c)})" for c in citas)
+
+
+def cita_por_argumento(caso: CasoConcretoLLM, citas: list[CitaVerificada], decision: Decision) -> list[str]:
+    """Una regla de V por cada argumento de fondo de VI (los párrafos que resuelven reparos), sin repetir la misma en varios."""
+    utilizables = _ordenadas_por_estado(c for c in citas if c.estado in ("ok", "alerta"))
+    if not utilizables:
+        return []
+    por_id = {c.id: c for c in utilizables}
+    absorbidos = {d.reparo_id for d in decision.por_reparo if d.disposicion == "ABSORBIDO"}
+    msgs: list[str] = []
+    usos: dict[str, list[int]] = {}
+    de_fondo: list[tuple[int, list[str], list[str]]] = []
+    for i, p in enumerate(caso.parrafos, 1):
+        reparos = [r for r in p.reparo_ids if r not in absorbidos]
+        if not reparos:
+            continue
+        marcadores = [m for m in dict.fromkeys(_MARCADOR.findall(p.texto)) if m in por_id]
+        for m in marcadores:
+            usos.setdefault(m, []).append(i)
+        de_fondo.append((i, reparos, marcadores))
+    for i, reparos, marcadores in de_fondo:
+        propias = [c for c in utilizables if not c.reparo_ids or set(c.reparo_ids) & set(reparos)]
+        que = f"que resuelve {_lista_de_reparos(reparos)}"
+        if not marcadores and propias:
+            msgs.append(
+                f"{ALERTA}Caso concreto, párrafo {i}, {que}: no cierra con ninguna regla jurisprudencial de V. Regla: cada "
+                f"argumento de fondo cierra con la cita de V que lo respalda; aquí aplican {_describir_citas(propias)}."
+            )
+        elif not marcadores:
+            msgs.append(
+                f"{ALERTA}Caso concreto, párrafo {i}, {que}: queda sin respaldo jurisprudencial, porque V no trae ninguna cita "
+                "para ese reparo."
+            )
+        elif propias and not {c.id for c in propias} & set(marcadores):
+            msgs.append(
+                f"{ALERTA}Caso concreto, párrafo {i}, {que}: cierra con {_describir_citas(por_id[m] for m in marcadores)}, que "
+                f"en V respalda otros reparos; las que respaldan este son {_describir_citas(propias)}."
+            )
+    for id_, parrafos in usos.items():
+        if len(parrafos) < 2:
+            continue
+        otras = [
+            c for c in utilizables
+            if c.id not in usos and any(not c.reparo_ids or set(c.reparo_ids) & set(r) for i, r, _ in de_fondo if i in parrafos)
+        ]
+        if otras:
+            msgs.append(
+                f"{ALERTA}Caso concreto: la cita {id_} ({_nombre_cita(por_id[id_])}) cierra los párrafos {_enumerar(list(map(str, parrafos)))}; "
+                f"el despacho pide una regla por argumento de fondo, y V trae además {_describir_citas(otras)}."
+            )
+    return msgs[: 2 * MAX_LINEAS_CITADAS]
+
+
+def _tiras_de_palabras(texto: str, n: int = MAX_PALABRAS_REPETIDAS) -> set[tuple[str, ...]]:
+    palabras = normalizar_texto(_MARCADOR_CUALQUIERA.sub(" ", texto), False).split()
+    return {tuple(palabras[k : k + n]) for k in range(len(palabras) - n + 1)}
+
+
+def repeticiones_en_caso(caso: CasoConcretoLLM, cons: ConsideracionesLLM, citas: list[CitaVerificada]) -> list[str]:
+    """VI aplica la doctrina de V, no la repite: avisa de una oración que reproduce diez palabras seguidas de V o de una cita."""
+    fuentes: list[tuple[str, set[tuple[str, ...]]]] = [
+        ("las consideraciones (V)", _tiras_de_palabras("\n".join([cons.procedibilidad, *(b.texto for b in cons.bloques)])))
+    ]
+    fuentes += [
+        (f"la cita {c.id} ({_nombre_cita(c)}), que el sistema ya inserta", _tiras_de_palabras(c.texto_citado))
+        for c in citas
+        if c.estado != "rechazada"
+    ]
+    msgs: list[str] = []
+    for i, p in enumerate(caso.parrafos, 1):
+        for oracion in _oraciones_de(p.texto):
+            tiras = _tiras_de_palabras(oracion)
+            origen = next((nombre for nombre, t in fuentes if tiras & t), None)
+            if origen:
+                msgs.append(
+                    f"{ALERTA}Caso concreto, párrafo {i}: la oración «{_citar_oracion(oracion)}» repite literalmente un fragmento de "
+                    f"{origen}. En VI aplique la regla a los hechos y remita a V con el marcador [[CITA:id]], sin transcribir lo ya "
+                    "expuesto."
+                )
+                break
+    return msgs[:MAX_LINEAS_CITADAS]
